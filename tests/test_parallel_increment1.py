@@ -374,9 +374,156 @@ def test_single_branch_parallel_uses_graph_path_not_legacy_single_job():
     assert analysis.job_graph.is_legacy_sequential is False
     assert [j.id for j in analysis.job_graph.jobs] == ["solo-parallel-only-branch"]
     assert "PB-SINGLE-JOB" not in [f.code for f in analysis.findings]
+    assert "PB-WORKSPACE-TRANSFER" in [f.code for f in analysis.findings]
+    assert analysis.workspace_contract_report["required"] is True
+    assert analysis.workspace_contract_report["expected_contract"] == {
+        "schema_version": 1,
+        "isolated_jobs_acknowledged": True,
+        "jobs": {
+            "solo-parallel-only-branch": {
+                "produces_stashes": [],
+                "consumes_stashes": [],
+            }
+        },
+    }
     wf = yaml.safe_load(generate_workflow(analysis))
     assert "migrated-pipeline" not in wf["jobs"]
     assert "solo-parallel-only-branch" in wf["jobs"]
+    assert wf["jobs"]["solo-parallel-only-branch"]["if"] is False
+
+
+def test_single_branch_parallel_workspace_contract_gating_api_and_cli(tmp_path):
+    source = """pipeline {
+    agent any
+    stages {
+        stage('Verify') {
+            parallel {
+                stage('Only') {
+                    steps { echo 'ok' }
+                }
+            }
+        }
+    }
+}
+"""
+    jf = tmp_path / "Jenkinsfile"
+    jf.write_text(source, encoding="utf-8")
+
+    expected_contract = {
+        "schema_version": 1,
+        "isolated_jobs_acknowledged": True,
+        "jobs": {
+            "verify-only": {
+                "produces_stashes": [],
+                "consumes_stashes": [],
+            }
+        },
+    }
+
+    # 1. Missing contract -> exit 2, PB-WORKSPACE-TRANSFER, required=True, all jobs disabled
+    res_missing = analyze_source(source)
+    assert res_missing.conversion_blocked
+    assert "PB-WORKSPACE-TRANSFER" in [f.code for f in res_missing.findings if f.is_blocker]
+    rep_api_missing = build_report(res_missing, source_path=str(jf), validation=None)
+    assert rep_api_missing["exit_code"] == 2
+    assert rep_api_missing["workspace_contract"]["required"] is True
+    assert rep_api_missing["workspace_contract"]["supplied"] is False
+    assert rep_api_missing["workspace_contract"]["status"] == "missing"
+    assert rep_api_missing["workspace_contract"]["expected_contract"] == expected_contract
+    md_api_missing = render_markdown_report(rep_api_missing)
+    assert "## Execution graph (jobs)" in md_api_missing
+    assert "## Workspace isolation contract" in md_api_missing
+    assert '"verify-only"' in md_api_missing
+
+    out_missing = tmp_path / "out_missing"
+    assert main(["convert", str(jf), "--output", str(out_missing)]) == 2
+    rep_cli_missing = json.loads((out_missing / "migration-report.json").read_text(encoding="utf-8"))
+    assert rep_cli_missing["exit_code"] == 2
+    assert rep_cli_missing["blockers"] == ["PB-WORKSPACE-TRANSFER"]
+    assert rep_cli_missing["workspace_contract"]["required"] is True
+    assert rep_cli_missing["workspace_contract"]["expected_contract"] == expected_contract
+    wf_cli_missing = yaml.safe_load((out_missing / "workflow.yml").read_text(encoding="utf-8"))
+    assert list(wf_cli_missing["jobs"].keys()) == ["verify-only"]
+    assert wf_cli_missing["jobs"]["verify-only"].get("if") is False
+    md_cli_missing = (out_missing / "migration-report.md").read_text(encoding="utf-8")
+    assert "## Workspace isolation contract" in md_cli_missing
+    assert '"verify-only"' in md_cli_missing
+
+    # 2. isolated_jobs_acknowledged=false -> exit 2, PB-WORKSPACE-TRANSFER, all jobs disabled
+    unack_path = _write_contract(tmp_path / "unack.json", ["verify-only"], ack=False)
+    res_unack = analyze_source(source, workspace_contract=load_workspace_contract(unack_path))
+    assert res_unack.conversion_blocked
+    assert "PB-WORKSPACE-TRANSFER" in [f.code for f in res_unack.findings if f.is_blocker]
+    assert res_unack.workspace_contract_report["status"] == "unacknowledged"
+
+    out_unack = tmp_path / "out_unack"
+    assert main(["convert", str(jf), "--workspace-contract", str(unack_path), "--output", str(out_unack)]) == 2
+    rep_cli_unack = json.loads((out_unack / "migration-report.json").read_text(encoding="utf-8"))
+    assert rep_cli_unack["exit_code"] == 2
+    assert rep_cli_unack["blockers"] == ["PB-WORKSPACE-TRANSFER"]
+    assert rep_cli_unack["workspace_contract"]["status"] == "unacknowledged"
+    wf_cli_unack = yaml.safe_load((out_unack / "workflow.yml").read_text(encoding="utf-8"))
+    assert wf_cli_unack["jobs"]["verify-only"].get("if") is False
+
+    # 3a. Missing job entry -> exit 2, PB-WORKSPACE-TRANSFER, all jobs disabled
+    empty_jobs_path = _write_contract(tmp_path / "empty_jobs.json", {}, ack=True)
+    res_empty_jobs = analyze_source(source, workspace_contract=load_workspace_contract(empty_jobs_path))
+    assert res_empty_jobs.conversion_blocked
+    assert "PB-WORKSPACE-TRANSFER" in [f.code for f in res_empty_jobs.findings if f.is_blocker]
+    assert res_empty_jobs.workspace_contract_report["status"] == "mismatch"
+
+    out_empty_jobs = tmp_path / "out_empty_jobs"
+    assert main(["convert", str(jf), "--workspace-contract", str(empty_jobs_path), "--output", str(out_empty_jobs)]) == 2
+    wf_cli_empty = yaml.safe_load((out_empty_jobs / "workflow.yml").read_text(encoding="utf-8"))
+    assert wf_cli_empty["jobs"]["verify-only"].get("if") is False
+
+    # 3b. Mismatched stash declarations -> exit 2, PB-WORKSPACE-TRANSFER, all jobs disabled
+    mismatch_path = _write_contract(
+        tmp_path / "mismatch.json",
+        {"verify-only": {"produces_stashes": ["extra"], "consumes_stashes": []}},
+        ack=True,
+    )
+    res_mismatch = analyze_source(source, workspace_contract=load_workspace_contract(mismatch_path))
+    assert res_mismatch.conversion_blocked
+    assert "PB-WORKSPACE-TRANSFER" in [f.code for f in res_mismatch.findings if f.is_blocker]
+    assert res_mismatch.workspace_contract_report["status"] == "mismatch"
+
+    out_mismatch = tmp_path / "out_mismatch"
+    assert main(["convert", str(jf), "--workspace-contract", str(mismatch_path), "--output", str(out_mismatch)]) == 2
+    rep_cli_mismatch = json.loads((out_mismatch / "migration-report.json").read_text(encoding="utf-8"))
+    assert rep_cli_mismatch["exit_code"] == 2
+    assert rep_cli_mismatch["blockers"] == ["PB-WORKSPACE-TRANSFER"]
+    wf_cli_mismatch = yaml.safe_load((out_mismatch / "workflow.yml").read_text(encoding="utf-8"))
+    assert wf_cli_mismatch["jobs"]["verify-only"].get("if") is False
+
+    # 4. Matching acknowledged contract -> exit 0, enabled job, PB-ASSUME-WORKSPACE-ISOLATION
+    valid_path = _write_contract(tmp_path / "valid.json", ["verify-only"], ack=True)
+    res_valid = analyze_source(source, workspace_contract=load_workspace_contract(valid_path))
+    assert res_valid.conversion_ready
+    assert not res_valid.has_blockers
+    assert "PB-ASSUME-WORKSPACE-ISOLATION" in [f.code for f in res_valid.findings]
+    assert res_valid.workspace_contract_report["status"] == "satisfied"
+
+    out_valid = tmp_path / "out_valid"
+    assert main(["convert", str(jf), "--workspace-contract", str(valid_path), "--output", str(out_valid)]) == 0
+    rep_cli_valid = json.loads((out_valid / "migration-report.json").read_text(encoding="utf-8"))
+    assert rep_cli_valid["exit_code"] == 0
+    assert rep_cli_valid["blockers"] == []
+    assert "PB-ASSUME-WORKSPACE-ISOLATION" in rep_cli_valid["assumptions"]
+    assert rep_cli_valid["workspace_contract"]["required"] is True
+    assert rep_cli_valid["workspace_contract"]["status"] == "satisfied"
+    assert rep_cli_valid["workspace_contract"]["expected_contract"] == expected_contract
+    wf_cli_valid = yaml.safe_load((out_valid / "workflow.yml").read_text(encoding="utf-8"))
+    assert list(wf_cli_valid["jobs"].keys()) == ["verify-only"]
+    assert "if" not in wf_cli_valid["jobs"]["verify-only"]
+
+    # 5. Malformed contract -> exit 1, no generated artifacts
+    bad_path = tmp_path / "malformed.json"
+    bad_path.write_text('{"schema_version": 2, "isolated_jobs_acknowledged": true, "jobs": {}}', encoding="utf-8")
+    out_bad = tmp_path / "out_bad"
+    assert main(["convert", str(jf), "--workspace-contract", str(bad_path), "--output", str(out_bad)]) == 1
+    assert not out_bad.exists()
+    assert main(["analyze", str(jf), "--workspace-contract", str(bad_path)]) == 1
 
 
 # ---- 5. Job ID collision disambiguation ---------------------------------
