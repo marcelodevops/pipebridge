@@ -3,7 +3,7 @@ pipeline {
     stages {
         stage('Build') {
             steps {
-                sh 'mkdir -p dist && echo "binary-payload" > dist/app.bin'
+                sh 'mkdir -p dist && printf "%s\\n" "#!/usr/bin/env bash" "printf binary-payload" > dist/app.bin && chmod +x dist/app.bin'
                 stash name: 'dist-bin', includes: 'dist/**', excludes: 'dist/*.tmp'
             }
         }
@@ -15,7 +15,7 @@ pipeline {
                     }
                     steps {
                         unstash 'dist-bin'
-                        sh 'test -f dist/app.bin && echo "${TEST_TYPE} tests succeeded"'
+                        sh 'test -x dist/app.bin && test "$(./dist/app.bin)" = "binary-payload" && echo "${TEST_TYPE} tests succeeded"'
                     }
                 }
                 stage('Lint') {
@@ -31,7 +31,7 @@ pipeline {
         stage('Package') {
             steps {
                 unstash 'dist-bin'
-                sh 'tar -czf dist/app.tar.gz dist/app.bin'
+                sh 'test -x dist/app.bin && tar -czf dist/app.tar.gz dist/app.bin'
             }
         }
     }

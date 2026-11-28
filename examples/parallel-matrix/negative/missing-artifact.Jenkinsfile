@@ -6,10 +6,19 @@ pipeline {
                 sh 'echo "building"'
             }
         }
-        stage('Test') {
-            steps {
-                unstash 'nonexistent-bin'
-                sh 'echo "testing"'
+        stage('Verify') {
+            parallel {
+                stage('Unit Tests') {
+                    steps {
+                        unstash 'nonexistent-bin'
+                        sh 'echo "testing"'
+                    }
+                }
+                stage('Lint') {
+                    steps {
+                        sh 'echo "linting"'
+                    }
+                }
             }
         }
     }

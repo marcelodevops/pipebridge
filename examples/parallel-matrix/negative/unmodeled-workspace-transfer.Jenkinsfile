@@ -6,11 +6,23 @@ pipeline {
                 sh 'mkdir -p dist && echo "built" > dist/app.bin'
             }
         }
-        stage('Test') {
-            steps {
-                // Missing explicit stash in Build and unstash here:
-                // GitHub Actions executes Test in a clean runner where dist/ does not exist.
-                sh 'test -f dist/app.bin && echo "found binary"'
+        stage('Verify') {
+            // Lowering `parallel` splits `Build`, `Unit Tests`, and `Integration Tests`
+            // into separate GitHub Actions jobs with isolated runner checkouts.
+            // Without a valid `--workspace-contract` acknowledging isolated per-job
+            // workspaces and declared stash transfers, pipebridge emits blocker
+            // `PB-WORKSPACE-TRANSFER` (proposed) and disables every generated job.
+            parallel {
+                stage('Unit Tests') {
+                    steps {
+                        sh 'echo "unit suite"'
+                    }
+                }
+                stage('Integration Tests') {
+                    steps {
+                        sh 'echo "integration suite"'
+                    }
+                }
             }
         }
     }

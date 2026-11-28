@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "isolated_jobs_acknowledged": true,
+  "jobs": {
+    "build": {
+      "produces_stashes": ["dist-bin"],
+      "consumes_stashes": []
+    },
+    "verify-unit-tests": {
+      "produces_stashes": [],
+      "consumes_stashes": ["dist-bin"]
+    },
+    "verify-lint": {
+      "produces_stashes": [],
+      "consumes_stashes": []
+    },
+    "package": {
+      "produces_stashes": [],
+      "consumes_stashes": ["dist-bin"]
+    }
+  }
+}

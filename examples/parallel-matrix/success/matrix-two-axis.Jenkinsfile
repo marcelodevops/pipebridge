@@ -28,7 +28,7 @@ pipeline {
                 stages {
                     stage('Test Cell') {
                         steps {
-                            sh 'echo "Testing on ${OS} with Node ${NODE_VERSION}"'
+                            sh 'echo "Testing target ${OS} with Node ${NODE_VERSION}"'
                         }
                     }
                 }
