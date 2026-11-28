@@ -131,7 +131,7 @@ def _validate_contract(data: object) -> WorkspaceContract:
 
 def build_expected_contract_dict(job_graph: JobGraph) -> dict:
     """Build the expected schema_version 1 workspace contract dictionary for a job graph."""
-    if job_graph.is_legacy_sequential or len(job_graph.jobs) <= 1:
+    if job_graph.is_legacy_sequential:
         return {
             "schema_version": 1,
             "isolated_jobs_acknowledged": True,
@@ -161,28 +161,26 @@ def validate_workspace_contract(
     """
     findings: list[Finding] = []
     span = pipeline.span if pipeline is not None else Span(1, 1)
-    required = not job_graph.is_legacy_sequential and len(job_graph.jobs) > 1
+    required = not job_graph.is_legacy_sequential
     expected = build_expected_contract_dict(job_graph)
 
     if not required:
         if contract is not None:
-            generated_ids = {job.id for job in job_graph.jobs} if not job_graph.is_legacy_sequential else set()
             for job_id in contract.jobs:
-                if job_id not in generated_ids:
-                    findings.append(
-                        Finding(
-                            code=PB_WORKSPACE_CONTRACT_UNUSED,
-                            severity=SEVERITY_INFO,
-                            construct="workspace isolation contract",
-                            message=(
-                                f"Workspace contract entry '{job_id}' does not match any "
-                                "generated multi-job ID."
-                            ),
-                            line=span.line,
-                            col=span.col,
-                            suggestion="Remove the unused job entry from the workspace contract file.",
-                        )
+                findings.append(
+                    Finding(
+                        code=PB_WORKSPACE_CONTRACT_UNUSED,
+                        severity=SEVERITY_INFO,
+                        construct="workspace isolation contract",
+                        message=(
+                            f"Workspace contract entry '{job_id}' does not match any "
+                            "generated multi-job ID."
+                        ),
+                        line=span.line,
+                        col=span.col,
+                        suggestion="Remove the unused job entry from the workspace contract file.",
                     )
+                )
         return findings, {
             "required": False,
             "supplied": contract is not None,
