@@ -8,10 +8,10 @@ pipeline {
         }
         stage('Verify') {
             // Lowering `parallel` splits `Build`, `Unit Tests`, and `Integration Tests`
-            // into separate GitHub Actions jobs with isolated runner checkouts.
-            // Without a valid `--workspace-contract` acknowledging isolated per-job
-            // workspaces and declared stash transfers, pipebridge emits blocker
-            // `PB-WORKSPACE-TRANSFER` (proposed) and disables every generated job.
+            // into separate GitHub Actions jobs that must not rely on another job's
+            // filesystem state. Without a valid `--workspace-contract` acknowledging
+            // isolated job boundaries and declared stash transfers, pipebridge emits
+            // blocker `PB-WORKSPACE-TRANSFER` (proposed) and disables every generated job.
             parallel {
                 stage('Unit Tests') {
                     steps {
