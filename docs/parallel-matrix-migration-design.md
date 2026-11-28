@@ -42,10 +42,15 @@ graph (DAG) of distinct GitHub Actions jobs** linked by `needs:`, or into a job 
 `strategy.matrix:`. Crossing a GitHub Actions job boundary introduces three semantic
 differences from a single-executor Jenkins pipeline:
 
-1. **Isolated workspaces**: Every GitHub Actions job starts on a fresh runner virtual
-   machine (or clean workspace directory). Running `actions/checkout` restores only
-   committed Git repository state; untracked build outputs and mutated files from
-   upstream jobs do not carry over automatically.
+1. **Isolated and non-transferable runner workspaces**: Jobs execute in separate runner
+   contexts and must not rely on another job's filesystem state. While GitHub-hosted
+   runners provision a fresh virtual machine per job, self-hosted runners may reuse a
+   persistent workspace directory across jobs or runs. Running `actions/checkout`
+   restores tracked Git repository content (and by default runs `git clean -ffdx` inside
+   an existing Git working tree), so untracked build outputs and mutated files from
+   upstream jobs do not carry over across job boundaries—and reused self-hosted runners
+   must also be protected against consuming stale temporary stashes from earlier runs or
+   jobs.
 2. **Failure cancellation defaults**: Jenkins `parallel` and `matrix` blocks default to
    `failFast false` (let sibling branches/cells finish when one fails). GitHub Actions
    independent DAG jobs also run to completion when a sibling fails, whereas GitHub
@@ -448,19 +453,35 @@ flowchart TD
 
 ### 4.4 Workspace Isolation and the Explicit Operator Workspace Contract
 
-**Decision: Every generated GitHub Actions job starts in a clean workspace with an implicit `actions/checkout` step. Pipebridge never inspects shell command strings to infer filesystem dependencies and never archives the whole workspace. Instead, any pipeline containing `parallel` or `matrix` requires an explicit operator workspace contract (`--workspace-contract PATH`, proposed) to enable the generated workflow.**
+**Decision: Jobs execute in separate runner contexts and must not rely on another job's filesystem state. Every generated job begins with an implicit `actions/checkout` step, and Pipebridge temporary stash storage is isolated by workflow run, attempt, job, and matrix cell so reused self-hosted runners cannot consume stale stashes. Pipebridge never inspects shell command strings to infer filesystem dependencies and never archives the whole workspace. Instead, any pipeline containing `parallel` or `matrix` requires an explicit operator workspace contract (`--workspace-contract PATH`, proposed) to enable the generated workflow.**
 
-1. **Workspace Behavior at Every Job Boundary**:
+1. **Workspace Behavior at Every Job Boundary (Hosted vs. Self-Hosted Runners)**:
    - When `models_implicit_checkout(pipeline)` is true, every generated job begins with
      the pinned implicit checkout step:
      ```yaml
      - name: Checkout source (implicit)
        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (pinned to full commit SHA)
      ```
-   - `actions/checkout` restores only tracked files from the repository commit. Any
-     untracked files, build directories (`dist/`, `build/`, `.venv/`), or in-place
-     modifications to tracked files produced in an earlier job are **absent** in
-     downstream jobs unless explicitly transferred via `stash` and `unstash`.
+   - **Jobs must not rely on another job's filesystem state**:
+     - On **GitHub-hosted runners** (`runs-on: ubuntu-latest`), each job runs on a newly
+       provisioned virtual machine.
+     - On **self-hosted runners** (`runs-on: [self-hosted, <label>]`), the same physical
+       or virtual machine—along with `$GITHUB_WORKSPACE` and `$RUNNER_TEMP`—may be
+       reused across jobs and across workflow runs.
+     - **Checkout cleanup semantics**: By default (`clean: true`), `actions/checkout`
+       executes `git clean -ffdx` and `git reset --hard` inside an existing Git working
+       tree before checking out the target commit
+       ([`actions/checkout` — Usage (`clean`)](https://github.com/actions/checkout#usage)).
+       This deletes untracked build outputs inside `$GITHUB_WORKSPACE` on a reused
+       self-hosted runner, while files outside `$GITHUB_WORKSPACE` or in `$RUNNER_TEMP`
+       are not cleaned by `actions/checkout`. Conversely, a self-hosted runner is not
+       guaranteed to be freshly provisioned before checkout, and two jobs in the same
+       workflow may execute on different runners or sequentially on the same runner after
+       `actions/checkout` has wiped prior untracked files.
+     - Consequently, any untracked files, build directories (`dist/`, `build/`,
+       `.venv/`), or in-place modifications to tracked files produced in an earlier job
+       must be treated as **absent** in downstream jobs unless explicitly transferred via
+       `stash` and `unstash`.
    - Silently tarring and uploading the entire workspace between jobs is prohibited: it
      transfers `.git` metadata, temporary files, and build caches, risks leaking
      ephemeral credentials written to disk by tools, and fails when parallel branches
@@ -610,32 +631,80 @@ flowchart TD
         - A `stash` inside a stage that was blocked and cleared (`stage.blocked = True`)
           is discarded and does not satisfy any downstream `unstash`.
 
-4. **Deterministic, Collision-Free Artifact Naming**:
+4. **Deterministic, Collision-Checked Artifact Naming**:
    - Because `STASH_NAME_RE` allows `.`, `_`, and `-` (`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`),
-     replacing punctuation with hyphens could cause two distinct stash names (such as
-     `app.bin` and `app-bin`) to collide.
-   - To guarantee collision-free artifact names while remaining human-readable and valid
-     under GitHub Actions artifact naming rules (no `:`, `/`, `\`, `*`, `?`, `"`, `<`,
-     `>`, `|`, max 128 chars), every cross-job stash artifact name is computed as:
-     $$\text{artifact\_name}(S) = \texttt{"pb-stash-"} \mathbin{\Vert} \text{sanitize}(S) \mathbin{\Vert} \texttt{"-"} \mathbin{\Vert} \text{sha256\_hex}(S\text{.encode("utf-8")})[:12]$$
-     where $\text{sanitize}(S)$ replaces any character outside `[A-Za-z0-9_-]` with `_`.
-     - Example: `S = "dist-bin"` ->
+     replacing punctuation with underscores alone could cause two distinct stash names
+     (such as `app.bin` and `app_bin`) to share the same sanitized prefix.
+   - Furthermore, while SHA-256 over the raw UTF-8 stash name bytes is collision-resistant,
+     **truncating a hash to a fixed 12-hex-character prefix is not mathematically guaranteed
+     to be collision-free**.
+   - Therefore, pipebridge assigns artifact names across all cross-job stashes in a
+     workflow using a deterministic **prefix-extension and ordinal-disambiguation
+     algorithm** (`assign_artifact_names(stash_names: Iterable[str]) -> dict[str, str]`):
+     1. Sort distinct stash names $S \in \mathcal{S}$ in canonical UTF-8 code-point order.
+     2. For each $S$, compute $\text{slug}(S) = \text{re.sub}(\texttt{r"[\^{}A-Za-z0-9\_-]" }, \texttt{"\_"}, S)[:48]$
+        and full 64-hex-character digest
+        $H(S) = \text{sha256\_hex}(S\text{.encode("utf-8")})$.
+     3. Start with digest prefix length $k = 12$. Form candidate names:
+        $$\text{cand}_k(S) = \texttt{"pb-stash-"} \mathbin{\Vert} \text{slug}(S) \mathbin{\Vert} \texttt{"-"} \mathbin{\Vert} H(S)[:k]$$
+     4. **Collision Check & Prefix Extension**: If any two distinct stash names
+        $S_1 \neq S_2$ in $\mathcal{S}$ produce the same $\text{cand}_k(S)$ (or the same
+        digest prefix $H(S_1)[:k] == H(S_2)[:k]$), increment $k$ in steps of 4
+        ($12 \to 16 \to 20 \to \dots \to 64$) until all candidates across $\mathcal{S}$
+        are mutually distinct.
+     5. **Full-Digest Fallback Disambiguation**: If a collision still remains at $k = 64$
+        (for example, in a forced-collision regression test where the hash function is
+        stubbed to return identical 64-character digests for distinct stash names),
+        preserve the first occurrence in canonical order and append a deterministic
+        1-based ordinal suffix `-2`, `-3`, … to subsequent colliding candidates (truncating
+        $\text{slug}(S)$ if necessary so the final artifact name never exceeds GitHub
+        Actions' 128-character limit).
+     - Example (no collision at $k = 12$): `S = "dist-bin"` ->
        `sha256("dist-bin")[:12] = "83862666c1a2"` ->
        `pb-stash-dist-bin-83862666c1a2`.
-     - Because SHA-256 is computed over the exact raw UTF-8 bytes of $S$, `app.bin` and
-       `app_bin` always produce distinct artifact names.
 
-5. **Generated Step Lowering for Cross-Job Stash and Unstash**:
+5. **Run- and Job-Scoped Temporary Storage Isolation (Preventing Stale Stashes on Reused Self-Hosted Runners)**:
+   - On a persistent self-hosted runner (`runs-on: [self-hosted, <label>]`),
+     `$RUNNER_TEMP` (`${{ runner.temp }}`) may persist across workflow runs or concurrent
+     jobs if a runner process was forcibly terminated before its cleanup step ran. If two
+     runs or two jobs shared a static path like `$RUNNER_TEMP/pipebridge-stash/<name>`, a
+     later job could accidentally consume a stale stash or archive left behind by an
+     earlier run or another job.
+   - **Scoped Temporary Root (`PIPEBRIDGE_STASH_ROOT`)**:
+     - For **legacy single-job sequential workflows** (`job_graph.is_legacy_sequential == True`),
+       the existing `$RUNNER_TEMP/pipebridge-stash` directory and cleanup one-liner are
+       kept unchanged so single-job sequential `workflow.yml` output remains 100%
+       byte-identical.
+     - For **multi-job and matrix workflows** (`job_graph.is_legacy_sequential == False`),
+       every job that uses local or cross-job `stash` / `unstash` defines a run-,
+       attempt-, job-, and cell-scoped temporary root under `${{ runner.temp }}`:
+       - Non-matrix job:
+         `PIPEBRIDGE_STASH_ROOT: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}`
+       - Matrix job (including [`strategy.job-index`](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/accessing-contextual-information-about-workflow-runs#strategy-context) so concurrent cells sharing a self-hosted host never collide):
+         `PIPEBRIDGE_STASH_ROOT: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}`
+     - Inside that scoped root:
+       - Intra-job local stashes use `$PIPEBRIDGE_STASH_ROOT/local/<name>/`.
+       - Producer archive staging uses `$PIPEBRIDGE_STASH_ROOT/stash-archive/<name>/stash.tar.gz`.
+       - Consumer archive download staging uses `$PIPEBRIDGE_STASH_ROOT/unstash-archive/<name>/stash.tar.gz`.
+     - If `PIPEBRIDGE_STASH_ROOT` is unset (legacy single-job workflows and existing unit
+       tests), `pipebridge_stash.py` and `pipebridge_unstash.py` default to
+       `$RUNNER_TEMP/pipebridge-stash` (for local mode) and
+       `$RUNNER_TEMP/pipebridge-stash-archive` / `$RUNNER_TEMP/pipebridge-unstash-archive`
+       (for direct `--archive` unit test calls).
+
+6. **Generated Step Lowering for Cross-Job Stash and Unstash**:
    - **Producer job** (for `stash name: 'dist-bin', includes: 'dist/**', excludes: 'dist/*.tmp'`):
      ```yaml
      - name: Build (step 2)
+       env:
+         PIPEBRIDGE_STASH_ROOT: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
        run: |2-
          python3 'migration/scripts/pipebridge_stash.py' --archive 'dist-bin' 'dist/**' 'dist/*.tmp'
      - name: Upload stash "dist-bin"
        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 (pinned to full commit SHA)
        with:
          name: pb-stash-dist-bin-83862666c1a2
-         path: ${{ runner.temp }}/pipebridge-stash-archive/dist-bin/stash.tar.gz
+         path: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/stash-archive/dist-bin/stash.tar.gz
          retention-days: 1
          if-no-files-found: error
      ```
@@ -645,13 +714,16 @@ flowchart TD
        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 (pinned to full commit SHA)
        with:
          name: pb-stash-dist-bin-83862666c1a2
-         path: ${{ runner.temp }}/pipebridge-unstash-archive/dist-bin
+         path: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/unstash-archive/dist-bin
      - name: Unit Tests
+       env:
+         PIPEBRIDGE_STASH_ROOT: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+         TEST_TYPE: unit
        run: |2-
          python3 'migration/scripts/pipebridge_unstash.py' --archive 'dist-bin'
      ```
 
-6. **Archive Creation Contract (`pipebridge_stash.py --archive`)**:
+7. **Archive Creation Contract (`pipebridge_stash.py --archive`)**:
    - **File Selection, Glob Semantics, and Hidden Files**:
      - Uses the exact same `_valid_glob()`, `_matches()`, and
        `os.walk(workspace, followlinks=False)` traversal as single-job
@@ -679,10 +751,12 @@ flowchart TD
            `2`.
      - If zero regular files match: print `pipebridge-stash: no files matched` to `stderr`
        and exit `1`.
-   - **Archive Packing and Permission Bit Preservation**:
-     - Stage the archive at `$RUNNER_TEMP/pipebridge-stash-archive/<name>/stash.tar.gz`
-       (verifying that the staging path resolves inside `$RUNNER_TEMP/pipebridge-stash-archive`
-       and does not already exist).
+   - **Archive Packing, Permission Bit Preservation, and Failure Cleanup**:
+     - Resolve the staging root (`Path(os.environ["PIPEBRIDGE_STASH_ROOT"]).resolve() / "stash-archive"`
+       when `PIPEBRIDGE_STASH_ROOT` is set, else `Path(os.environ["RUNNER_TEMP"]).resolve() / "pipebridge-stash-archive"`),
+       verifying that it resolves inside `$RUNNER_TEMP` and that the per-stash destination
+       `<staging_root>/<name>` does not already exist (if it exists or is a symlink, exit
+       `2` so a stale archive is never silently reused or overwritten).
      - Open `tarfile.open(archive_path, "w:gz", format=tarfile.PAX_FORMAT, dereference=False)`.
      - For each matched `(src_file, rel_path)` in sorted POSIX path order:
        - Construct a `tarfile.TarInfo(name=rel_path.as_posix())`.
@@ -693,34 +767,59 @@ flowchart TD
          `0o2000`, and sticky `0o1000` bits).
        - Set `info.uid = 0`, `info.gid = 0`, `info.uname = ""`, `info.gname = ""`.
        - Stream the regular file bytes into `tf.addfile(info, f)`.
-     - If any `OSError` or `tarfile.TarError` occurs while creating the archive, remove
-       `$RUNNER_TEMP/pipebridge-stash-archive/<name>` and exit `1`.
+     - **Archive creation error handling**: Catch
+       `ARCHIVE_ERRORS = (OSError, tarfile.TarError, EOFError, zlib.error)` (which
+       includes `gzip.BadGzipFile`, `tarfile.CompressionError`, and `tarfile.StreamError`).
+       On any exception, remove `<staging_root>/<name>` (`shutil.rmtree(..., ignore_errors=True)`),
+       print `pipebridge-stash: failed creating archive for '<name>': <exc>` to `stderr`,
+       and exit `1`.
 
-7. **Controlled Prevalidation and Restoration Contract (`pipebridge_unstash.py --archive`)**:
+8. **Controlled Prevalidation, Complete Archive Failure Contract, and Restoration (`pipebridge_unstash.py --archive`)**:
    - **Never perform raw archive extraction (`tar -xf` or `TarFile.extractall`) into
      `$GITHUB_WORKSPACE`.**
-   - Verify that `$RUNNER_TEMP/pipebridge-unstash-archive/<name>` and
-     `stash.tar.gz` exist, are not symlinks, and resolve inside
-     `$RUNNER_TEMP/pipebridge-unstash-archive`. If missing, print
-     `pipebridge-unstash: stash archive not found` to `stderr` and exit `1`.
+   - Resolve the unstash staging root (`Path(os.environ["PIPEBRIDGE_STASH_ROOT"]).resolve() / "unstash-archive"`
+     when `PIPEBRIDGE_STASH_ROOT` is set, else `Path(os.environ["RUNNER_TEMP"]).resolve() / "pipebridge-unstash-archive"`).
+     Verify that `<unstash_root>/<name>` and `<unstash_root>/<name>/stash.tar.gz` exist,
+     are not symlinks, and resolve inside `$RUNNER_TEMP`. If missing, print
+     `pipebridge-unstash: stash archive not found: <name>` to `stderr` and exit `1`.
+   - Define the caught archive/decompression/I/O error tuple:
+     ```python
+     ARCHIVE_ERRORS = (OSError, tarfile.TarError, EOFError, zlib.error)
+     ```
+     (In Python's standard library, `gzip.BadGzipFile` inherits from `OSError`, and
+     `tarfile.ReadError`, `tarfile.CompressionError`, `tarfile.HeaderError`, and
+     `tarfile.StreamError` inherit from `tarfile.TarError`, so `ARCHIVE_ERRORS` covers
+     every filesystem I/O failure, corrupt gzip header/CRC/deflate stream, truncated tar
+     header, and truncated member payload.)
    - **Phase 1 — Full Prevalidation (Zero Workspace Writes)**:
-     - Open `tarfile.open(archive_path, "r:gz")` and inspect every `member` in
-       `tf.getmembers()` before creating any directory or writing any file in
-       `$GITHUB_WORKSPACE`:
-       1. If the archive has zero members, exit `2`
-          (`pipebridge-unstash: empty stash archive`).
+     - Open `tarfile.open(archive_path, "r:gz")` and call `tf.getmembers()` inside a
+       `try ... except ARCHIVE_ERRORS as exc:` block:
+       - If opening the archive or reading the tar header table raises any exception in
+         `ARCHIVE_ERRORS` (e.g., non-gzip file, corrupt tar header, truncated header block,
+         unexpected EOF):
+         1. Remove `<unstash_root>/<name>` (`shutil.rmtree(..., ignore_errors=True)`).
+         2. Print `pipebridge-unstash: corrupt or unreadable stash archive '<name>': <exc>`
+            to `stderr`.
+         3. Exit `2`. Because Phase 1 performs zero workspace writes, `$GITHUB_WORKSPACE`
+            remains completely untouched.
+     - Inspect every `member` in `tf.getmembers()` before creating any directory or
+       writing any file in `$GITHUB_WORKSPACE`:
+       1. If the archive has zero members, remove `<unstash_root>/<name>`, print
+          `pipebridge-unstash: empty stash archive: <name>` to `stderr`, and exit `2`.
        2. **Regular-file enforcement**: If `not member.isreg()` (rejecting `isdir()`,
           `issym()`, `islnk()`, `isfifo()`, `ischr()`, `isblk()`, and unknown tar header
-          types), print
-          `pipebridge-unstash: unsupported non-regular archive entry: <member.name>` and
-          exit `2`.
+          types), remove `<unstash_root>/<name>`, print
+          `pipebridge-unstash: unsupported non-regular archive entry: <member.name>` to
+          `stderr`, and exit `2`.
        3. **Member path validation**: Reject `member.name` if it is empty, starts with
           `/`, ends with `/`, contains `\` or `\x00`, or has any `/` segment in
-          `("", ".", "..")`.
+          `("", ".", "..")` (remove `<unstash_root>/<name>` and exit `2`).
        4. **Intra-archive duplicate and file/directory collision checks**:
-          - Reject if `member.name` appears more than once in the archive (exit `2`).
+          - Reject if `member.name` appears more than once in the archive (remove
+            `<unstash_root>/<name>` and exit `2`).
           - Reject if any member path `a/b` is also a parent directory prefix of another
-            member path `a/b/c` in the archive (exit `2`).
+            member path `a/b/c` in the archive (remove `<unstash_root>/<name>` and exit
+            `2`).
        5. **Workspace destination and ancestor validation (`_validate_dest_path`)**:
           - Walk every parent component of `rel = Path(member.name)` from `workspace`:
             - If `cur.is_symlink()`, reject with exit `2` (prevents writing through a
@@ -738,49 +837,73 @@ flowchart TD
               reject with exit `2`.
             - If `(target.parent.resolve() / target.name).relative_to(workspace)` raises
               `ValueError`, reject with exit `2`.
-     - If any check in Phase 1 fails, `pipebridge_unstash.py` exits `2` immediately;
-       **zero bytes and zero directories** have been modified in `$GITHUB_WORKSPACE`.
-   - **Phase 2 — Controlled Restoration, Destination Collisions, and Partial Failures**:
+     - If any check in Phase 1 fails, `<unstash_root>/<name>` is removed and
+       `pipebridge_unstash.py` exits `2` immediately; **zero bytes and zero directories**
+       have been modified in `$GITHUB_WORKSPACE`.
+   - **Phase 2 — Controlled Restoration, Destination Collisions, and Mid-Stream Archive/I/O Failure Contract**:
      - **Destination collisions with existing regular files**: If `target` already exists
        in `$GITHUB_WORKSPACE` as a regular non-symlink file, it is overwritten (matching
-       Jenkins `unstash` and existing single-job `pipebridge_unstash.py`). If the same
-       stash is unstashed multiple times in a job or across jobs, regular files are
-       overwritten deterministically.
-     - For each prevalidated `(member, dst_file, rel)`:
-       1. Create parent directories `dst_file.parent.mkdir(parents=True, exist_ok=True)`.
-       2. Re-verify `not dst_file.parent.is_symlink()` and `not dst_file.is_symlink()`.
-       3. Stream member contents from `tf.extractfile(member)` to a unique temporary file
-          `.pipebridge-unstash-<uuid>.tmp` in `dst_file.parent`.
-       4. Apply sanitized file permissions `os.chmod(temp_path, member.mode & 0o0777)`
-          (restoring executable bits such as `0o755` while preventing setuid/setgid/sticky
-          bits).
-       5. Atomically replace the destination file via `os.replace(temp_path, dst_file)`.
-     - **Partial copy failure behavior**:
-       - Each individual file replacement is atomic via `os.replace`, so a destination
-         file is never left half-written.
-       - If an `OSError` (such as disk full `ENOSPC`) occurs while restoring file $k$ of
-         $N$, the in-progress temporary file is removed,
-         `pipebridge-unstash: failed restoring <rel>: <exc>` is printed to `stderr`, and
-         the script exits `1` (failing the step and job immediately). Multi-file
-         restoration into a live workspace does not snapshot or roll back files $1 \dots k-1$
-         that were already replaced before the I/O failure; this matches existing single-job
-         `pipebridge_unstash.py` and is documented explicitly.
-     - After Phase 2 succeeds, remove `$RUNNER_TEMP/pipebridge-unstash-archive/<name>` so
-       a second `unstash` of the same stash in the same job downloads into a clean
-       staging directory.
+       Jenkins `unstash` and existing single-job `pipebridge_unstash.py`).
+     - For each prevalidated `(member, dst_file, rel)` ($k = 1 \dots N$):
+       - Set `temp_path = dst_file.parent / f".pipebridge-unstash-{uuid.uuid4().hex}.tmp"`.
+       - Inside `try ... except ARCHIVE_ERRORS as exc:`:
+         1. Create parent directories `dst_file.parent.mkdir(parents=True, exist_ok=True)`.
+         2. Re-verify `not dst_file.parent.is_symlink()` and `not dst_file.is_symlink()`.
+         3. Open `src_stream = tf.extractfile(member)` (if `src_stream is None`, raise
+            `tarfile.ReadError(f"cannot extract member {member.name}")`) and stream its
+            full decompressed contents in chunks to `temp_path`, verifying that the
+            number of bytes written equals `member.size` (if fewer bytes are read before
+            EOF, raise `EOFError(f"truncated archive member {member.name}")`).
+         4. Apply sanitized file permissions `os.chmod(temp_path, member.mode & 0o0777)`
+            (restoring executable bits such as `0o755` while preventing
+            setuid/setgid/sticky bits).
+         5. Atomically commit the file via `os.replace(temp_path, dst_file)`.
+       - **Exact Failure Contract on Phase 2 `ARCHIVE_ERRORS` (Truncated/Corrupt Payload or I/O Error on File $k$)**:
+         - A `.tar.gz` archive whose tar headers are intact can pass Phase 1
+           `tf.getmembers()` and fail during Phase 2 while decompressing member $k$'s
+           data blocks or verifying the gzip CRC32/ISIZE trailer (raising `EOFError`,
+           `zlib.error`, `gzip.BadGzipFile`, `tarfile.ReadError`, `tarfile.StreamError`,
+           or `OSError`).
+         - When any exception in `ARCHIVE_ERRORS` occurs on file $k$:
+           1. **Temporary-file and staging cleanup**: `temp_path.unlink(missing_ok=True)`
+              is always executed before returning, guaranteeing that **zero
+              `.pipebridge-unstash-*.tmp` temporary files remain in
+              `$GITHUB_WORKSPACE`**, and `<unstash_root>/<name>` is removed via
+              `shutil.rmtree(..., ignore_errors=True)`.
+           2. **State of failing file $k$**: Because `os.replace(temp_path, dst_file)` is
+              called only after all `member.size` bytes of file $k$ have been
+              decompressed into `temp_path` and `chmod` has succeeded, a truncation or
+              decompression error on file $k$ **never leaves `dst_file` half-written or
+              corrupted** (if `dst_file` did not exist, it remains absent; if `dst_file`
+              existed prior to `unstash`, its previous bytes remain intact).
+           3. **State of previously restored files $1 \dots k-1$**: Files $1 \dots k-1$
+              that were already completely decompressed and committed via `os.replace`
+              before file $k$ failed **remain on disk in `$GITHUB_WORKSPACE`** (multi-file
+              restoration into a live workspace does not snapshot or roll back
+              already-committed files $1 \dots k-1$, matching single-job
+              `pipebridge_unstash.py`). Files $k+1 \dots N$ are not processed.
+           4. **Clear nonzero diagnostic**: Print
+              `pipebridge-unstash: failed restoring '<rel>' from stash '<name>': <exc>`
+              to `stderr` and exit `1` immediately, failing the workflow step and job.
+     - After all $N$ files in Phase 2 succeed, remove `<unstash_root>/<name>` so a
+       subsequent `unstash` in the same job starts from a clean staging directory.
 
-8. **Runner Temp Cleanup vs. GitHub Artifact Retention**:
-   - **Runner-local cleanup**: Every job that executes any local or cross-job `stash` or
-     `unstash` emits the final cleanup step:
+9. **Runner Temp Cleanup vs. GitHub Artifact Retention**:
+   - **Runner-local cleanup**: Every multi-job or matrix job that executes any local or
+     cross-job `stash` or `unstash` emits the final cleanup step removing that job's
+     scoped temporary root (plus any legacy `pipebridge-stash` directory):
      ```yaml
      - name: Remove pipebridge stash
        if: always()
        continue-on-error: true
-       run: python3 -c 'import os, shutil; rt=os.environ["RUNNER_TEMP"]; [shutil.rmtree(os.path.join(rt, d), ignore_errors=True) for d in ("pipebridge-stash", "pipebridge-stash-archive", "pipebridge-unstash-archive")]'
+       env:
+         PIPEBRIDGE_STASH_ROOT: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+       run: python3 -c 'import os, shutil; shutil.rmtree(os.environ["PIPEBRIDGE_STASH_ROOT"], ignore_errors=True)'
      ```
-     (For legacy single-job sequential workflows, the exact existing cleanup command
-     string in [`src/pipebridge/workflow.py`](../src/pipebridge/workflow.py) line 385 is
-     preserved verbatim for byte-identity.)
+     (For matrix jobs, `PIPEBRIDGE_STASH_ROOT` includes `-${{ strategy.job-index }}`; for
+     legacy single-job sequential workflows, the exact existing cleanup command string in
+     [`src/pipebridge/workflow.py`](../src/pipebridge/workflow.py) line 385 is preserved
+     verbatim for byte-identity.)
    - **GitHub Artifact Retention**: Unlike Jenkins stashes (which live only in the
      controller's build directory for the duration of the build), artifacts uploaded via
      `actions/upload-artifact` persist in GitHub Actions storage after the workflow run
@@ -1017,25 +1140,38 @@ flowchart TD
        (**proposed**, severity `blocker`):
        `"Matrix stage '<stage>' has <len(C_surviving)> surviving cells after applying excludes, exceeding the GitHub Actions limit of 256 jobs per matrix."`
 
-5. **Deterministic, Collision-Free Cell Identities**:
+5. **Deterministic, Collision-Checked Cell Identities**:
    - Simple hyphen-joined coordinate strings (such as `f"{c['A']}-{c['B']}"`) are
      **not collision-free**: cell `("a-b", "c")` and cell `("a", "b-c")` both join to
      `"a-b-c"`.
-   - For every surviving cell $c = ((A_1, v_1), \dots, (A_k, v_k))$, pipebridge computes
-     its canonical JSON representation and SHA-256 prefix:
+   - For every surviving cell $c = ((A_1, v_1), \dots, (A_k, v_k))$, pipebridge serializes
+     the ordered `(axis, value)` pairs as canonical JSON:
      ```python
      canonical = json.dumps([[a, v] for a, v in cell], separators=(",", ":"), ensure_ascii=False)
-     digest12 = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+     full_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
      slug = "-".join(
          f"{a.lower()}_{re.sub(r'[^a-zA-Z0-9]+', '_', v).strip('_')[:16]}"
          for a, v in cell
      )[:48]
-     cell_id = f"cell-{slug}-{digest12}"
      ```
-   - Because `json.dumps([[a, v], ...])` is an injective length-delimited encoding over
-     ordered `(axis, value)` pairs, `("a-b", "c")` (`[["A","a-b"],["B","c"]]`) and
-     `("a", "b-c")` (`[["A","a"],["B","b-c"]]`) always produce distinct digests and
-     distinct `cell_id` values.
+   - While `canonical` is an injective encoding over ordered `(axis, value)` pairs (so
+     `[["A","a-b"],["B","c"]]` and `[["A","a"],["B","b-c"]]` are distinct byte strings),
+     a truncated 12-hex-character SHA-256 prefix (`full_digest[:12]`) is **not**
+     mathematically guaranteed collision-free across arbitrary inputs.
+   - Therefore, `assign_cell_ids(surviving_cells)` enforces uniqueness across all
+     surviving cells in the matrix using the exact same two-stage collision-resolution
+     algorithm as `assign_artifact_names` (§4.5.4):
+     1. Start with digest prefix length $k = 12$:
+        $\text{cand}_k(c) = \texttt{"cell-"} \mathbin{\Vert} \text{slug}(c) \mathbin{\Vert} \texttt{"-"} \mathbin{\Vert} \text{full\_digest}(c)[:k]$.
+     2. **Prefix Extension**: If any two distinct surviving cells produce the same
+        $\text{cand}_k(c)$ (or the same digest prefix $\text{full\_digest}(c)[:k]$),
+        increase $k$ in steps of 4 ($12 \to 16 \to 20 \to \dots \to 64$) until all cell
+        IDs in the matrix are unique.
+     3. **Full-Digest Fallback Disambiguation**: If a collision remains at $k = 64$ (for
+        example, under a forced-collision test stub that returns identical 64-character
+        digests), preserve the first cell in lexicographical declaration order and append
+        a deterministic 1-based ordinal suffix `-2`, `-3`, … to subsequent colliding cell
+        IDs.
 
 ---
 
@@ -1205,7 +1341,7 @@ flowchart TD
 | `PB-STASH-MISSING` | `blocker` | `cross-job unstash step` | In a multi-job workflow, `unstash '<name>'` has no earlier `stash '<name>'` in the same job or any dominating upstream job in `needs:`. |
 | `PB-STASH-AMBIGUOUS` | `blocker` | `cross-job stash step` | Duplicate `stash '<name>'` across multiple jobs in a multi-job graph, or `stash '<name>'` inside a `matrix` stage consumed by a downstream job outside the matrix. |
 | `PB-MATRIX-LIMIT` | `blocker` | `matrix cell expansion limit` | Matrix raw Cartesian product exceeds `4096` combinations or surviving cells after exclusions exceed GitHub Actions' `256`-job limit. |
-| `PB-ASSUME-WORKSPACE-ISOLATION` | `info` | `workspace isolation acknowledgement` | Operator supplied a valid `--workspace-contract` acknowledging clean per-job checkouts and explicit cross-job stash transfers. |
+| `PB-ASSUME-WORKSPACE-ISOLATION` | `info` | `workspace isolation acknowledgement` | Operator supplied a valid `--workspace-contract` acknowledging that jobs must not rely on another job's filesystem state beyond explicit cross-job stash transfers. |
 | `PB-WORKSPACE-CONTRACT-UNUSED` | `info` | `workspace contract` | An entry in `--workspace-contract` `jobs` is not a generated job ID in this pipeline. |
 | `PB-ASSUME-ARTIFACT-STASH` | `info` | `artifact-backed cross-job stash` | A cross-job `stash` was lowered to a validated `.tar.gz` archive uploaded via `actions/upload-artifact` with `retention-days: 1`. |
 
@@ -1328,19 +1464,23 @@ jobs:
         run: |2-
           mkdir -p dist && printf "%s\n" "#!/usr/bin/env bash" "printf binary-payload" > dist/app.bin && chmod +x dist/app.bin
       - name: Build (step 2)
+        env:
+          PIPEBRIDGE_STASH_ROOT: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
         run: |2-
           python3 'migration/scripts/pipebridge_stash.py' --archive 'dist-bin' 'dist/**' 'dist/*.tmp'
       - name: Upload stash "dist-bin"
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 (pinned to full commit SHA)
         with:
           name: pb-stash-dist-bin-83862666c1a2
-          path: ${{ runner.temp }}/pipebridge-stash-archive/dist-bin/stash.tar.gz
+          path: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/stash-archive/dist-bin/stash.tar.gz
           retention-days: 1
           if-no-files-found: error
       - name: Remove pipebridge stash
         if: always()
         continue-on-error: true
-        run: python3 -c 'import os, shutil; rt=os.environ["RUNNER_TEMP"]; [shutil.rmtree(os.path.join(rt, d), ignore_errors=True) for d in ("pipebridge-stash", "pipebridge-stash-archive", "pipebridge-unstash-archive")]'
+        env:
+          PIPEBRIDGE_STASH_ROOT: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+        run: python3 -c 'import os, shutil; shutil.rmtree(os.environ["PIPEBRIDGE_STASH_ROOT"], ignore_errors=True)'
 
   verify-unit-tests:
     needs: [build]
@@ -1352,9 +1492,10 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 (pinned to full commit SHA)
         with:
           name: pb-stash-dist-bin-83862666c1a2
-          path: ${{ runner.temp }}/pipebridge-unstash-archive/dist-bin
+          path: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/unstash-archive/dist-bin
       - name: Unit Tests
         env:
+          PIPEBRIDGE_STASH_ROOT: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
           TEST_TYPE: unit
         run: |2-
           python3 'migration/scripts/pipebridge_unstash.py' --archive 'dist-bin'
@@ -1366,7 +1507,9 @@ jobs:
       - name: Remove pipebridge stash
         if: always()
         continue-on-error: true
-        run: python3 -c 'import os, shutil; rt=os.environ["RUNNER_TEMP"]; [shutil.rmtree(os.path.join(rt, d), ignore_errors=True) for d in ("pipebridge-stash", "pipebridge-stash-archive", "pipebridge-unstash-archive")]'
+        env:
+          PIPEBRIDGE_STASH_ROOT: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+        run: python3 -c 'import os, shutil; shutil.rmtree(os.environ["PIPEBRIDGE_STASH_ROOT"], ignore_errors=True)'
 
   verify-lint:
     needs: [build]
@@ -1390,8 +1533,10 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 (pinned to full commit SHA)
         with:
           name: pb-stash-dist-bin-83862666c1a2
-          path: ${{ runner.temp }}/pipebridge-unstash-archive/dist-bin
+          path: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/unstash-archive/dist-bin
       - name: Package
+        env:
+          PIPEBRIDGE_STASH_ROOT: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
         run: |2-
           python3 'migration/scripts/pipebridge_unstash.py' --archive 'dist-bin'
       - name: Package (step 2)
@@ -1400,7 +1545,9 @@ jobs:
       - name: Remove pipebridge stash
         if: always()
         continue-on-error: true
-        run: python3 -c 'import os, shutil; rt=os.environ["RUNNER_TEMP"]; [shutil.rmtree(os.path.join(rt, d), ignore_errors=True) for d in ("pipebridge-stash", "pipebridge-stash-archive", "pipebridge-unstash-archive")]'
+        env:
+          PIPEBRIDGE_STASH_ROOT: ${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+        run: python3 -c 'import os, shutil; shutil.rmtree(os.environ["PIPEBRIDGE_STASH_ROOT"], ignore_errors=True)'
 ```
 
 ---
@@ -1669,17 +1816,29 @@ When converted from the repository root with `--output migration`,
 2. **`src/pipebridge/stash.py`**:
    - Extend `validate_job_stashes()` to `validate_graph_stashes(job_graph)` to classify
      stashes as intra-job (`local`) vs. cross-job (`artifact`), verify unique producer
-     names and `needs:` dominance across the DAG, and compute collision-free artifact
-     names (`pb-stash-<sanitized>-<sha256_12>`).
+     names and `needs:` dominance across the DAG, and compute collision-checked artifact
+     names via `assign_artifact_names()` (starting at 12-hex-char SHA-256 prefix,
+     extending prefix length in steps of 4 on collision up to 64 hex chars, with
+     deterministic `-2`, `-3` ordinal fallback).
    - Extend `STASH_HELPER_SOURCE` (`pipebridge_stash.py`) and `UNSTASH_HELPER_SOURCE`
-     (`pipebridge_unstash.py`) with `--archive` mode:
+     (`pipebridge_unstash.py`) with `--archive` mode and `PIPEBRIDGE_STASH_ROOT`
+     run/attempt/job/cell scoping:
      - Pack only matched regular files with sanitized permission bits
        (`st_mode & 0o0777`, `uid=0`, `gid=0`).
      - Perform full Phase 1 prevalidation of all archive members and workspace
-       destination paths before Phase 2 atomic per-file restoration.
+       destination paths before Phase 2 atomic per-file restoration, catching
+       `ARCHIVE_ERRORS = (OSError, tarfile.TarError, EOFError, zlib.error)` across both
+       phases with guaranteed `.tmp` file and staging cleanup.
 3. **`src/pipebridge/workflow.py`**:
-   - Emit `pipebridge_stash.py --archive` + `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` (`# v4.6.2 (pinned to full commit SHA)`, `retention-days: 1`) for cross-job producers.
-   - Emit `actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093` (`# v4.3.0 (pinned to full commit SHA)`) into `${{ runner.temp }}/pipebridge-unstash-archive/<name>` + `pipebridge_unstash.py --archive` for cross-job consumers.
+   - Emit `PIPEBRIDGE_STASH_ROOT` (`${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}`
+     or with `-${{ strategy.job-index }}` on matrix jobs), `pipebridge_stash.py --archive`,
+     and `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`
+     (`# v4.6.2 (pinned to full commit SHA)`, `retention-days: 1`) for cross-job
+     producers.
+   - Emit `actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093`
+     (`# v4.3.0 (pinned to full commit SHA)`) into the job's scoped
+     `unstash-archive/<name>` directory + `pipebridge_unstash.py --archive` for cross-job
+     consumers.
 
 ### Increment 3: Literal Matrix Axes and Exclusions
 1. **`src/pipebridge/model.py` & `src/pipebridge/findings.py`**:
@@ -1693,8 +1852,9 @@ When converted from the repository root with `--output migration`,
      `environment` or `withCredentials` variables).
    - Validate literal string axis values, unknown/duplicate exclude coordinates, raw
      combination cap (`4096`), exact surviving cell set $\mathcal{C}_{\text{surviving}}$
-     ($1 \le |\mathcal{C}_{\text{surviving}}| \le 256$), and collision-free `cell_id`
-     digests.
+     ($1 \le |\mathcal{C}_{\text{surviving}}| \le 256$), and collision-checked `cell_id`
+     values via `assign_cell_ids()` (with prefix extension and deterministic ordinal
+     fallback).
    - Block cross-job consumption of stashes produced inside a `matrix` stage with
      `PB-STASH-AMBIGUOUS` while permitting upstream-to-matrix fan-out and same-cell local
      stash/unstash.
@@ -1710,20 +1870,25 @@ When converted from the repository root with `--output migration`,
 
 The implementation across Increments 1–3 must pass all of the following acceptance tests:
 
-1. **Build -> Parallel Unit/Lint -> Package with Exact Restored Path and Bytes**:
+1. **Build -> Parallel Unit/Lint -> Package with Exact Restored Path, Bytes, and Run/Job Temporary Isolation**:
    - Converting [`examples/parallel-matrix/success/build-parallel-package.Jenkinsfile`](../examples/parallel-matrix/success/build-parallel-package.Jenkinsfile)
      with its `--workspace-contract` exits `0`, passes `yaml.safe_load` and
      `actionlint`, and emits four enabled jobs (`build`, `verify-unit-tests`,
      `verify-lint`, `package`) with `needs: [build]` on both branches and
      `needs: [verify-unit-tests, verify-lint]` on `package`.
-   - Controlled multi-job execution (running each job in a separate fresh workspace
-     directory, transferring only the archive file produced at
-     `$RUNNER_TEMP/pipebridge-stash-archive/dist-bin/stash.tar.gz` to the consumer jobs'
-     `$RUNNER_TEMP/pipebridge-unstash-archive/dist-bin/stash.tar.gz`) restores
+   - Controlled multi-job execution (transferring only the archive file produced at
+     `$PIPEBRIDGE_STASH_ROOT/stash-archive/dist-bin/stash.tar.gz` to the consumer jobs'
+     `$PIPEBRIDGE_STASH_ROOT/unstash-archive/dist-bin/stash.tar.gz`) restores
      `dist/app.bin` at the exact relative path `dist/app.bin` with byte-identical
      contents, excludes `dist/*.tmp`, executes `./dist/app.bin` in `verify-unit-tests`,
      and produces `dist/app.tar.gz` in `package`.
-2. **Executable-Mode Preservation, Hidden Files, and Archive Prevalidation**:
+   - **Self-hosted runner stale-stash isolation**: Simulating a reused self-hosted runner
+     by pre-populating `$RUNNER_TEMP` with a stale stash directory from an earlier run ID
+     (`pipebridge-100-1-build`) or different job ID (`pipebridge-200-1-other-job`) proves
+     that the current job (`pipebridge-200-1-verify-unit-tests`) never reads or restores
+     the stale stash, and its `if: always()` cleanup removes its own scoped
+     `PIPEBRIDGE_STASH_ROOT`.
+2. **Executable-Mode Preservation, Hidden Files, Archive Prevalidation, and Corrupt/Truncated Archive Handling**:
    - A stashed file with mode `0o755` (`chmod +x dist/app.bin`) is restored with
      executable mode `0o755` (`os.access(restored, os.X_OK) is True`), while setuid /
      setgid / sticky bits (`0o7000`) on a source file are stripped (`mode & 0o0777`).
@@ -1738,6 +1903,23 @@ The implementation across Increments 1–3 must pass all of the following accept
      directory or existing directory in `$GITHUB_WORKSPACE` causes
      `pipebridge_unstash.py --archive` to exit `2` during Phase 1 prevalidation with
      **zero files written or modified** in `$GITHUB_WORKSPACE`.
+   - **Corrupt / truncated archive in Phase 1 (header failure)**: Passing a non-gzip
+     file, a corrupt gzip header, or a `.tar.gz` truncated inside the tar header table to
+     `pipebridge_unstash.py --archive` catches `ARCHIVE_ERRORS`, prints
+     `pipebridge-unstash: corrupt or unreadable stash archive '<name>': ...` to `stderr`,
+     removes the staging directory `<unstash_root>/<name>`, leaves **zero files and zero
+     `.pipebridge-unstash-*.tmp` files** in `$GITHUB_WORKSPACE`, and exits `2`.
+   - **Corrupt / truncated archive in Phase 2 (mid-stream payload failure)**: Constructing
+     a two-file `.tar.gz` archive (`a.txt` followed by `b.txt`) whose tar member headers
+     are intact (so Phase 1 `tf.getmembers()` succeeds) but whose compressed payload is
+     truncated or corrupted midway through `b.txt` causes `pipebridge_unstash.py --archive`
+     to catch `ARCHIVE_ERRORS` (`EOFError` / `zlib.error` / `tarfile.ReadError`), unlink
+     the in-progress `.pipebridge-unstash-*.tmp` temporary file, remove
+     `<unstash_root>/<name>`, leave `a.txt` intact in `$GITHUB_WORKSPACE`, leave `b.txt`
+     unmodified (absent if new, or with its pre-existing bytes intact if overwriting—never
+     half-written), print
+     `pipebridge-unstash: failed restoring 'b.txt' from stash '<name>': ...` to `stderr`,
+     and exit `1`.
 3. **Branch Failure, Sibling Continuation, and Fan-In Skipped**:
    - In a controlled DAG execution runner where `verify-unit-tests` exits non-zero (`1`)
      and `verify-lint` exits `0`, `verify-lint` still executes to completion and writes
@@ -1781,7 +1963,7 @@ The implementation across Increments 1–3 must pass all of the following accept
      emits `runs-on: ubuntu-latest`, **never** `runs-on: ${{ matrix.OS }}`.
    - An interpolated stage/cell agent label `agent { label "${OS}" }` emits `PB-INTERP`
      and `PB-AGENT` (exit `2`, all jobs `if: false`).
-8. **Overlapping Exclusions and Collision-Resistant Matrix Identities**:
+8. **Overlapping Exclusions, Collision-Checked Identities, and Forced-Collision Regressions**:
    - A matrix with axes `A: ['1', '2', '3']` and `B: ['x', 'y']` ($3 \times 2 = 6$ raw
      combinations) and two overlapping exclusions (`exclude { A='1' }` removing 2 cells,
      and `exclude { A='1', B='x' }` overlapping with the first) computes exactly
@@ -1793,6 +1975,17 @@ The implementation across Increments 1–3 must pass all of the following accept
      `yaml.safe_load(workflow_text)` as Python `str` objects.
    - Cell IDs for `("a-b", "c")` and `("a", "b-c")` are distinct, and artifact names for
      stash names `app.bin` and `app_bin` are distinct.
+   - **Forced-collision regression**:
+     1. When the hash helper is stubbed in tests so two distinct stash names (`app.bin`
+        and `app_bin`) or two distinct matrix cells (`("a-b", "c")` and `("a", "b-c")`)
+        share an identical first 12 hex characters but diverge at characters 13–16,
+        `assign_artifact_names` and `assign_cell_ids` detect the 12-character collision
+        and deterministically extend the digest prefix to 16 hex characters, producing
+        distinct IDs.
+     2. When the hash helper is stubbed to return an identical full 64-character hex
+        digest for two distinct inputs, `assign_artifact_names` and `assign_cell_ids`
+        deterministically disambiguate the second colliding entry with `-2`, ensuring
+        generated artifact names and `cell_id` values never collide.
    - Reserved axis names (`include`, `exclude`, `GITHUB_TOKEN`, `RUNNER_OS`), duplicate
      axes/values, unknown exclude coordinates, zero surviving cells, and $> 256$
      surviving cells each exit `2` with `PB-MATRIX` or `PB-MATRIX-LIMIT` and `if: false`
