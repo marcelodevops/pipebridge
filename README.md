@@ -97,10 +97,11 @@ Malformed input and valid-but-unsupported input are deliberately distinguished: 
 | Jenkins construct | Status | Notes |
 | --- | --- | --- |
 | One declarative `pipeline { }` block | ✅ Supported | Surrounding Groovy is recognized and classified without evaluation (see rows below): mapped `@Library('name') _` / `@Library('name@rev') _` declarations (via `--library-map`) and reached top-level postlude `def <helper>(...) { ... }` definitions in the supported subset are resolved statically, and ordinary `import` statements are info-level (`PB-GROOVY-IMPORT`), while unreached postlude helpers and executable surrounding Groovy are blocked and never translated; genuinely scripted pipelines are still rejected with `PB-SCRIPT` |
-| `agent any` | ⚠️ With assumption | Target runner assumed `ubuntu-latest`; Jenkins `agent any` does **not** establish OS, installed tools, or network access (`PB-ASSUME-RUNNER`) |
-| Pipeline-level `agent { label '<literal>' }` | ⚠️ With assumption | Mapped to `runs-on: [self-hosted, <label>]` (`PB-ASSUME-RUNNER-LABEL`). This selects a runner label; it does **not** claim the same machine, OS, tools, network, or permissions. Expressions, variables, `self-hosted` in any casing, and every other label shape stay blocked |
-| `agent none`, stage-level agents, `node`, `docker`, `dockerfile`, `kubernetes`, label expressions | ❌ Blocked | `PB-AGENT` |
-| Sequential `stages` / `stage` / `steps` | ✅ Supported | Kept as sequential steps in **one** job so the filesystem (workspace) state is preserved between stages (`PB-SINGLE-JOB`) |
+| `agent any` | ⚠️ With assumption | Target runner assumed `ubuntu-latest`; Jenkins `agent any` does **not** establish OS, installed tools, or network access (`PB-ASSUME-RUNNER`). Supported at pipeline level and on `parallel` branch stages |
+| Pipeline-level or `parallel`-branch `agent { label '<literal>' }` | ⚠️ With assumption | Mapped to `runs-on: [self-hosted, <label>]` (`PB-ASSUME-RUNNER-LABEL`). This selects a runner label; it does **not** claim the same machine, OS, tools, network, or permissions. Expressions, variables, `self-hosted` in any casing, non-branch stage agents, and every other label shape stay blocked |
+| `agent none`, non-branch stage-level agents, parent-stage agents on `parallel`, `node`, `docker`, `dockerfile`, `kubernetes`, label expressions | ❌ Blocked | `PB-AGENT` |
+| Sequential `stages` / `stage` / `steps` | ✅ Supported | Kept as sequential steps in **one** job when no `parallel`/`matrix` is present so the filesystem (workspace) state is preserved between stages (`PB-SINGLE-JOB`); contiguous sequential stages before, between, or after `parallel` blocks are coalesced into single jobs |
+| Declarative `parallel { stage('<Branch>') { ... }+ }` | ⚠️ With `--workspace-contract` | Lowered to separate top-level GitHub Actions jobs wired with `needs:` edges (`PB-ASSUME-WORKSPACE-ISOLATION` when acknowledged via `--workspace-contract`; `PB-WORKSPACE-TRANSFER` blocker otherwise). Supports branch `agent any`, branch `agent { label '<literal>' }`, branch `environment`, and `failFast false` (or omitted). `failFast true` and `options { parallelsAlwaysFailFast() }` are blocked (`PB-PARALLEL-FAILFAST`); nested `parallel` remains `PB-PARALLEL` |
 | `sh` with literal strings, including multiline | ✅ Supported | Emitted as `run:` block scalars; shell variables like `$MY_VAR` are preserved as shell variables |
 | `echo` with literal strings | ✅ Supported | Translated to `printf '%s\n' …` to preserve Jenkins `echo` semantics (no shell expansion of the argument) |
 | `checkout scm` | ⚠️ With assumption | Becomes `actions/checkout`; assumes the workflow runs in the migrated source repository (`PB-ASSUME-CHECKOUT`) |
@@ -113,10 +114,11 @@ Malformed input and valid-but-unsupported input are deliberately distinguished: 
 | Triple-quoted strings `'''…'''`, `"""…"""` | ✅ Supported | Same rules as their single/double counterparts; newlines preserved |
 | `script { }` blocks and scripted pipelines | ❌ Blocked | `PB-SCRIPT` |
 | Shared libraries (`@Library('name') _`, `@Library('name@rev') _`) with `--library-map` | ⚠️ With assumption | Resolves only explicitly declared, locally mapped libraries (`PB-ASSUME-LIBRARY`); never fetches repositories or executes Groovy. Supports `vars/*.groovy` `def call` / local helpers, `sh`, `echo`, literal/forwarded parameters, bounded `withCredentials`, and single-job `stash`/`unstash`. Without `--library-map`, or for unmapped/ineligible forms, keeps `PB-LIB`. See [`docs/shared-library-migration-design.md`](docs/shared-library-migration-design.md) |
-| `stash` / `unstash` (literal names, bounded globs) | ⚠️ Single-job only | Generates `scripts/pipebridge_stash.py` and `scripts/pipebridge_unstash.py` storing files under `$RUNNER_TEMP/pipebridge-stash/<name>` with a final `always()` cleanup step. Cross-job/matrix transfer and `allowEmpty` are not supported |
+| `stash` / `unstash` (literal names, bounded globs) | ⚠️ Same-job only | Generates `scripts/pipebridge_stash.py` and `scripts/pipebridge_unstash.py` storing files under `$RUNNER_TEMP/pipebridge-stash/<name>` (or per-job `$PIPEBRIDGE_STASH_ROOT` in multi-job workflows) with a final `always()` cleanup step. Cross-job stash transfer is detected and blocked (`PB-WORKSPACE-TRANSFER`), missing/non-dominating producers emit `PB-STASH-MISSING`, and duplicate producers across jobs emit `PB-STASH-AMBIGUOUS`. `allowEmpty` is not supported |
 | Literal `withCredentials([string(credentialsId: '…', variable: 'NAME')])` in `steps` | ⚠️ With acknowledgement | One `string` binding whose body is only `sh` / `echo` / `checkout scm`. `NAME` becomes a step `env` key whose value is `${{ secrets.MAPPED }}` from an explicit `--credential-map`. pipebridge never reads secret values. Without `--secrets-ready` the job stays disabled (`PB-CRED-SETUP`). See [`docs/v0.4.0-credential-bindings-design.md`](docs/v0.4.0-credential-bindings-design.md) |
 | `credentials()`, other `withCredentials` forms, nested bindings, dynamic IDs | ❌ Blocked | `PB-CRED` — not migrated; unsupported bodies stay opaque |
-| `parallel` / `matrix` | ❌ Blocked | `PB-PARALLEL`, `PB-MATRIX` |
+| `matrix` | ❌ Blocked | `PB-MATRIX` |
+| `failFast true` / `options { parallelsAlwaysFailFast() }` | ❌ Blocked | `PB-PARALLEL-FAILFAST` |
 | `tools` | ❌ Blocked | `PB-TOOLS` |
 | `when`, `parameters`, `triggers`, `input`, `post`, `options` | ❌ Blocked | `PB-WHEN`, `PB-PARAM`, `PB-TRIGGER`, `PB-INPUT`, `PB-POST`, `PB-SYNTAX` |
 | Unknown or arbitrary Groovy syntax | ❌ Blocked | `PB-SYNTAX` |
@@ -183,8 +185,14 @@ Every report contains:
 | `PB-CRED-SETUP` | blocker | Mapped secrets have not been acknowledged |
 | `PB-CRED-MAP-UNUSED` | info | Credential map entry is not referenced |
 | `PB-ASSUME-CREDENTIALS` | info | User acknowledged mapped secrets; values were not verified |
-| `PB-PARALLEL` | blocker | `parallel` execution |
+| `PB-PARALLEL` | blocker | Unsupported `parallel` execution (nested `parallel`, empty `parallel`, or empty/duplicate branch names) |
+| `PB-PARALLEL-FAILFAST` | blocker | `failFast true` on a `parallel` stage or pipeline-level `options { parallelsAlwaysFailFast() }` |
 | `PB-MATRIX` | blocker | `matrix` execution |
+| `PB-WORKSPACE-TRANSFER` | blocker | Missing, unacknowledged (`"isolated_jobs_acknowledged": false`), or mismatched `--workspace-contract` on a multi-job pipeline, or cross-job `stash`/`unstash` transfer (deferred to Increment 2) |
+| `PB-ASSUME-WORKSPACE-ISOLATION` | info | Multi-job workspace isolation acknowledged via `--workspace-contract` |
+| `PB-WORKSPACE-CONTRACT-UNUSED` | info | `--workspace-contract` job entry does not match any generated job ID |
+| `PB-STASH-MISSING` | blocker | `unstash` references a stash with no earlier unblocked producer in the same job or a dominating ancestor job |
+| `PB-STASH-AMBIGUOUS` | blocker | Multiple jobs produce the same stash name |
 | `PB-AGENT` | blocker | Unsupported agent declaration (`agent none`, stage-level agents, node/docker/dockerfile/kubernetes, label expressions, or a label outside the literal grammar) |
 | `PB-TOOLS` | blocker | `tools` declaration |
 | `PB-WHEN` | blocker | Stage conditions (`when`) |
