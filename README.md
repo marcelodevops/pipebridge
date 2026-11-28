@@ -4,6 +4,8 @@ A Python CLI that migrates declarative Jenkins pipelines (`Jenkinsfile`) to GitH
 
 pipebridge translates a deliberately limited, clearly documented subset of Jenkins declarative pipeline syntax and produces an actionable migration report alongside the generated workflow. It **never silently discards unsupported behavior**, never replaces an unsupported step with an `echo` that appears to succeed, and never invents a "migration confidence percentage".
 
+> **Work in progress — alpha software.** Pipebridge is under active development. Migration coverage is expanding, and documented limitations are being addressed incrementally; some features still require manual migration. See [What gets migrated](#what-gets-migrated) and [Known limitations](#known-limitations) for current support. Review generated workflows and migration reports, and test them in your own environment before production use.
+
 ## Design principles
 
 - **Parse, don't regex.** A real tokenizer/parser with line and column tracking handles a documented grammar subset; no regex-substitution conversion.
