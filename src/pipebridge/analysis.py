@@ -19,9 +19,18 @@ from .findings import (
 )
 from .credentials import CredentialMap, resolve_credentials
 from .librarymap import LibraryMap
-from .model import CredentialInventory, LibraryInventory, Pipeline, Span
+from .model import (
+    CredentialInventory,
+    JobGraph,
+    LibraryInventory,
+    Pipeline,
+    Span,
+    Stage,
+    build_job_graph,
+)
 from .parser import parse
-from .stash import validate_job_stashes
+from .stash import validate_graph_stashes
+from .workspace import WorkspaceContract, validate_workspace_contract
 
 # Jenkins-specific environment variables that have no value on GitHub
 # Actions runners. Referenced shell variables are preserved as-is but
@@ -68,6 +77,8 @@ class AnalysisResult:
         credential_map_supplied: bool = False,
         secrets_ready: bool = False,
         library_inventory: LibraryInventory | None = None,
+        job_graph: JobGraph | None = None,
+        workspace_contract_report: dict | None = None,
     ) -> None:
         self.findings = findings
         self.pipeline = pipeline
@@ -76,6 +87,17 @@ class AnalysisResult:
         self.credential_map_supplied = credential_map_supplied
         self.secrets_ready = secrets_ready
         self.library_inventory = library_inventory or LibraryInventory()
+        self.job_graph = job_graph if job_graph is not None else build_job_graph(pipeline)
+        self.workspace_contract_report = workspace_contract_report or {
+            "required": False,
+            "supplied": False,
+            "status": "not_required",
+            "expected_contract": {
+                "schema_version": 1,
+                "isolated_jobs_acknowledged": True,
+                "jobs": {},
+            },
+        }
 
     @property
     def has_blockers(self) -> bool:
@@ -100,6 +122,7 @@ def analyze_source(
     secrets_ready: bool = False,
     library_map: LibraryMap | None = None,
     source_path: str | Path | None = None,
+    workspace_contract: WorkspaceContract | None = None,
 ) -> AnalysisResult:
     """Parse and analyze a Jenkinsfile, producing ordered findings.
 
@@ -115,10 +138,15 @@ def analyze_source(
     findings.extend(
         resolve_credentials(inventory, pipeline, credential_map, secrets_ready)
     )
-    findings.extend(validate_job_stashes(pipeline))
+    job_graph = build_job_graph(pipeline)
+    findings.extend(validate_graph_stashes(pipeline, job_graph))
+    ws_findings, ws_report = validate_workspace_contract(
+        job_graph, pipeline, workspace_contract
+    )
+    findings.extend(ws_findings)
 
     if pipeline is not None:
-        findings.extend(_standard_assumptions(pipeline))
+        findings.extend(_standard_assumptions(pipeline, job_graph))
         findings.extend(_scan_translated(pipeline))
 
     findings = _dedupe(findings)
@@ -131,6 +159,8 @@ def analyze_source(
         credential_map_supplied=credential_map is not None,
         secrets_ready=secrets_ready,
         library_inventory=library_inventory,
+        job_graph=job_graph,
+        workspace_contract_report=ws_report,
     )
 
 
@@ -147,10 +177,13 @@ def models_implicit_checkout(pipeline: Pipeline) -> bool:
     """
     if pipeline.blocked or not pipeline.stages:
         return False
-    return any(stage.steps for stage in pipeline.stages)
+    return any(
+        stage.steps or any(branch.steps for branch in stage.branches)
+        for stage in pipeline.stages
+    )
 
 
-def _standard_assumptions(pipeline: Pipeline) -> list[Finding]:
+def _standard_assumptions(pipeline: Pipeline, job_graph: JobGraph | None = None) -> list[Finding]:
     base = pipeline.span
     out = [
         Finding(
@@ -176,7 +209,10 @@ def _standard_assumptions(pipeline: Pipeline) -> list[Finding]:
             suggestion="Add push/pull_request/schedule triggers deliberately after review.",
         ),
     ]
-    if pipeline.stages:
+    is_legacy = job_graph.is_legacy_sequential if job_graph is not None else not (
+        pipeline.has_parallel or pipeline.has_matrix
+    )
+    if pipeline.stages and is_legacy:
         out.append(
             Finding(
                 code=PB_SINGLE_JOB,
@@ -234,7 +270,57 @@ def _standard_assumptions(pipeline: Pipeline) -> list[Finding]:
                 ),
             )
         )
+    for stage in pipeline.stages:
+        for branch in stage.branches:
+            if branch.has_agent_any:
+                span = branch.agent_span or branch.span
+                out.append(
+                    Finding(
+                        code=PB_ASSUME_RUNNER,
+                        severity="info",
+                        construct="agent any",
+                        message=(
+                            f"Parallel branch '{branch.name}' in stage '{stage.name}' "
+                            "uses 'agent any', which assumes the 'ubuntu-latest' runner."
+                        ),
+                        line=span.line,
+                        col=span.col,
+                        suggestion="Verify the runner image provides every tool the branch commands need.",
+                    )
+                )
+            if branch.agent_label is not None:
+                span = branch.agent_label_span or branch.span
+                label = branch.agent_label
+                out.append(
+                    Finding(
+                        code=PB_ASSUME_RUNNER_LABEL,
+                        severity="info",
+                        construct="agent label",
+                        message=(
+                            f"Jenkins agent label '{label}' on parallel branch "
+                            f"'{branch.name}' in stage '{stage.name}' was mapped to "
+                            f"runs-on: [self-hosted, {label}]. This assumes a "
+                            f"self-hosted GitHub Actions runner with label '{label}' "
+                            "exists and provides the required OS, tools, and workspace behavior."
+                        ),
+                        line=span.line,
+                        col=span.col,
+                        suggestion=(
+                            "Verify a self-hosted runner with this label exists and "
+                            "matches the Jenkins agent before enabling the workflow."
+                        ),
+                    )
+                )
     return out
+
+
+def _iter_stages_for_scan(pipeline: Pipeline) -> list[tuple[Stage, str]]:
+    items: list[tuple[Stage, str]] = []
+    for stage in pipeline.stages:
+        items.append((stage, f"stage '{stage.name}' environment"))
+        for branch in stage.branches:
+            items.append((branch, f"parallel branch '{branch.name}' environment"))
+    return items
 
 
 def _scan_translated(pipeline: Pipeline) -> list[Finding]:
@@ -263,7 +349,7 @@ def _scan_translated(pipeline: Pipeline) -> list[Finding]:
                 ),
             )
         )
-    for stage in pipeline.stages:
+    for stage, env_context in _iter_stages_for_scan(pipeline):
         findings.extend(_scan_github_expressions(stage.name, stage.dollar_spans, "stage name"))
         for step in stage.steps:
             if step.kind == "checkout":
@@ -312,7 +398,7 @@ def _scan_translated(pipeline: Pipeline) -> list[Finding]:
                     _scan_github_expressions(arg_text, arg_spans, label)
                 )
         for env_var in stage.env:
-            findings.extend(_scan_env_value(env_var, f"stage '{stage.name}' environment"))
+            findings.extend(_scan_env_value(env_var, env_context))
     for env_var in pipeline.env:
         findings.extend(_scan_env_value(env_var, "pipeline environment"))
     return findings

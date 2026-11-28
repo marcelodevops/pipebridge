@@ -46,7 +46,7 @@ from .model import (
 
 _VARIABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 _SECRET_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,99}$")
-_RESERVED_PREFIXES = ("GITHUB_", "RUNNER_")
+_RESERVED_PREFIXES = ("GITHUB_", "RUNNER_", "PIPEBRIDGE_")
 _MAP_SUGGESTION = (
     "Add an explicit credential-ID to secret-name mapping. pipebridge does "
     "not guess, trim, or case-fold credential IDs."
@@ -260,6 +260,11 @@ def resolve_credentials(
             if stage.name in blocked_names:
                 stage.blocked = True
                 stage.steps.clear()
+            for branch in stage.branches:
+                branch_key = f"{stage.name} / {branch.name}"
+                if branch.name in blocked_names or branch_key in blocked_names:
+                    branch.blocked = True
+                    branch.steps.clear()
 
     if resolved:
         anchor = resolved[0]

@@ -6,7 +6,13 @@ import datetime
 import json
 
 from . import __version__
-from .model import STATUS_RESOLVED, CredentialInventory, LibraryInventory
+from .model import (
+    STATUS_RESOLVED,
+    CredentialInventory,
+    JobGraph,
+    LibraryInventory,
+    build_job_graph,
+)
 
 _TRUNCATE = 72
 
@@ -23,6 +29,32 @@ def build_report(analysis, source_path: str, validation: dict | None) -> dict:
     pipeline = analysis.pipeline
     if pipeline is not None:
         for stage in pipeline.stages:
+            if stage.is_parallel and stage.branches:
+                for branch in stage.branches:
+                    b_blocked = pipeline.blocked or stage.blocked or branch.blocked
+                    entry = {
+                        "stage": f"{stage.name} / {branch.name}",
+                        "source_line": branch.span.line,
+                        "blocked": b_blocked,
+                        "steps": [],
+                    }
+                    if not b_blocked:
+                        for step in branch.steps:
+                            step_entry: dict = {
+                                "kind": step.kind,
+                                "source_line": step.span.line,
+                                "detail": step.text,
+                            }
+                            if getattr(step, "script_path", None) is not None:
+                                step_entry["script_path"] = step.script_path
+                            if getattr(step, "source_path", None) is not None:
+                                step_entry["source_path"] = step.source_path
+                            if getattr(step, "args", ()):
+                                step_entry["args"] = list(step.args)
+                            entry["steps"].append(step_entry)
+                            translated_steps += 1
+                    translated_stages.append(entry)
+                continue
             entry = {
                 "stage": stage.name,
                 "source_line": stage.span.line,
@@ -86,9 +118,51 @@ def build_report(analysis, source_path: str, validation: dict | None) -> dict:
         "blockers": [f.code for f in blockers],
         "assumptions": [f.code for f in infos],
         "translated": translated_stages,
+        "jobs": _jobs_section(analysis, conversion_blocked),
+        "workspace_contract": _workspace_contract_section(analysis),
         "credentials": _credentials_section(analysis),
         "libraries": _libraries_section(analysis),
         "validation": validation,
+    }
+
+
+def _jobs_section(analysis, conversion_blocked: bool) -> list[dict]:
+    job_graph: JobGraph = getattr(analysis, "job_graph", None) or build_job_graph(
+        getattr(analysis, "pipeline", None)
+    )
+    out: list[dict] = []
+    for job in job_graph.jobs:
+        out.append(
+            {
+                "id": job.id,
+                "name": job.name,
+                "kind": job.kind,
+                "needs": list(job.needs),
+                "runs_on": list(job.runs_on)
+                if isinstance(job.runs_on, list)
+                else job.runs_on,
+                "blocked": bool(job.blocked or conversion_blocked),
+                "stages": [stage.name for stage in job.stages],
+                "stashes_produced": list(job.stashes_produced),
+                "stashes_consumed": list(job.stashes_consumed),
+            }
+        )
+    return out
+
+
+def _workspace_contract_section(analysis) -> dict:
+    raw = getattr(analysis, "workspace_contract_report", None)
+    if isinstance(raw, dict):
+        return raw
+    return {
+        "required": False,
+        "supplied": False,
+        "status": "not_required",
+        "expected_contract": {
+            "schema_version": 1,
+            "isolated_jobs_acknowledged": True,
+            "jobs": {},
+        },
     }
 
 
@@ -243,6 +317,52 @@ def _markdown_credentials(credentials: dict) -> list[str]:
     return lines
 
 
+def _markdown_workspace_contract(workspace_contract: dict, jobs: list[dict]) -> list[str]:
+    if not workspace_contract.get("required"):
+        return []
+    lines: list[str] = [
+        "## Execution graph (jobs)",
+        "",
+        "| Job ID | Name | Kind | Needs | Runs-on | Blocked |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for job in jobs:
+        needs = ", ".join(job.get("needs") or [])
+        runs_on = job.get("runs_on")
+        if isinstance(runs_on, list):
+            runs_on_str = "[" + ", ".join(str(x) for x in runs_on) + "]"
+        else:
+            runs_on_str = str(runs_on or "ubuntu-latest")
+        lines.append(
+            "| {jid} | {name} | {kind} | {needs} | {runs_on} | {blocked} |".format(
+                jid=_md_cell(job.get("id")),
+                name=_md_cell(job.get("name")),
+                kind=_md_cell(job.get("kind")),
+                needs=_md_cell(needs or None),
+                runs_on=_md_cell(runs_on_str),
+                blocked="yes" if job.get("blocked") else "no",
+            )
+        )
+    lines.extend(
+        [
+            "",
+            "## Workspace isolation contract",
+            "",
+            "Multi-job workflow generation splits Jenkins execution across isolated "
+            "GitHub Actions runner workspaces. Save the expected contract below to a "
+            "JSON file (for example `workspace-contract.json`) and pass "
+            "`--workspace-contract workspace-contract.json` after verifying that no "
+            "job relies on undeclared filesystem state from another job:",
+            "",
+            "```json",
+            json.dumps(workspace_contract.get("expected_contract") or {}, indent=2, ensure_ascii=False),
+            "```",
+            "",
+        ]
+    )
+    return lines
+
+
 def _md_cell(value: str | None, quote: bool = True) -> str:
     if not value:
         return "—"
@@ -344,6 +464,13 @@ def render_markdown_report(report: dict) -> str:
     lib_lines = _markdown_libraries(report.get("libraries") or {})
     if lib_lines:
         lines.extend(lib_lines)
+
+    ws_lines = _markdown_workspace_contract(
+        report.get("workspace_contract") or {},
+        report.get("jobs") or [],
+    )
+    if ws_lines:
+        lines.extend(ws_lines)
 
     findings = report["findings"]
     for title, severity in (("Blockers", "blocker"), ("Warnings", "warning"), ("Assumptions", "info")):

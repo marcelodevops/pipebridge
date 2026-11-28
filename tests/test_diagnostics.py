@@ -204,8 +204,8 @@ TRIGGER_SOURCE = """pipeline {
 def test_triggering_parallel_body_and_later_siblings_are_diagnosed():
     result = parse(TRIGGER_SOURCE)
     codes = blocker_codes(result)
-    assert codes.count("PB-PARALLEL") == 1
-    assert codes.count("PB-AGENT") == 2
+    assert "PB-PARALLEL" not in codes
+    assert "PB-AGENT" not in codes
     assert codes.count("PB-WHEN") == 1
     assert codes.count("PB-SCRIPT") == 1
     # The post section after the parallel block is a remaining sibling.
@@ -215,6 +215,8 @@ def test_triggering_parallel_body_and_later_siblings_are_diagnosed():
     assert stages == ["Outer"]
     assert result.pipeline.stages[0].steps == []
     assert result.pipeline.stages[0].blocked
+    assert [b.name for b in result.pipeline.stages[0].branches] == ["A", "B"]
+    assert all(b.steps == [] and b.blocked for b in result.pipeline.stages[0].branches)
 
 
 def test_pipeline_blocked_trigger_body_is_diagnosed():
@@ -791,6 +793,8 @@ def test_report_schema_and_exit_contract_unchanged(tmp_path):
         "blockers",
         "assumptions",
         "translated",
+        "jobs",
+        "workspace_contract",
         "credentials",
         "libraries",
         "validation",

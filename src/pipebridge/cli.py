@@ -25,6 +25,7 @@ from .reporting import build_report, render_json_report, render_markdown_report
 from .stash import STASH_HELPER_SOURCE, UNSTASH_HELPER_SOURCE
 from .validation import validate_generated_workflow
 from .workflow import generate_workflow
+from .workspace import load_workspace_contract
 
 
 class _UsageError(PipebridgeError):
@@ -59,6 +60,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_credential_args(p_analyze)
     _add_library_arg(p_analyze)
+    _add_workspace_contract_arg(p_analyze)
 
     p_convert = sub.add_parser(
         "convert", help="generate workflow.yml and migration reports"
@@ -74,6 +76,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_credential_args(p_convert)
     _add_library_arg(p_convert)
+    _add_workspace_contract_arg(p_convert)
     return parser
 
 
@@ -102,6 +105,16 @@ def _add_library_arg(parser: argparse.ArgumentParser) -> None:
             "JSON file mapping Jenkins shared-library names to local "
             "directories. Paths only; pipebridge never fetches repositories "
             "or executes Groovy."
+        ),
+    )
+
+
+def _add_workspace_contract_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--workspace-contract",
+        help=(
+            "JSON file acknowledging multi-job workspace isolation and declaring "
+            "per-job cross-job stash production/consumption."
         ),
     )
 
@@ -158,9 +171,17 @@ def _load_library_map(args):
     return load_library_map(Path(path_text))
 
 
+def _load_workspace_contract(args):
+    path_text = getattr(args, "workspace_contract", None)
+    if not path_text:
+        return None
+    return load_workspace_contract(Path(path_text))
+
+
 def _cmd_analyze(args) -> int:
     credential_map = _load_credential_map(args)
     library_map = _load_library_map(args)
+    workspace_contract = _load_workspace_contract(args)
     path, text = _read_source(args.jenkinsfile)
     analysis = analyze_source(
         text,
@@ -168,6 +189,7 @@ def _cmd_analyze(args) -> int:
         secrets_ready=bool(args.secrets_ready),
         library_map=library_map,
         source_path=str(path),
+        workspace_contract=workspace_contract,
     )
     report = build_report(analysis, source_path=str(path), validation=None)
     if args.format == "json":
@@ -186,6 +208,7 @@ def _cmd_convert(args) -> int:
     # Structural map errors must fail before any artifact is written.
     credential_map = _load_credential_map(args)
     library_map = _load_library_map(args)
+    workspace_contract = _load_workspace_contract(args)
     path, text = _read_source(args.jenkinsfile)
     analysis = analyze_source(
         text,
@@ -193,6 +216,7 @@ def _cmd_convert(args) -> int:
         secrets_ready=bool(args.secrets_ready),
         library_map=library_map,
         source_path=str(path),
+        workspace_contract=workspace_contract,
     )
     output_dir = Path(args.output)
     if output_dir.exists() and not output_dir.is_dir():
@@ -320,7 +344,14 @@ def _collect_library_scripts(analysis, output_dir: Path) -> list[tuple[Path, str
 
     need_stash = False
     need_unstash = False
+    stages_to_scan = []
     for stage in pipeline.stages:
+        if stage.is_parallel and stage.branches:
+            if not stage.blocked:
+                stages_to_scan.extend(stage.branches)
+        else:
+            stages_to_scan.append(stage)
+    for stage in stages_to_scan:
         if stage.blocked:
             continue
         for step in stage.steps:
