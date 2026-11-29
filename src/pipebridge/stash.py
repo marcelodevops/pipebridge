@@ -4,9 +4,16 @@ from __future__ import annotations
 
 import re
 
-from .findings import PB_LIB_CALL, Finding
+from .findings import (
+    Finding,
+    PB_LIB_CALL,
+    PB_STASH_AMBIGUOUS,
+    PB_STASH_MISSING,
+    PB_WORKSPACE_TRANSFER,
+)
 from .groovystrings import decode_string
 from .lexer import COLON, COMMA, IDENT, LPAREN, NEWLINE, RPAREN, STRING_DQ, STRING_SQ
+from .model import JobGraph, JobNode, Pipeline, Stage, Step
 
 STASH_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _LITERAL_SEG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -178,6 +185,231 @@ def validate_job_stashes(pipeline) -> list[Finding]:
     return findings
 
 
+def _compute_ancestor_map(job_graph: JobGraph) -> dict[str, set[str]]:
+    direct: dict[str, list[str]] = {job.id: list(job.needs) for job in job_graph.jobs}
+    ancestors: dict[str, set[str]] = {}
+    for job in job_graph.jobs:
+        visited: set[str] = set()
+        stack = list(direct.get(job.id, []))
+        while stack:
+            cur = stack.pop()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            stack.extend(direct.get(cur, []))
+        ancestors[job.id] = visited
+    return ancestors
+
+
+def validate_graph_stashes(pipeline: Pipeline | None, job_graph: JobGraph) -> list[Finding]:
+    """Validate stash/unstash uniqueness, dominance, and Increment 1 cross-job boundaries."""
+    if pipeline is None or pipeline.blocked:
+        return []
+    if job_graph.is_legacy_sequential:
+        findings = validate_job_stashes(pipeline)
+        if job_graph.jobs:
+            job = job_graph.jobs[0]
+            prod: list[str] = []
+            cons: list[str] = []
+            for stage in job.stages:
+                if stage.blocked:
+                    continue
+                for step in stage.steps:
+                    if step.kind == "stash" and step.text not in prod:
+                        prod.append(step.text)
+                    elif step.kind == "unstash" and step.text not in cons:
+                        cons.append(step.text)
+            job.stashes_produced = prod
+            job.stashes_consumed = cons
+        return findings
+
+    findings: list[Finding] = []
+    ancestors = _compute_ancestor_map(job_graph)
+
+    # First pass: validate intra-job ordering & intra-job duplicates, and
+    # collect surviving producers per job.
+    # producer_records[stash_name] -> list of (job, stage, step)
+    producer_records: dict[str, list[tuple[JobNode, Stage, Step]]] = {}
+
+    for job in job_graph.jobs:
+        seen_in_job: set[str] = set()
+        for stage in job.stages:
+            if stage.blocked:
+                continue
+            stage_stashes: list[tuple[str, Step]] = []
+            stage_stash_names: set[str] = set()
+            for step in stage.steps:
+                if step.kind == "stash":
+                    if step.text in seen_in_job or step.text in stage_stash_names:
+                        findings.append(
+                            Finding(
+                                code=PB_LIB_CALL,
+                                severity="blocker",
+                                construct="stash step",
+                                message=f"stash name '{step.text}' is already used in this job.",
+                                line=step.span.line,
+                                col=step.span.col,
+                                suggestion="Use a unique stash name per job.",
+                                source_path=step.source_path,
+                            )
+                        )
+                        stage.blocked = True
+                        stage.steps.clear()
+                        break
+                    stage_stash_names.add(step.text)
+                    stage_stashes.append((step.text, step))
+            if not stage.blocked:
+                for s_name, s_step in stage_stashes:
+                    seen_in_job.add(s_name)
+                    producer_records.setdefault(s_name, []).append((job, stage, s_step))
+
+    # Second pass: check inter-job duplicate stash names (PB-STASH-AMBIGUOUS).
+    ambiguous_names: set[str] = set()
+    for s_name, recs in list(producer_records.items()):
+        distinct_jobs = {r[0].id for r in recs}
+        if len(distinct_jobs) > 1:
+            ambiguous_names.add(s_name)
+            for dup_job, dup_stage, dup_step in recs[1:]:
+                findings.append(
+                    Finding(
+                        code=PB_STASH_AMBIGUOUS,
+                        severity="blocker",
+                        construct="stash step",
+                        message=(
+                            f"stash name '{s_name}' is produced by multiple jobs "
+                            f"('{recs[0][0].id}' and '{dup_job.id}')."
+                        ),
+                        line=dup_step.span.line,
+                        col=dup_step.span.col,
+                        suggestion="Use a unique literal stash name across all jobs.",
+                        source_path=dup_step.source_path,
+                    )
+                )
+            for p_job, p_stage, _p_step in recs:
+                p_stage.blocked = True
+                p_stage.steps.clear()
+                p_job.blocked = True
+
+    # Rebuild active producers from stages that are still unblocked.
+    active_producers: dict[str, tuple[JobNode, Stage, Step]] = {}
+    for job in job_graph.jobs:
+        for stage in job.stages:
+            if stage.blocked:
+                continue
+            for step in stage.steps:
+                if step.kind == "stash" and step.text not in ambiguous_names:
+                    active_producers[step.text] = (job, stage, step)
+
+    # Third pass: validate unstash operations (local vs cross-job vs missing).
+    cross_job_transfers: list[tuple[str, JobNode, Stage, Step, JobNode, Stage, Step]] = []
+
+    for job in job_graph.jobs:
+        seen_local_stashes: set[str] = set()
+        for stage in job.stages:
+            if stage.blocked:
+                continue
+            stage_local_stashes: set[str] = set()
+            for step in stage.steps:
+                if step.kind == "stash":
+                    stage_local_stashes.add(step.text)
+                elif step.kind == "unstash":
+                    u_name = step.text
+                    if u_name in seen_local_stashes or u_name in stage_local_stashes:
+                        # Local same-job unstash!
+                        continue
+                    prod = active_producers.get(u_name)
+                    if prod is not None:
+                        p_job, p_stage, p_step = prod
+                        if p_job.id != job.id and p_job.id in ancestors.get(job.id, set()) and not p_stage.blocked:
+                            cross_job_transfers.append(
+                                (u_name, p_job, p_stage, p_step, job, stage, step)
+                            )
+                            continue
+                    findings.append(
+                        Finding(
+                            code=PB_STASH_MISSING,
+                            severity="blocker",
+                            construct="unstash step",
+                            message=(
+                                f"unstash '{u_name}' in job '{job.id}' has no dominating "
+                                "unblocked stash producer in this job or an ancestor job."
+                            ),
+                            line=step.span.line,
+                            col=step.span.col,
+                            suggestion=(
+                                "Ensure an unblocked earlier step in the same job or a "
+                                "dominating ancestor job stashes that name."
+                            ),
+                            source_path=step.source_path,
+                        )
+                    )
+                    stage.blocked = True
+                    stage.steps.clear()
+                    job.blocked = True
+                    break
+            if not stage.blocked:
+                seen_local_stashes.update(stage_local_stashes)
+
+    # Record stashes produced/consumed per job before clearing cross-job stash stages,
+    # and enforce Increment 1's cross-job stash blocker.
+    for (
+        u_name,
+        p_job,
+        p_stage,
+        _p_step,
+        c_job,
+        c_stage,
+        c_step,
+    ) in cross_job_transfers:
+        if u_name not in p_job.cross_job_stashes_produced:
+            p_job.cross_job_stashes_produced.append(u_name)
+        if u_name not in c_job.cross_job_stashes_consumed:
+            c_job.cross_job_stashes_consumed.append(u_name)
+        findings.append(
+            Finding(
+                code=PB_WORKSPACE_TRANSFER,
+                severity="blocker",
+                construct="cross-job stash transfer",
+                message=(
+                    f"Cross-job stash transfer for '{u_name}' from job '{p_job.id}' "
+                    f"to job '{c_job.id}' is not supported in Increment 1 (artifact "
+                    "transport is deferred to Increment 2)."
+                ),
+                line=c_step.span.line,
+                col=c_step.span.col,
+                suggestion=(
+                    "Keep stash/unstash within the same job in Increment 1, or "
+                    "migrate cross-job artifact upload/download manually."
+                ),
+                source_path=c_step.source_path,
+            )
+        )
+        p_stage.blocked = True
+        p_stage.steps.clear()
+        p_job.blocked = True
+        c_stage.blocked = True
+        c_stage.steps.clear()
+        c_job.blocked = True
+
+    for job in job_graph.jobs:
+        prod_list: list[str] = list(job.cross_job_stashes_produced)
+        cons_list: list[str] = list(job.cross_job_stashes_consumed)
+        for stage in job.stages:
+            if stage.blocked:
+                continue
+            for step in stage.steps:
+                if step.kind == "stash" and step.text not in prod_list:
+                    prod_list.append(step.text)
+                elif step.kind == "unstash" and step.text not in cons_list:
+                    cons_list.append(step.text)
+        job.stashes_produced = prod_list
+        job.stashes_consumed = cons_list
+        if any(s.blocked for s in job.stages):
+            job.blocked = True
+
+    return findings
+
+
 STASH_HELPER_SOURCE = '''\
 """Pipebridge bounded single-job stash helper."""
 
@@ -285,7 +517,17 @@ def main(argv: list[str]) -> int:
         return 2
 
     workspace = Path(ws_env).resolve()
-    stash_root = Path(rt_env).resolve() / "pipebridge-stash"
+    rt_root = Path(rt_env).resolve()
+    custom_root = os.environ.get("PIPEBRIDGE_STASH_ROOT", "")
+    if custom_root:
+        stash_root = Path(custom_root).resolve()
+        try:
+            stash_root.relative_to(rt_root)
+        except ValueError:
+            print(f"pipebridge-stash: PIPEBRIDGE_STASH_ROOT escapes RUNNER_TEMP: {stash_root}", file=sys.stderr)
+            return 2
+    else:
+        stash_root = rt_root / "pipebridge-stash"
     dest = stash_root / name
     try:
         dest.resolve().relative_to(stash_root)
@@ -408,7 +650,17 @@ def main(argv: list[str]) -> int:
         return 2
 
     workspace = Path(ws_env).resolve()
-    stash_root = Path(rt_env).resolve() / "pipebridge-stash"
+    rt_root = Path(rt_env).resolve()
+    custom_root = os.environ.get("PIPEBRIDGE_STASH_ROOT", "")
+    if custom_root:
+        stash_root = Path(custom_root).resolve()
+        try:
+            stash_root.relative_to(rt_root)
+        except ValueError:
+            print(f"pipebridge-unstash: PIPEBRIDGE_STASH_ROOT escapes RUNNER_TEMP: {stash_root}", file=sys.stderr)
+            return 2
+    else:
+        stash_root = rt_root / "pipebridge-stash"
     src = stash_root / name
     if src.is_symlink():
         print(f"pipebridge-unstash: stash source is a symlink: {name}", file=sys.stderr)

@@ -37,7 +37,7 @@ from .credentials import (
     valid_variable,
 )
 from .errors import MalformedPipelineError
-from .findings import Finding, REGISTRY, PB_AGENT, PB_ASSUME_LIBRARY, PB_CRED, PB_ENVVAL, PB_GROOVY_IMPORT, PB_GROOVY_POSTLUDE, PB_GROOVY_PRELUDE, PB_INPUT, PB_INTERP, PB_LIB, PB_LIB_CALL, PB_MATRIX, PB_PARAM, PB_PARALLEL, PB_POST, PB_SCRIPT, PB_SYNTAX, PB_TRIGGER, PB_TOOLS, PB_WHEN
+from .findings import Finding, REGISTRY, PB_AGENT, PB_ASSUME_LIBRARY, PB_CRED, PB_ENVVAL, PB_GROOVY_IMPORT, PB_GROOVY_POSTLUDE, PB_GROOVY_PRELUDE, PB_INPUT, PB_INTERP, PB_LIB, PB_LIB_CALL, PB_MATRIX, PB_PARAM, PB_PARALLEL, PB_PARALLEL_FAILFAST, PB_POST, PB_SCRIPT, PB_SYNTAX, PB_TRIGGER, PB_TOOLS, PB_WHEN
 from .groovystrings import Decoded, decode_string
 from .librarybody import Resolver as LibraryBodyResolver
 from .librarymap import LIBRARY_NAME_RE, LibraryMap
@@ -185,11 +185,13 @@ class _Parser:
         self._reached_postlude_helpers: set[str] = set()
         self._prescanned_postlude_findings: list[Finding] | None = None
         self._binding_seq = 0
+        self._parallels_always_fail_fast = False
         # Required-structure bookkeeping: which stages parsed a steps
         # section, and which of those sections were non-empty.
         self._saw_stages_section = False
         self._stages_with_steps_section: set[int] = set()
         self._stages_with_nonempty_steps: set[int] = set()
+        self._stages_with_parallel_section: set[int] = set()
 
     # ---- token helpers -------------------------------------------------
 
@@ -352,6 +354,9 @@ class _Parser:
         """
         stage.blocked = True
         stage.steps.clear()
+        for branch in stage.branches:
+            branch.blocked = True
+            branch.steps.clear()
 
     def _mark_pipeline_blocked(self) -> None:
         """A pipeline-level blocker reduces the draft to a named skeleton."""
@@ -429,14 +434,18 @@ class _Parser:
         # terminated at a parsed top-level pipeline block.
         self._findings.extend(buffered)
         self._findings.extend(postlude)
-        if self._library_load_failed or any(
-            f.code in (PB_GROOVY_PRELUDE, PB_GROOVY_POSTLUDE)
-            for f in self._findings
+        if (
+            self._library_load_failed
+            or self._parallels_always_fail_fast
+            or any(
+                f.code in (PB_GROOVY_PRELUDE, PB_GROOVY_POSTLUDE)
+                for f in self._findings
+            )
         ):
-            # Executable surrounding Groovy or a library load-time failure is
-            # a pipeline-level blocker: the draft becomes a named skeleton
-            # (stages extracted and listed, no steps translated) and is
-            # disabled like any other blocker.
+            # Executable surrounding Groovy, parallelsAlwaysFailFast(), or a
+            # library load-time failure is a pipeline-level blocker: the draft
+            # becomes a named skeleton (stages extracted and listed, no steps
+            # translated) and is disabled like any other blocker.
             self._mark_pipeline_blocked()
         self._validate_job_stashes()
         # Source order keeps reports and diffs reviewable. The sort is stable,
@@ -452,7 +461,10 @@ class _Parser:
 
     def _validate_job_stashes(self) -> None:
         """Enforce single-job stash uniqueness and unstash-after-stash ordering."""
-        self._findings.extend(validate_job_stashes(self.pipeline))
+        if self.pipeline is not None and not (
+            self.pipeline.has_parallel or self.pipeline.has_matrix
+        ):
+            self._findings.extend(validate_job_stashes(self.pipeline))
 
     def _prepare_library_resolver(self, buffered: list[Finding]) -> None:
         """Restrict library discovery and resolution to declared, mapped libraries
@@ -1283,6 +1295,27 @@ class _Parser:
                 pipeline.span.col,
             )
         for stage in pipeline.stages:
+            if stage.is_parallel:
+                for branch in stage.branches:
+                    if branch.blocked or stage.blocked:
+                        continue
+                    if id(branch) not in self._stages_with_steps_section:
+                        raise MalformedPipelineError(
+                            f"parallel branch '{branch.name}' in stage '{stage.name}' "
+                            "has no 'steps' section; every branch requires one "
+                            "(with at least one step)",
+                            branch.span.line,
+                            branch.span.col,
+                        )
+                    if id(branch) not in self._stages_with_nonempty_steps:
+                        raise MalformedPipelineError(
+                            f"the 'steps' section of parallel branch '{branch.name}' "
+                            f"in stage '{stage.name}' is empty; it must contain one "
+                            "or more steps",
+                            branch.span.line,
+                            branch.span.col,
+                        )
+                continue
             if stage.blocked:
                 # A blocked stage's remaining body was deliberately not
                 # traversed (the enclosing behavior is not preserved), so
@@ -1450,18 +1483,11 @@ class _Parser:
                 self._mark_pipeline_blocked()
                 self._advance()
                 self._skip_step_tail()
-            elif name in ("options", "library"):
-                code = PB_LIB if name == "library" else PB_SYNTAX
-                construct = "shared library" if name == "library" else "options directive"
-                message = (
-                    "Shared libraries are not supported by the MVP."
-                    if name == "library"
-                    else "The options directive is not supported by the MVP; it changes build behavior and was not migrated."
-                )
+            elif name == "library":
                 self._add(
-                    code,
-                    construct,
-                    message,
+                    PB_LIB,
+                    "shared library",
+                    "Shared libraries are not supported by the MVP.",
                     tok.line,
                     tok.col,
                     "Migrate the option deliberately (e.g. timeout via timeout-minutes).",
@@ -1469,6 +1495,8 @@ class _Parser:
                 self._mark_pipeline_blocked()
                 self._advance()
                 self._skip_step_tail()
+            elif name == "options":
+                self._parse_pipeline_options(tok)
             else:
                 self._add(
                     PB_SYNTAX,
@@ -1482,10 +1510,78 @@ class _Parser:
                 self._advance()
                 self._skip_step_tail()
 
-    def _parse_agent(self, pipeline_level: bool) -> None:
+    def _parse_pipeline_options(self, options_tok) -> None:
+        """Inspect pipeline-level ``options { ... }`` for ``parallelsAlwaysFailFast()``."""
+        self._advance()  # 'options'
+        start = self._block_start_index()
+        pff_tok = None
+        has_other_options = False
+        if start is not None:
+            depth = 0
+            idx = start
+            while idx < len(self._tokens):
+                t = self._tokens[idx]
+                if t.kind == LBRACE:
+                    depth += 1
+                elif t.kind == RBRACE:
+                    depth -= 1
+                    if depth == 0:
+                        break
+                elif depth == 1 and t.kind not in (NEWLINE, SEMI):
+                    if t.kind == IDENT and t.value == "parallelsAlwaysFailFast":
+                        if pff_tok is None:
+                            pff_tok = t
+                        nxt = idx + 1
+                        if nxt < len(self._tokens) and self._tokens[nxt].kind == LPAREN:
+                            p_depth = 0
+                            while nxt < len(self._tokens):
+                                pk = self._tokens[nxt].kind
+                                if pk == LPAREN:
+                                    p_depth += 1
+                                elif pk == RPAREN:
+                                    p_depth -= 1
+                                    if p_depth == 0:
+                                        idx = nxt
+                                        break
+                                nxt += 1
+                    else:
+                        has_other_options = True
+                idx += 1
+        else:
+            has_other_options = True
+
+        if pff_tok is not None:
+            self._add(
+                PB_PARALLEL_FAILFAST,
+                "parallelsAlwaysFailFast option",
+                "Pipeline option 'parallelsAlwaysFailFast()' enables fail-fast "
+                "across parallel branches; GitHub Actions has no native fail-fast "
+                "cancellation across separate heterogeneous jobs.",
+                pff_tok.line,
+                pff_tok.col,
+                "Remove parallelsAlwaysFailFast() or implement explicit cross-job "
+                "cancellation manually in GitHub Actions.",
+            )
+            self._parallels_always_fail_fast = True
+
+        if pff_tok is None or has_other_options:
+            self._add(
+                PB_SYNTAX,
+                "options directive",
+                "The options directive is not supported by the MVP; it changes build behavior and was not migrated.",
+                options_tok.line,
+                options_tok.col,
+                "Migrate the option deliberately (e.g. timeout via timeout-minutes).",
+            )
+            self._mark_pipeline_blocked()
+
+        self._skip_step_tail()
+
+    def _parse_agent(self, pipeline_level: bool, branch_level: bool = False) -> None:
         tok = self._advance()  # 'agent'
         self._skip_newlines()
         nxt = self._peek()
+        target_stage = None if pipeline_level else self._current_stage
 
         def block(
             message: str,
@@ -1500,7 +1596,7 @@ class _Parser:
             if pipeline_level:
                 self._mark_pipeline_blocked()
             else:
-                self._mark_stage_blocked(self._current_stage)
+                self._mark_stage_blocked(target_stage)
             where = at or tok
             self._add(
                 code,
@@ -1516,6 +1612,9 @@ class _Parser:
             if pipeline_level:
                 self.pipeline.has_agent_any = True
                 self.pipeline.agent_span = Span(tok.line, tok.col)
+            elif branch_level and target_stage is not None:
+                target_stage.has_agent_any = True
+                target_stage.agent_span = Span(tok.line, tok.col)
             return
         if nxt.kind == IDENT and nxt.value == "none":
             self._advance()
@@ -1525,14 +1624,14 @@ class _Parser:
             )
             return
         if nxt.kind == LBRACE:
-            if not pipeline_level:
+            if not pipeline_level and not branch_level:
                 block(
                     "Custom agents (label, node, docker, dockerfile, kubernetes) are "
                     "not supported by the MVP; the agent configuration was not analyzed."
                 )
                 self._skip_balanced(LBRACE, RBRACE)
                 return
-            self._parse_pipeline_agent_block(tok)
+            self._parse_pipeline_agent_block(tok, target_stage=target_stage)
             return
         self._add(
             PB_SYNTAX,
@@ -1546,11 +1645,11 @@ class _Parser:
         if pipeline_level:
             self._mark_pipeline_blocked()
         else:
-            self._mark_stage_blocked(self._current_stage)
+            self._mark_stage_blocked(target_stage)
         self._skip_statement()
 
-    def _parse_pipeline_agent_block(self, agent_tok) -> None:
-        """Parse one pipeline-level ``agent { ... }`` block.
+    def _parse_pipeline_agent_block(self, agent_tok, target_stage: Stage | None = None) -> None:
+        """Parse one pipeline-level or parallel-branch ``agent { ... }`` block.
 
         Only a single ``label '<literal>'`` statement is accepted. Every other
         shape stays a ``PB-AGENT`` blocker. An interpolated label is also
@@ -1564,10 +1663,16 @@ class _Parser:
         unsupported = (
             "Only a pipeline-level 'agent { label '<literal>' }' block is "
             "supported by the MVP; this agent configuration was not analyzed."
+            if target_stage is None
+            else "Only 'agent any' or 'agent { label '<literal>' }' is supported on "
+            "a parallel branch; this agent configuration was not analyzed."
         )
 
         def reject(message: str) -> None:
-            self._mark_pipeline_blocked()
+            if target_stage is None:
+                self._mark_pipeline_blocked()
+            else:
+                self._mark_stage_blocked(target_stage)
             self._add(
                 PB_AGENT,
                 "agent declaration",
@@ -1635,8 +1740,12 @@ class _Parser:
             )
             return
 
-        self.pipeline.agent_label = value
-        self.pipeline.agent_label_span = Span(agent_tok.line, agent_tok.col)
+        if target_stage is None:
+            self.pipeline.agent_label = value
+            self.pipeline.agent_label_span = Span(agent_tok.line, agent_tok.col)
+        else:
+            target_stage.agent_label = value
+            target_stage.agent_label_span = Span(agent_tok.line, agent_tok.col)
 
     def _parse_env_block(self, target: list[EnvVar], context: str, scope: "Stage | None" = None) -> None:
         if self._peek().kind != LBRACE:
@@ -1652,6 +1761,7 @@ class _Parser:
             self._skip_statement()
             return
         self._advance()  # '{'
+        seen_names: set[str] = {v.name for v in target}
         while True:
             self._skip_newlines()
             tok = self._peek()
@@ -1694,6 +1804,32 @@ class _Parser:
                 self._skip_statement()
                 continue
             self._advance()  # '='
+            if name_tok.value.upper().startswith("PIPEBRIDGE_"):
+                self._add(
+                    PB_ENVVAL,
+                    context,
+                    f"Environment variable '{name_tok.value}' uses reserved internal "
+                    "prefix 'PIPEBRIDGE_'.",
+                    name_tok.line,
+                    name_tok.col,
+                    "Rename the variable so it does not use the reserved PIPEBRIDGE_ prefix.",
+                )
+                self._mark_env_scope_blocked(scope)
+                self._skip_statement()
+                continue
+            if name_tok.value in seen_names:
+                self._add(
+                    PB_SYNTAX,
+                    context,
+                    f"Duplicate environment variable '{name_tok.value}' in {context}.",
+                    name_tok.line,
+                    name_tok.col,
+                    "Declare each environment variable name at most once per environment block.",
+                )
+                self._mark_env_scope_blocked(scope)
+                self._skip_statement()
+                continue
+            seen_names.add(name_tok.value)
             self._parse_env_value(target, name_tok, context, scope)
 
     def _mark_env_scope_blocked(self, scope: "Stage | None") -> None:
@@ -1900,11 +2036,27 @@ class _Parser:
     def _parse_stage_body(self, stage: Stage) -> None:
         self._current_stage = stage
         self._advance()  # '{'
+        saw_agent_tok = None
+        saw_failfast_tok = None
+        failfast_true_tok = None
+        saw_steps_tok = None
+        saw_parallel_tok = None
         while True:
             self._skip_newlines()
             tok = self._peek()
             if tok.kind == RBRACE:
+                stage.end_line = tok.line
                 self._advance()
+                if saw_failfast_tok is not None and not stage.is_parallel and not stage.blocked:
+                    self._add(
+                        PB_SYNTAX,
+                        "failFast directive",
+                        f"Stage '{stage.name}' specifies failFast without a parallel section.",
+                        saw_failfast_tok.line,
+                        saw_failfast_tok.col,
+                        "Use failFast only on a stage containing a parallel { ... } block.",
+                    )
+                    self._mark_stage_blocked(stage)
                 return
             if tok.kind == EOF:
                 self._add(
@@ -1929,13 +2081,63 @@ class _Parser:
                 break
             name = tok.value
             if name == "agent":
-                self._parse_agent(pipeline_level=False)
+                saw_agent_tok = tok
+                if stage.is_parallel:
+                    self._advance()
+                    self._add(
+                        PB_AGENT,
+                        "agent declaration",
+                        f"Stage '{stage.name}' declares an agent on a parallel parent "
+                        "stage; place agent declarations on individual parallel "
+                        "branches or at the pipeline level.",
+                        tok.line,
+                        tok.col,
+                        "Move the agent directive onto the parallel branch stages.",
+                    )
+                    self._mark_stage_blocked(stage)
+                    self._skip_opaque_body()
+                else:
+                    self._parse_agent(pipeline_level=False)
             elif name == "environment":
                 self._advance()
                 self._parse_env_block(stage.env, context=f"stage '{stage.name}' environment", scope=stage)
+                if stage.is_parallel:
+                    for b in stage.branches:
+                        b.parent_env = list(stage.env)
+            elif name == "failFast":
+                if saw_failfast_tok is not None:
+                    self._add(
+                        PB_SYNTAX,
+                        "failFast directive",
+                        f"Duplicate 'failFast' directive in stage '{stage.name}'.",
+                        tok.line,
+                        tok.col,
+                        "Keep at most one failFast directive per parallel stage.",
+                    )
+                    self._mark_stage_blocked(stage)
+                    self._advance()
+                    self._skip_statement()
+                else:
+                    saw_failfast_tok = tok
+                    ff_true = self._parse_fail_fast(stage, tok)
+                    if ff_true is not None:
+                        failfast_true_tok = ff_true
             elif name == "steps":
+                saw_steps_tok = tok
                 self._advance()
-                self._parse_steps(stage)
+                if stage.is_parallel:
+                    self._add(
+                        PB_SYNTAX,
+                        "steps section",
+                        f"Stage '{stage.name}' combines 'parallel' and 'steps' in the same stage.",
+                        tok.line,
+                        tok.col,
+                        "Place steps inside each parallel branch stage.",
+                    )
+                    self._mark_stage_blocked(stage)
+                    self._skip_opaque_body()
+                else:
+                    self._parse_steps(stage)
             elif name == "when":
                 self._add(
                     PB_WHEN,
@@ -1965,30 +2167,51 @@ class _Parser:
                 self._advance()
                 self._skip_step_tail()
             elif name == "parallel":
-                self._advance()
-                branches = self._scan_parallel_branch_names()
-                message = (
-                    f"Stage '{stage.name}' contains parallel branches, which are "
-                    "not supported by the MVP."
-                )
-                if branches:
-                    message += " Branches: " + ", ".join(
-                        f"'{branch}'" for branch in branches
-                    ) + "."
-                self._add(
-                    PB_PARALLEL,
-                    "parallel execution",
-                    message,
-                    tok.line,
-                    tok.col,
-                    "Split into separate jobs with explicit needs/dependencies.",
-                )
-                self._mark_stage_blocked(stage)
-                self._diagnose_triggered(stage.name, "parallel")
-                self._diagnose_stage_remainder(stage.name)
-                return
+                if saw_parallel_tok is not None:
+                    self._add(
+                        PB_SYNTAX,
+                        "parallel section",
+                        f"Duplicate 'parallel' section in stage '{stage.name}'.",
+                        tok.line,
+                        tok.col,
+                        "Keep a single parallel section per stage.",
+                    )
+                    self._mark_stage_blocked(stage)
+                    self._advance()
+                    self._skip_opaque_body()
+                elif saw_steps_tok is not None:
+                    self._add(
+                        PB_SYNTAX,
+                        "parallel section",
+                        f"Stage '{stage.name}' combines 'steps' and 'parallel' in the same stage.",
+                        tok.line,
+                        tok.col,
+                        "Place steps inside each parallel branch stage.",
+                    )
+                    self._mark_stage_blocked(stage)
+                    self._advance()
+                    self._skip_opaque_body()
+                else:
+                    saw_parallel_tok = tok
+                    if saw_agent_tok is not None:
+                        self._add(
+                            PB_AGENT,
+                            "agent declaration",
+                            f"Stage '{stage.name}' declares an agent on a parallel parent "
+                            "stage; place agent declarations on individual parallel "
+                            "branches or at the pipeline level.",
+                            saw_agent_tok.line,
+                            saw_agent_tok.col,
+                            "Move the agent directive onto the parallel branch stages.",
+                        )
+                        self._mark_stage_blocked(stage)
+                    self._parse_parallel(stage, tok, failfast_true_tok=failfast_true_tok)
+                    if not stage.is_parallel and stage.blocked:
+                        self._diagnose_stage_remainder(stage.name)
+                        return
             elif name == "matrix":
                 self._advance()
+                self.pipeline.has_matrix = True
                 axes = self._scan_matrix_axis_names()
                 message = (
                     f"Stage '{stage.name}' uses matrix execution, which is not "
@@ -2068,10 +2291,536 @@ class _Parser:
                 self._advance()
                 self._skip_step_tail()
 
-            if stage.blocked:
+            if stage.blocked and not stage.is_parallel and failfast_true_tok is None:
                 # Translation stops here. Diagnosis continues through the
                 # remaining siblings so the findings list stays complete.
                 self._diagnose_stage_remainder(stage.name)
+                return
+            if stage.blocked and stage.is_parallel:
+                self._diagnose_stage_remainder(stage.name)
+                return
+
+    def _parse_fail_fast(self, stage: Stage, tok):
+        """Parse ``failFast true|false`` inside a stage body.
+
+        Returns the token when ``failFast true`` was parsed (so the parallel
+        parser can keep building the disabled branch job graph before marking
+        branches blocked).
+        """
+        self._advance()  # 'failFast'
+        val_tok = self._peek()
+        if val_tok.kind == IDENT and val_tok.value == "false":
+            self._advance()
+            stage.fail_fast = False
+            return None
+        if val_tok.kind == IDENT and val_tok.value == "true":
+            self._advance()
+            stage.fail_fast = True
+            self._add(
+                PB_PARALLEL_FAILFAST,
+                "parallel failFast",
+                f"Stage '{stage.name}' sets 'failFast true' on parallel branches; "
+                "GitHub Actions has no native fail-fast cancellation across "
+                "separate heterogeneous jobs.",
+                tok.line,
+                tok.col,
+                "Use 'failFast false' (or omit failFast) or implement explicit "
+                "cross-job cancellation manually in GitHub Actions.",
+            )
+            return tok
+        if val_tok.kind in STRING_KINDS:
+            self._advance()
+            dec = decode_string(val_tok.value, val_tok.kind, val_tok.line, val_tok.col)
+            if dec.has_interpolation:
+                interp = dec.interpolations[0]
+                self._add(
+                    PB_INTERP,
+                    "Groovy interpolated string in failFast",
+                    f"Stage '{stage.name}' uses interpolation ('{interp.text}') in failFast.",
+                    interp.line,
+                    interp.col,
+                    "Use literal 'failFast false' or omit failFast.",
+                )
+                self._mark_stage_blocked(stage)
+                return None
+        self._add(
+            PB_SYNTAX,
+            "failFast directive",
+            f"Stage '{stage.name}' has an invalid failFast value; only literal "
+            "'failFast false' is supported.",
+            val_tok.line,
+            val_tok.col,
+            "Use 'failFast false' or omit failFast.",
+        )
+        self._mark_stage_blocked(stage)
+        self._skip_statement()
+        return None
+
+    def _parse_parallel(self, parent_stage: Stage, parallel_tok, *, failfast_true_tok=None) -> None:
+        """Parse a declarative ``parallel { stage('Branch') { ... }+ }`` block."""
+        self._advance()  # 'parallel'
+        self._skip_newlines()
+        if self._peek().kind != LBRACE:
+            tok = self._peek()
+            self._add(
+                PB_PARALLEL,
+                "parallel execution",
+                f"Stage '{parent_stage.name}' contains parallel branches, which could not be parsed.",
+                parallel_tok.line,
+                parallel_tok.col,
+                "Use parallel { stage('Branch') { steps { ... } } }.",
+            )
+            self._add(
+                PB_SYNTAX,
+                "parallel block",
+                "Expected '{' after 'parallel'.",
+                tok.line,
+                tok.col,
+                "Use parallel { stage('Branch') { steps { ... } } }.",
+            )
+            self._mark_stage_blocked(parent_stage)
+            self._skip_statement()
+            return
+
+        self._advance()  # '{'
+        parent_stage.is_parallel = True
+        self._stages_with_parallel_section.add(id(parent_stage))
+        self.pipeline.has_parallel = True
+        seen_branch_names: set[str] = set()
+
+        while True:
+            self._skip_newlines()
+            tok = self._peek()
+            if tok.kind == RBRACE:
+                self._advance()
+                break
+            if tok.kind == EOF:
+                self._add(
+                    PB_SYNTAX,
+                    "parallel block",
+                    "Unterminated parallel block.",
+                    tok.line,
+                    tok.col,
+                    "Add the missing '}'.",
+                )
+                self._mark_stage_blocked(parent_stage)
+                return
+            if tok.kind == IDENT and tok.value == "stage":
+                header = self._advance()
+                self._parse_parallel_branch(parent_stage, header, seen_branch_names)
+                continue
+
+            # Non-stage token inside parallel { ... }
+            if not parent_stage.branches:
+                parent_stage.is_parallel = False
+                self._add(
+                    PB_PARALLEL,
+                    "parallel execution",
+                    f"Stage '{parent_stage.name}' contains parallel branches, which are "
+                    "not supported by the MVP.",
+                    parallel_tok.line,
+                    parallel_tok.col,
+                    "Split into separate jobs with explicit needs/dependencies.",
+                )
+            self._scope.append(f"stage '{parent_stage.name}'")
+            try:
+                self._add_scoped(
+                    PB_SYNTAX,
+                    "parallel block",
+                    f"Unexpected '{tok.value or tok.kind}' in the `parallel` block; "
+                    "analysis of this scope stopped.",
+                    tok.line,
+                    tok.col,
+                    "Use parallel { stage('Name') { ... } }.",
+                )
+            finally:
+                self._scope.pop()
+            self._mark_stage_blocked(parent_stage)
+            self._skip_rest_of_block()
+            return
+
+        if not parent_stage.branches:
+            self._add(
+                PB_PARALLEL,
+                "parallel execution",
+                f"Stage '{parent_stage.name}' has an empty parallel block; at least "
+                "one branch stage is required.",
+                parallel_tok.line,
+                parallel_tok.col,
+                "Add one or more stage('Branch') { steps { ... } } blocks inside parallel.",
+            )
+            self._mark_stage_blocked(parent_stage)
+            return
+
+        if failfast_true_tok is not None:
+            self._mark_stage_blocked(parent_stage)
+
+    def _parse_parallel_branch(
+        self,
+        parent_stage: Stage,
+        header,
+        seen_branch_names: set[str],
+    ) -> None:
+        """Parse one ``stage('<Branch>') { ... }`` inside ``parallel { ... }``."""
+        self._skip_newlines()
+        if self._peek().kind != LPAREN:
+            tok = self._peek()
+            self._add(
+                PB_SYNTAX,
+                "parallel branch directive",
+                "Expected '(' after 'stage' in parallel block.",
+                tok.line,
+                tok.col,
+                "Use stage('Branch') { steps { ... } }.",
+            )
+            self._mark_stage_blocked(parent_stage)
+            self._skip_statement()
+            return
+        self._advance()  # '('
+        name_tok = self._peek()
+        branch_name: str | None = None
+        decoded = None
+        name_blocked = False
+        if name_tok.kind in STRING_KINDS:
+            self._advance()
+            decoded = decode_string(name_tok.value, name_tok.kind, name_tok.line, name_tok.col)
+            if decoded.has_interpolation:
+                interp = decoded.interpolations[0]
+                self._add(
+                    PB_INTERP,
+                    "Groovy interpolated stage name",
+                    f"Parallel branch name uses interpolation ('{interp.text}').",
+                    interp.line,
+                    interp.col,
+                    "Use a literal branch stage name.",
+                )
+                name_blocked = True
+            else:
+                branch_name = decoded.value
+                if branch_name is None or branch_name.strip() == "":
+                    self._add(
+                        PB_PARALLEL,
+                        "parallel branch name",
+                        f"Parallel branch name in stage '{parent_stage.name}' must not be empty.",
+                        name_tok.line,
+                        name_tok.col,
+                        "Use a non-empty literal string for every parallel branch stage name.",
+                    )
+                    name_blocked = True
+                elif branch_name in seen_branch_names:
+                    self._add(
+                        PB_PARALLEL,
+                        "parallel branch name",
+                        f"Duplicate parallel branch '{branch_name}' in stage '{parent_stage.name}'.",
+                        name_tok.line,
+                        name_tok.col,
+                        "Give each parallel branch in the same parallel block a unique name.",
+                    )
+                    name_blocked = True
+                else:
+                    seen_branch_names.add(branch_name)
+        else:
+            self._add(
+                PB_SYNTAX,
+                "parallel branch directive",
+                "Parallel branch stage name must be a string literal.",
+                name_tok.line,
+                name_tok.col,
+                "Use stage('Branch') { steps { ... } }.",
+            )
+            name_blocked = True
+
+        if self._peek().kind == RPAREN:
+            self._advance()
+        else:
+            self._add(
+                PB_SYNTAX,
+                "parallel branch directive",
+                "Expected ')' after the parallel branch name.",
+                self._peek().line,
+                self._peek().col,
+                "Use stage('Branch') { steps { ... } }.",
+            )
+            name_blocked = True
+        self._skip_newlines()
+
+        branch = Stage(
+            name=branch_name if branch_name is not None else "<unparsed branch>",
+            span=Span(header.line, header.col),
+            dollar_spans=tuple(decoded.dollar_spans) if decoded is not None and not decoded.has_interpolation else (),
+            parent_stage_name=parent_stage.name,
+            parent_env=list(parent_stage.env),
+        )
+        parent_stage.branches.append(branch)
+        if name_blocked:
+            self._mark_stage_blocked(branch)
+
+        if self._peek().kind != LBRACE:
+            tok = self._peek()
+            self._add(
+                PB_SYNTAX,
+                "parallel branch directive",
+                "Expected '{' to open the parallel branch body.",
+                tok.line,
+                tok.col,
+                "Use stage('Branch') { steps { ... } }.",
+            )
+            self._mark_stage_blocked(branch)
+            self._skip_statement()
+            return
+
+        saved_stage = getattr(self, "_current_stage", None)
+        self._current_stage = branch
+        try:
+            self._parse_parallel_branch_body(parent_stage, branch)
+        finally:
+            self._current_stage = saved_stage
+
+    def _parse_parallel_branch_body(self, parent_stage: Stage, branch: Stage) -> None:
+        self._advance()  # '{'
+        saw_agent = False
+        saw_env = False
+        saw_steps = False
+        while True:
+            self._skip_newlines()
+            tok = self._peek()
+            if tok.kind == RBRACE:
+                branch.end_line = tok.line
+                self._advance()
+                return
+            if tok.kind == EOF:
+                self._add(
+                    PB_SYNTAX,
+                    "parallel branch block",
+                    "Unterminated parallel branch block.",
+                    tok.line,
+                    tok.col,
+                    "Add the missing '}'.",
+                )
+                self._mark_stage_blocked(branch)
+                return
+            if tok.kind != IDENT:
+                self._add(
+                    PB_SYNTAX,
+                    "parallel branch section",
+                    f"Unexpected '{tok.value or tok.kind}' in parallel branch body.",
+                    tok.line,
+                    tok.col,
+                    "Use supported branch sections only (agent, environment, steps).",
+                )
+                self._mark_stage_blocked(branch)
+                self._skip_rest_of_block()
+                return
+
+            name = tok.value
+            if name == "agent":
+                if saw_agent:
+                    self._add(
+                        PB_SYNTAX,
+                        "agent section",
+                        f"Duplicate 'agent' section in parallel branch '{branch.name}'.",
+                        tok.line,
+                        tok.col,
+                        "Keep at most one agent section per parallel branch.",
+                    )
+                    self._mark_stage_blocked(branch)
+                    self._advance()
+                    self._skip_opaque_body()
+                else:
+                    saw_agent = True
+                    self._parse_agent(pipeline_level=False, branch_level=True)
+            elif name == "environment":
+                if saw_env:
+                    self._add(
+                        PB_SYNTAX,
+                        "environment section",
+                        f"Duplicate 'environment' section in parallel branch '{branch.name}'.",
+                        tok.line,
+                        tok.col,
+                        "Keep at most one environment section per parallel branch.",
+                    )
+                    self._mark_stage_blocked(branch)
+                    self._advance()
+                    self._skip_opaque_body()
+                else:
+                    saw_env = True
+                    self._advance()
+                    self._parse_env_block(
+                        branch.env,
+                        context=f"parallel branch '{branch.name}' environment",
+                        scope=branch,
+                    )
+            elif name == "steps":
+                if saw_steps:
+                    self._add(
+                        PB_SYNTAX,
+                        "steps section",
+                        f"Duplicate 'steps' section in parallel branch '{branch.name}'.",
+                        tok.line,
+                        tok.col,
+                        "Keep a single steps section per parallel branch.",
+                    )
+                    self._mark_stage_blocked(branch)
+                    self._advance()
+                    self._skip_opaque_body()
+                else:
+                    saw_steps = True
+                    self._advance()
+                    self._parse_steps(branch)
+            elif name == "when":
+                self._add(
+                    PB_WHEN,
+                    "when condition",
+                    f"Parallel branch '{branch.name}' in stage '{parent_stage.name}' "
+                    "has a when condition; conditional execution is not supported "
+                    "by the MVP and the branch was not translated.",
+                    tok.line,
+                    tok.col,
+                    "Translate to job/step-level 'if' conditions deliberately.",
+                )
+                self._mark_stage_blocked(branch)
+                self._advance()
+                self._skip_step_tail()
+            elif name == "input":
+                self._add(
+                    PB_INPUT,
+                    "input approval gate",
+                    f"Parallel branch '{branch.name}' in stage '{parent_stage.name}' "
+                    "waits for interactive approval; no workflow_dispatch equivalent exists.",
+                    tok.line,
+                    tok.col,
+                    "Use a GitHub environment with required reviewers.",
+                )
+                self._mark_stage_blocked(branch)
+                self._advance()
+                self._skip_step_tail()
+            elif name == "parallel":
+                self._advance()
+                nested = self._scan_parallel_branch_names()
+                message = (
+                    f"Parallel branch '{branch.name}' in stage '{parent_stage.name}' "
+                    "contains nested parallel branches, which are not supported."
+                )
+                if nested:
+                    message += " Branches: " + ", ".join(f"'{b}'" for b in nested) + "."
+                self._add(
+                    PB_PARALLEL,
+                    "nested parallel execution",
+                    message,
+                    tok.line,
+                    tok.col,
+                    "Flatten nested parallel branches into top-level parallel branches.",
+                )
+                self._mark_stage_blocked(branch)
+                self._scope.append(f"stage '{parent_stage.name}'")
+                self._scope.append(f"parallel branch '{branch.name}'")
+                try:
+                    self._diagnose_parallel_block()
+                    self._diagnose_stage_sections(branch.name)
+                finally:
+                    self._scope.pop()
+                    self._scope.pop()
+                return
+            elif name == "matrix":
+                self._advance()
+                axes = self._scan_matrix_axis_names()
+                message = (
+                    f"Parallel branch '{branch.name}' in stage '{parent_stage.name}' "
+                    "contains a nested matrix, which is not supported."
+                )
+                if axes:
+                    message += " Axes: " + ", ".join(f"'{a}'" for a in axes) + "."
+                self._add(
+                    PB_MATRIX,
+                    "nested matrix execution",
+                    message,
+                    tok.line,
+                    tok.col,
+                    "Move matrix execution to a top-level stage.",
+                )
+                self._mark_stage_blocked(branch)
+                self._scope.append(f"stage '{parent_stage.name}'")
+                self._scope.append(f"parallel branch '{branch.name}'")
+                try:
+                    self._diagnose_matrix_block()
+                    self._diagnose_stage_sections(branch.name)
+                finally:
+                    self._scope.pop()
+                    self._scope.pop()
+                return
+            elif name == "stages":
+                self._add(
+                    PB_SYNTAX,
+                    "nested stages",
+                    f"Parallel branch '{branch.name}' in stage '{parent_stage.name}' "
+                    "contains nested stages, which are not supported by the MVP.",
+                    tok.line,
+                    tok.col,
+                    "Flatten nested stages into sequential steps within the branch.",
+                )
+                self._mark_stage_blocked(branch)
+                self._advance()
+                self._scope.append(f"stage '{parent_stage.name}'")
+                self._scope.append(f"parallel branch '{branch.name}'")
+                try:
+                    self._diagnose_stages_block()
+                    self._diagnose_stage_sections(branch.name)
+                finally:
+                    self._scope.pop()
+                    self._scope.pop()
+                return
+            elif name in ("post", "options", "tools"):
+                label = {
+                    "post": "post section",
+                    "options": "options directive",
+                    "tools": "tools section",
+                }[name]
+                code = {
+                    "post": PB_POST,
+                    "options": PB_SYNTAX,
+                    "tools": PB_TOOLS,
+                }[name]
+                message = {
+                    "post": f"Parallel branch '{branch.name}' has a post section; post "
+                    "conditions are not supported by the MVP and the branch was not translated.",
+                    "options": f"Parallel branch '{branch.name}' has an options directive; it "
+                    "changes stage behavior and is not supported by the MVP.",
+                    "tools": f"Parallel branch '{branch.name}' has a tools section; tool "
+                    "installs are not supported by the MVP.",
+                }[name]
+                self._add(
+                    code,
+                    label,
+                    message,
+                    tok.line,
+                    tok.col,
+                    "Migrate the construct deliberately (see documentation).",
+                )
+                self._mark_stage_blocked(branch)
+                self._advance()
+                self._skip_step_tail()
+            else:
+                self._add(
+                    PB_SYNTAX,
+                    "parallel branch section",
+                    f"Unknown section '{name}' in parallel branch '{branch.name}'; "
+                    "the branch was not translated.",
+                    tok.line,
+                    tok.col,
+                    "Move it into steps or migrate manually.",
+                )
+                self._mark_stage_blocked(branch)
+                self._advance()
+                self._skip_step_tail()
+
+            if branch.blocked:
+                self._scope.append(f"stage '{parent_stage.name}'")
+                self._scope.append(f"parallel branch '{branch.name}'")
+                try:
+                    self._diagnose_stage_sections(branch.name)
+                finally:
+                    self._scope.pop()
+                    self._scope.pop()
                 return
 
     def _parse_steps(self, stage: Stage) -> None:
@@ -2849,6 +3598,7 @@ class _Parser:
 
     def _variable_collides(self, stage: Stage, variable: str) -> bool:
         names = {var.name for var in stage.env}
+        names.update(var.name for var in stage.parent_env)
         if self.pipeline is not None:
             names.update(var.name for var in self.pipeline.env)
         return variable in names
@@ -2866,10 +3616,12 @@ class _Parser:
                     entry_line = int(line_str)
         chosen: Stage | None = None
         for stage in self.pipeline.stages:
-            if stage.name != entry.stage_name or stage.span.line > entry_line:
-                continue
-            if chosen is None or stage.span.line > chosen.span.line:
-                chosen = stage
+            candidates = [stage, *stage.branches]
+            for cand in candidates:
+                if cand.name != entry.stage_name or cand.span.line > entry_line:
+                    continue
+                if chosen is None or cand.span.line > chosen.span.line:
+                    chosen = cand
         return chosen
 
     def _apply_env_collisions(self) -> None:

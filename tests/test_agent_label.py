@@ -34,6 +34,8 @@ REPORT_KEYS = {
     "blockers",
     "assumptions",
     "translated",
+    "jobs",
+    "workspace_contract",
     "credentials",
     "libraries",
     "validation",

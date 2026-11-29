@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "isolated_jobs_acknowledged": true,
+  "jobs": {
+    "prepare": {
+      "produces_stashes": [],
+      "consumes_stashes": []
+    },
+    "verify-unit-tests": {
+      "produces_stashes": [],
+      "consumes_stashes": []
+    },
+    "verify-lint": {
+      "produces_stashes": [],
+      "consumes_stashes": []
+    },
+    "summary": {
+      "produces_stashes": [],
+      "consumes_stashes": []
+    }
+  }
+}

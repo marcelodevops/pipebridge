@@ -20,6 +20,7 @@ PB_CRED_SETUP = "PB-CRED-SETUP"
 PB_CRED_MAP_UNUSED = "PB-CRED-MAP-UNUSED"
 PB_ASSUME_CREDENTIALS = "PB-ASSUME-CREDENTIALS"
 PB_PARALLEL = "PB-PARALLEL"
+PB_PARALLEL_FAILFAST = "PB-PARALLEL-FAILFAST"
 PB_MATRIX = "PB-MATRIX"
 PB_AGENT = "PB-AGENT"
 PB_TOOLS = "PB-TOOLS"
@@ -36,6 +37,7 @@ PB_GHEXPR = "PB-GHEXPR"
 PB_SHELLCHECK = "PB-SHELLCHECK"
 PB_ASSUME_RUNNER = "PB-ASSUME-RUNNER"
 PB_ASSUME_RUNNER_LABEL = "PB-ASSUME-RUNNER-LABEL"
+PB_ASSUME_WORKSPACE_ISOLATION = "PB-ASSUME-WORKSPACE-ISOLATION"
 PB_ASSUME_CHECKOUT = "PB-ASSUME-CHECKOUT"
 PB_ASSUME_LIBRARY = "PB-ASSUME-LIBRARY"
 PB_ASSUME_SHELL = "PB-ASSUME-SHELL"
@@ -44,6 +46,10 @@ PB_SINGLE_JOB = "PB-SINGLE-JOB"
 PB_GROOVY_IMPORT = "PB-GROOVY-IMPORT"
 PB_GROOVY_PRELUDE = "PB-GROOVY-PRELUDE"
 PB_GROOVY_POSTLUDE = "PB-GROOVY-POSTLUDE"
+PB_WORKSPACE_TRANSFER = "PB-WORKSPACE-TRANSFER"
+PB_WORKSPACE_CONTRACT_UNUSED = "PB-WORKSPACE-CONTRACT-UNUSED"
+PB_STASH_MISSING = "PB-STASH-MISSING"
+PB_STASH_AMBIGUOUS = "PB-STASH-AMBIGUOUS"
 
 REGISTRY: dict[str, tuple[str, str]] = {
     PB_SCRIPT: (SEVERITY_BLOCKER, "Scripted pipeline syntax or script block"),
@@ -56,6 +62,7 @@ REGISTRY: dict[str, tuple[str, str]] = {
     PB_CRED_MAP_UNUSED: (SEVERITY_INFO, "Credential map entry is not referenced"),
     PB_ASSUME_CREDENTIALS: (SEVERITY_INFO, "User acknowledged mapped secrets; values were not verified"),
     PB_PARALLEL: (SEVERITY_BLOCKER, "Parallel execution"),
+    PB_PARALLEL_FAILFAST: (SEVERITY_BLOCKER, "Parallel fail-fast policy"),
     PB_MATRIX: (SEVERITY_BLOCKER, "Matrix execution"),
     PB_AGENT: (SEVERITY_BLOCKER, "Unsupported agent declaration"),
     PB_TOOLS: (SEVERITY_BLOCKER, "Tools declaration"),
@@ -80,6 +87,26 @@ REGISTRY: dict[str, tuple[str, str]] = {
     PB_GROOVY_IMPORT: (SEVERITY_INFO, "Ordinary Groovy import statement before the pipeline block"),
     PB_GROOVY_PRELUDE: (SEVERITY_BLOCKER, "Executable Groovy before the pipeline block"),
     PB_GROOVY_POSTLUDE: (SEVERITY_BLOCKER, "Executable Groovy after the pipeline block"),
+    PB_ASSUME_WORKSPACE_ISOLATION: (
+        SEVERITY_INFO,
+        "Workspace isolation acknowledged via --workspace-contract",
+    ),
+    PB_WORKSPACE_TRANSFER: (
+        SEVERITY_BLOCKER,
+        "Multi-job workspace isolation or cross-job transfer blocker",
+    ),
+    PB_WORKSPACE_CONTRACT_UNUSED: (
+        SEVERITY_INFO,
+        "Workspace contract entry does not match any generated job",
+    ),
+    PB_STASH_MISSING: (
+        SEVERITY_BLOCKER,
+        "Unstash references a missing or non-dominating stash producer",
+    ),
+    PB_STASH_AMBIGUOUS: (
+        SEVERITY_BLOCKER,
+        "Duplicate stash name produced across stages or jobs",
+    ),
 }
 
 ALL_CODES = frozenset(REGISTRY)
