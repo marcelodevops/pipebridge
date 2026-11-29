@@ -4,7 +4,7 @@ pipeline {
         stage('Build') {
             steps {
                 sh 'mkdir -p dist && printf "%s\\n" "#!/usr/bin/env bash" "printf binary-payload" > dist/app.bin && chmod +x dist/app.bin'
-                stash name: 'dist-bin', includes: 'dist/**', excludes: 'dist/*.tmp'
+                stash name: 'dist-bin', includes: 'dist/**', excludes: 'dist/tmp/**'
             }
         }
         stage('Verify') {
