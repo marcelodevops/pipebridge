@@ -1,5 +1,7 @@
 # Design — Declarative Parallel and Matrix Migration to GitHub Actions
 
+> **Implementation status:** Increments 1 and 2 are implemented. Matrix (Increment 3) remains deferred. The executable Build/Parallel/Package fixture uses the existing bounded exclusion `dist/tmp/**`; illustrative partial-segment patterns (`dist/*.tmp`) below are not accepted by the bounded matcher. Local helper paths retain their existing layout for compatibility; cross-job archive staging is run/attempt/job scoped. See `examples/parallel-matrix/README.md` for current commands and validation limits.
+
 > **Status: proposed / planning (not yet implemented).** This document specifies the
 > architectural design for migrating a bounded subset of Jenkins Declarative Pipeline
 > `parallel` and `matrix` stages to GitHub Actions workflows. It is based on

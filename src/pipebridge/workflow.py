@@ -245,6 +245,10 @@ def _render_legacy_single_job(
     return lines
 
 
+UPLOAD_ARTIFACT = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"  # v4.6.2
+DOWNLOAD_ARTIFACT = "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093"  # v4.3.0
+
+
 _MULTI_JOB_STASH_ROOT_EXPR = (
     "${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}"
 )
@@ -598,6 +602,14 @@ def _generate_job_steps(
 
         for idx, step in enumerate(stage.steps, start=1):
             name = stage.name if idx == 1 else f"{stage.name} (step {idx})"
+            if step.kind == "unstash" and step.artifact_name is not None:
+                steps.extend([
+                    f"      - name: Download stash {step.text}",
+                    f"        uses: {DOWNLOAD_ARTIFACT} # v4.3.0 (pinned to full commit SHA)",
+                    "        with:",
+                    f"          name: {step.artifact_name}",
+                    f"          path: {_MULTI_JOB_STASH_ROOT_EXPR}/unstash-archive/{step.text}",
+                ])
             steps.append(f"      - name: {_yaml_scalar(escape_github_expressions(name))}")
             cred_lines = _credential_env_lines(step, inventory or CredentialInventory(), stage)
             is_stash_step = step.kind in ("stash", "unstash")
@@ -627,6 +639,8 @@ def _generate_job_steps(
                 parts = [
                     "python3",
                     _expr_safe_shell_quote(helper_ref),
+                    *(["--archive"] if step.artifact_name else []),
+                    *(["--keep-local"] if step.stash_keep_local else []),
                     _expr_safe_shell_quote(step.text),
                     _expr_safe_shell_quote(step.stash_includes or ""),
                 ]
@@ -643,6 +657,7 @@ def _generate_job_steps(
                     [
                         "python3",
                         _expr_safe_shell_quote(helper_ref),
+                        *(["--archive"] if step.artifact_name else []),
                         _expr_safe_shell_quote(step.text),
                     ]
                 )
@@ -668,6 +683,16 @@ def _generate_job_steps(
             else:
                 command = escape_github_expressions(step.text)
             steps.append(f"        run: {_render_block(command, indent=8)}")
+            if step.kind == "stash" and step.artifact_name is not None:
+                steps.extend([
+                    f"      - name: Upload stash {step.text}",
+                    f"        uses: {UPLOAD_ARTIFACT} # v4.6.2 (pinned to full commit SHA)",
+                    "        with:",
+                    f"          name: {step.artifact_name}",
+                    f"          path: {_MULTI_JOB_STASH_ROOT_EXPR}/stash-archive/{step.text}/stash.tar.gz",
+                    "          retention-days: 1",
+                    "          if-no-files-found: error",
+                ])
 
     if not pipeline.blocked and any(
         not stage.blocked and any(s.kind in ("stash", "unstash") for s in stage.steps)

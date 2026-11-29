@@ -38,7 +38,7 @@ STATUS_UNSUPPORTED = "unsupported"
 
 @dataclass(frozen=True)
 class Step:
-    """A translated step. kind is one of 'sh', 'echo', 'checkout'."""
+    """A translated shell, echo, checkout, stash, or unstash step."""
 
     kind: str
     text: str
@@ -52,6 +52,9 @@ class Step:
     script_path: str | None = None
     stash_includes: str | None = None
     stash_excludes: str | None = None
+    artifact_name: str | None = None
+    stash_keep_local: bool = False
+    call_chain: tuple[str, ...] = ()
     source_path: str | None = None
 
 

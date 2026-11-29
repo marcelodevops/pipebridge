@@ -1,9 +1,9 @@
 # Declarative Parallel and Matrix Migration Fixtures
 
-> **Status: Increment 1 implemented (execution graph, declarative `parallel`, and `--workspace-contract` gating); Increments 2 and 3 remain planned.**
-> - **Implemented in Increment 1**: Multi-job execution graph (`JobGraph`/`JobNode`), declarative `parallel` translation to separate GitHub Actions jobs with deterministic `needs:` edges, branch-level `agent any` and literal `agent { label '<literal>' }`, `failFast false` (default), `PB-PARALLEL-FAILFAST` blockers on `failFast true` and `parallelsAlwaysFailFast()`, `--workspace-contract` validation (`PB-WORKSPACE-TRANSFER`, `PB-ASSUME-WORKSPACE-ISOLATION`, `PB-WORKSPACE-CONTRACT-UNUSED`), same-job local `stash`/`unstash` isolated per job (`PIPEBRIDGE_STASH_ROOT`), and explicit blockers for missing/ambiguous/cross-job stashes (`PB-STASH-MISSING`, `PB-STASH-AMBIGUOUS`, `PB-WORKSPACE-TRANSFER`).
-> - **Deferred to Increment 2**: Cross-job `stash`/`unstash` artifact archive transport (`actions/upload-artifact` / `actions/download-artifact`). In Increment 1, cross-job stash transfer is detected and blocked with `PB-WORKSPACE-TRANSFER`.
-> - **Deferred to Increment 3**: Declarative `matrix` translation (`PB-MATRIX`).
+> **Status: Increments 1 and 2 implemented; matrix translation (Increment 3) remains planned.**
+> Declarative parallel uses a job graph with workspace-contract gating. Same-job stash/unstash
+> retains local Python copies; cross-job transfers now use validated archives and pinned
+> artifact actions. Missing or ambiguous producers remain blockers. Matrix remains `PB-MATRIX`.
 
 ## Fixture Catalog
 
@@ -14,9 +14,21 @@
    - **Workspace Contract**: Accompanying [`success/parallel-no-transfer.workspace-contract.json`](success/parallel-no-transfer.workspace-contract.json) (`schema_version: 1`) acknowledges isolated runner workspaces (`"isolated_jobs_acknowledged": true`) and declares empty cross-job `produces_stashes` and `consumes_stashes` for all 4 jobs (`prepare`, `verify-unit-tests`, `verify-lint`, `summary`).
    - **Target Lowering**: Converts cleanly at exit `0` (`pipebridge convert examples/parallel-matrix/success/parallel-no-transfer.Jenkinsfile --workspace-contract examples/parallel-matrix/success/parallel-no-transfer.workspace-contract.json --output <dir>`) to 4 enabled GitHub Actions jobs wired with `needs: prepare` on both parallel branches and `needs: [verify-unit-tests, verify-lint]` on `summary`, emitting `PB-ASSUME-WORKSPACE-ISOLATION` and omitting `PB-SINGLE-JOB`.
 
-2. [`success/build-parallel-package.Jenkinsfile`](success/build-parallel-package.Jenkinsfile) and [`success/build-parallel-package.workspace-contract.json`](success/build-parallel-package.workspace-contract.json) (**Increment 2 design fixture — blocked in Increment 1**):
+2. [`success/build-parallel-package.Jenkinsfile`](success/build-parallel-package.Jenkinsfile) and [`success/build-parallel-package.workspace-contract.json`](success/build-parallel-package.workspace-contract.json) (**Increment 2 — runnable today**):
    - **Structure**: Linear `Build` stage -> `Verify` `parallel` stage with `Unit Tests` and `Lint` branches -> linear `Package` fan-in stage.
-   - **Cross-Job Stash Boundary**: `Build` stashes `dist-bin` and `Unit Tests` / `Package` unstash `dist-bin` across job boundaries. In Increment 1, cross-job stash transfer is detected and blocked with `PB-WORKSPACE-TRANSFER` (exit `2`, all generated jobs disabled with `if: false`) even when [`success/build-parallel-package.workspace-contract.json`](success/build-parallel-package.workspace-contract.json) is supplied.
+   - **Cross-Job Stash Boundary**: `Build` uploads a validated archive for `dist-bin`; `Unit Tests` and `Package` each download and restore it at the exact `dist/app.bin` path. The matching contract enables conversion at exit `0`.
+   - **Bounded selection**: `dist/**` includes dotfiles, and `dist/tmp/**` excludes a whole subtree. Partial-segment patterns such as `dist/*.tmp` remain unsupported.
+   - **Runner and scripts**: Requires bash, Python 3.10+, and compatible GitHub Actions runners. Commit all generated `<output>/scripts/` files at their generated relative paths. Do not set a different working directory.
+   - **Retention**: Archives are retained in GitHub for one day. The final `always()` cleanup removes only this run/attempt/job's local stash root; it does not delete GitHub artifacts or another job's files.
+   - **Restore guarantees**: Validate all archive paths/types/destinations before writes. Preserve exact bytes and executable permissions (strip setuid/setgid/sticky). Each file replacement is atomic; later runtime failures retain previously restored files and remove in-progress temporary files. Corrupt archives fail clearly, possibly during initial validation.
+
+   ```sh
+   pipebridge convert examples/parallel-matrix/success/build-parallel-package.Jenkinsfile \
+     --workspace-contract examples/parallel-matrix/success/build-parallel-package.workspace-contract.json \
+     --output migration
+   ```
+
+   Validation in tests executes emitted commands in separate workspaces and copies only the archive between them. This is controlled local validation, not a live GitHub Actions or Jenkins equivalence claim.
 
 3. [`success/matrix-two-axis.Jenkinsfile`](success/matrix-two-axis.Jenkinsfile) (**Increment 3 design fixture — blocked in Increment 1**):
    - **Structure**: Top-level `Cross-Matrix` stage containing a declarative `matrix` block with two literal string axes (`OS` and `NODE_VERSION`) and one `exclude` block.
