@@ -53,6 +53,9 @@ class Step:
     stash_includes: str | None = None
     stash_excludes: str | None = None
     source_path: str | None = None
+    call_chain: tuple[str, ...] = ()
+    stash_mode: Literal["local", "archive", "both"] = "local"
+    stash_artifact_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -157,6 +160,7 @@ class JobNode:
 class JobGraph:
     jobs: list[JobNode] = field(default_factory=list)
     is_legacy_sequential: bool = True
+    artifact_names: dict[str, str] = field(default_factory=dict)
 
 
 _JOB_SLUG_RE = re.compile(r"[^a-z0-9]+")

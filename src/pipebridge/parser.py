@@ -3243,6 +3243,7 @@ class _Parser:
                         stash_includes=op.args[0] if op.args else "",
                         stash_excludes=op.args[1] if len(op.args) > 1 else None,
                         source_path=str(op.path) if op.path is not None else None,
+                        call_chain=op.call_chain,
                     )
                 )
             elif op.kind == "unstash":
@@ -3253,6 +3254,7 @@ class _Parser:
                         span=op.span or span,
                         credential_binding_ids=op_binding_ids,
                         source_path=str(op.path) if op.path is not None else None,
+                        call_chain=op.call_chain,
                     )
                 )
             elif op.kind == "echo" and not op.args:

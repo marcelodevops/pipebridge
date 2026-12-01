@@ -35,6 +35,20 @@ CHECKOUT_ACTION_REPO = "actions/checkout"
 CHECKOUT_ACTION_SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 CHECKOUT_ACTION_VERSION = "v7.0.1"
 
+# actions/upload-artifact pinned to a verified full commit SHA.
+# v4.6.2 == ea165f8d65b6e75b540449e92b4886f43607fa02 (verified via
+# `git ls-remote https://github.com/actions/upload-artifact.git refs/tags/v4.6.2`).
+UPLOAD_ARTIFACT_REPO = "actions/upload-artifact"
+UPLOAD_ARTIFACT_SHA = "ea165f8d65b6e75b540449e92b4886f43607fa02"
+UPLOAD_ARTIFACT_VERSION = "v4.6.2"
+
+# actions/download-artifact pinned to a verified full commit SHA.
+# v4.3.0 == d3f86a106a0bac45b974a628896c90dbdf5c8093 (verified via
+# `git ls-remote https://github.com/actions/download-artifact.git refs/tags/v4.3.0`).
+DOWNLOAD_ARTIFACT_REPO = "actions/download-artifact"
+DOWNLOAD_ARTIFACT_SHA = "d3f86a106a0bac45b974a628896c90dbdf5c8093"
+DOWNLOAD_ARTIFACT_VERSION = "v4.3.0"
+
 _GH_EXPR = "${{"
 _GH_EXPR_ESCAPED = "${{ '${{' }}"
 # Shell concatenation that reconstructs a literal ``${{`` at runtime while
@@ -597,6 +611,19 @@ def _generate_job_steps(
             continue
 
         for idx, step in enumerate(stage.steps, start=1):
+            if step.kind == "unstash" and getattr(step, "stash_mode", "local") == "archive":
+                art_name = step.stash_artifact_name or f"pb-stash-{step.text}"
+                dl_path = f"{_MULTI_JOB_STASH_ROOT_EXPR}/unstash-archive/{step.text}"
+                steps.extend(
+                    [
+                        f"      - name: {_yaml_scalar(escape_github_expressions(f'Download stash \"{step.text}\"'))}",
+                        f"        uses: {DOWNLOAD_ARTIFACT_REPO}@{DOWNLOAD_ARTIFACT_SHA}"
+                        f" # {DOWNLOAD_ARTIFACT_VERSION} (pinned to full commit SHA)",
+                        "        with:",
+                        f"          name: {_yaml_scalar(art_name)}",
+                        f"          path: {_yaml_scalar(dl_path)}",
+                    ]
+                )
             name = stage.name if idx == 1 else f"{stage.name} (step {idx})"
             steps.append(f"      - name: {_yaml_scalar(escape_github_expressions(name))}")
             cred_lines = _credential_env_lines(step, inventory or CredentialInventory(), stage)
@@ -624,12 +651,21 @@ def _generate_job_steps(
                     if output_dir is not None
                     else "scripts/pipebridge_stash.py"
                 )
+                stash_mode = getattr(step, "stash_mode", "local")
                 parts = [
                     "python3",
                     _expr_safe_shell_quote(helper_ref),
-                    _expr_safe_shell_quote(step.text),
-                    _expr_safe_shell_quote(step.stash_includes or ""),
                 ]
+                if stash_mode == "archive":
+                    parts.append("--archive")
+                elif stash_mode == "both":
+                    parts.append("--archive-and-local")
+                parts.extend(
+                    [
+                        _expr_safe_shell_quote(step.text),
+                        _expr_safe_shell_quote(step.stash_includes or ""),
+                    ]
+                )
                 if step.stash_excludes is not None:
                     parts.append(_expr_safe_shell_quote(step.stash_excludes))
                 command = " ".join(parts)
@@ -639,13 +675,15 @@ def _generate_job_steps(
                     if output_dir is not None
                     else "scripts/pipebridge_unstash.py"
                 )
-                command = " ".join(
-                    [
-                        "python3",
-                        _expr_safe_shell_quote(helper_ref),
-                        _expr_safe_shell_quote(step.text),
-                    ]
-                )
+                unstash_mode = getattr(step, "stash_mode", "local")
+                parts = [
+                    "python3",
+                    _expr_safe_shell_quote(helper_ref),
+                ]
+                if unstash_mode == "archive":
+                    parts.append("--archive")
+                parts.append(_expr_safe_shell_quote(step.text))
+                command = " ".join(parts)
             elif step.script_path is not None:
                 script_ref = (
                     (output_dir / step.script_path).as_posix()
@@ -668,6 +706,22 @@ def _generate_job_steps(
             else:
                 command = escape_github_expressions(step.text)
             steps.append(f"        run: {_render_block(command, indent=8)}")
+
+            if step.kind == "stash" and getattr(step, "stash_mode", "local") in ("archive", "both"):
+                art_name = step.stash_artifact_name or f"pb-stash-{step.text}"
+                up_path = f"{_MULTI_JOB_STASH_ROOT_EXPR}/stash-archive/{step.text}/stash.tar.gz"
+                steps.extend(
+                    [
+                        f"      - name: {_yaml_scalar(escape_github_expressions(f'Upload stash \"{step.text}\"'))}",
+                        f"        uses: {UPLOAD_ARTIFACT_REPO}@{UPLOAD_ARTIFACT_SHA}"
+                        f" # {UPLOAD_ARTIFACT_VERSION} (pinned to full commit SHA)",
+                        "        with:",
+                        f"          name: {_yaml_scalar(art_name)}",
+                        f"          path: {_yaml_scalar(up_path)}",
+                        "          retention-days: 1",
+                        "          if-no-files-found: error",
+                    ]
+                )
 
     if not pipeline.blocked and any(
         not stage.blocked and any(s.kind in ("stash", "unstash") for s in stage.steps)
