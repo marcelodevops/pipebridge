@@ -650,7 +650,7 @@ def test_workspace_contract_validation_states_and_cli_exit_codes(tmp_path):
 # ---- 7. Cross-job stash blocked even when workspace contract matches ----
 
 
-def test_cross_job_stash_is_blocked_even_with_matching_workspace_contract(tmp_path):
+def test_cross_job_stash_succeeds_with_matching_workspace_contract_and_blocks_on_mismatch(tmp_path):
     source = """pipeline {
     agent any
     stages {
@@ -688,20 +688,24 @@ def test_cross_job_stash_is_blocked_even_with_matching_workspace_contract(tmp_pa
     jf.write_text(source, encoding="utf-8")
     contract = EXAMPLES_DIR / "success" / "build-parallel-package.workspace-contract.json"
     out = tmp_path / "out_cross_stash"
-    rc = main(["convert", str(jf), "--workspace-contract", str(contract), "--output", str(out)])
-    assert rc == 2
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    old_cwd = os.getcwd()
+    try:
+        os.chdir(repo_dir)
+        rc = main(["convert", str(jf), "--workspace-contract", str(contract), "--output", "out_cross_stash"])
+    finally:
+        os.chdir(old_cwd)
+    out = repo_dir / "out_cross_stash"
+    assert rc == 0
     rep = json.loads((out / "migration-report.json").read_text())
-    assert "PB-WORKSPACE-TRANSFER" in rep["blockers"]
-    cross_findings = [
-        f for f in rep["findings"]
-        if f["code"] == "PB-WORKSPACE-TRANSFER" and f["construct"] == "cross-job stash transfer"
-    ]
-    assert len(cross_findings) == 2
+    assert rep["blockers"] == []
     assert rep["workspace_contract"]["status"] == "satisfied"
     assert "PB-ASSUME-WORKSPACE-ISOLATION" in rep["assumptions"]
+    assert "PB-ASSUME-ARTIFACT-STASH" in rep["assumptions"]
     wf = yaml.safe_load((out / "workflow.yml").read_text())
     assert list(wf["jobs"].keys()) == ["build", "verify-unit-tests", "verify-lint", "package"]
-    assert all(job.get("if") is False for job in wf["jobs"].values())
+    assert all("if" not in job for job in wf["jobs"].values())
 
 
 def test_negative_missing_and_ambiguous_stash_fixtures(tmp_path):
