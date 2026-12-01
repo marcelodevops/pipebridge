@@ -15,7 +15,7 @@ pipeline {
                     }
                     steps {
                         unstash 'dist-bin'
-                        sh 'test -x dist/app.bin && test "$(./dist/app.bin)" = "binary-payload" && echo "${TEST_TYPE} tests succeeded"'
+                        sh 'test -x dist/app.bin && test "$(./dist/app.bin)" = "binary-payload" && echo "$TEST_TYPE tests succeeded"'
                     }
                 }
                 stage('Lint') {
@@ -23,7 +23,7 @@ pipeline {
                         TEST_TYPE = 'lint'
                     }
                     steps {
-                        sh 'echo "${TEST_TYPE} checks succeeded"'
+                        sh 'echo "$TEST_TYPE checks succeeded"'
                     }
                 }
             }
