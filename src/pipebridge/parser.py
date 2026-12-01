@@ -32,12 +32,14 @@ from .groovystrings import Decoded, decode_string
 from .lexer import (
     ANNOTATION,
     DOT,
+    EQUALS,
     EOF,
     IDENT,
     LBRACE,
     LBRACKET,
     LPAREN,
     NEWLINE,
+    NUMBER,
     OTHER,
     RBRACE,
     RBRACKET,
@@ -1085,9 +1087,24 @@ class _Parser:
         self.pipeline.agent_label_span = Span(agent_tok.line, agent_tok.col)
 
     def _parse_env_block(self, target: list[EnvVar], context: str, scope: "Stage | None" = None) -> None:
+        """Translate an environment block into recorded EnvVar entries."""
+        self._env_block(target, context, scope)
+
+    def _env_block(self, target: list[EnvVar] | None, context: str, scope: "Stage | None" = None) -> None:
+        """Walk one environment block body, translating or diagnosing it.
+
+        ``target`` selects the mode. With a list, values are recorded and an
+        unrepresentable value blocks the enclosing scope. With ``None`` nothing
+        is recorded and no scope is blocked, and findings are scoped to the
+        enclosing stage. Both modes share this single walk; only the finding
+        text that is mode-specific differs, and it stays byte-identical to what
+        each mode reported before the merge (reports are a documented contract).
+        """
+        read_only = target is None
+        add = self._add_scoped if read_only else self._add
         if self._peek().kind != LBRACE:
             tok = self._peek()
-            self._add(
+            add(
                 PB_SYNTAX,
                 context,
                 "Expected '{' after 'environment'.",
@@ -1105,7 +1122,7 @@ class _Parser:
                 self._advance()
                 return
             if tok.kind == EOF:
-                self._add(
+                add(
                     PB_SYNTAX,
                     context,
                     "Unterminated environment block.",
@@ -1115,7 +1132,7 @@ class _Parser:
                 )
                 return
             if tok.kind != IDENT:
-                self._add(
+                add(
                     PB_SYNTAX,
                     context,
                     f"Unexpected '{tok.value or tok.kind}' in environment block.",
@@ -1128,8 +1145,8 @@ class _Parser:
                 continue
             name_tok = self._advance()
             eq = self._peek()
-            if eq.kind != "EQUALS":
-                self._add(
+            if eq.kind != EQUALS:
+                add(
                     PB_SYNTAX,
                     context,
                     f"Expected '=' after environment variable '{name_tok.value}'.",
@@ -1140,7 +1157,7 @@ class _Parser:
                 self._skip_statement()
                 continue
             self._advance()  # '='
-            self._parse_env_value(target, name_tok, context, scope)
+            self._env_value(target, name_tok, context, scope)
 
     def _mark_env_scope_blocked(self, scope: "Stage | None") -> None:
         if scope is None:
@@ -1148,66 +1165,95 @@ class _Parser:
         else:
             self._mark_stage_blocked(scope)
 
-    def _parse_env_value(self, target: list[EnvVar], name_tok, context: str, scope: "Stage | None") -> None:
+    def _env_value(self, target: list[EnvVar] | None, name_tok, context: str, scope: "Stage | None") -> None:
+        """Read one environment value; see ``_env_block`` for the two modes."""
+        read_only = target is None
+        add = self._add_scoped if read_only else self._add
         tok = self._peek()
         if tok.kind in STRING_KINDS:
             self._advance()
             decoded = decode_string(tok.value, tok.kind, tok.line, tok.col)
             if decoded.has_interpolation:
                 interp = decoded.interpolations[0]
-                self._add(
+                add(
                     PB_INTERP,
-                    f"Groovy interpolated string in {context}",
+                    (
+                        f"Groovy interpolated string in environment variable "
+                        f"'{name_tok.value}'"
+                        if read_only
+                        else f"Groovy interpolated string in {context}"
+                    ),
                     f"Environment variable '{name_tok.value}' uses interpolation "
                     f"('{interp.text}'); its runtime value is dynamic.",
                     interp.line,
                     interp.col,
-                    "Compute the value in a workflow step or use a GitHub Actions expression, deliberately.",
+                    (
+                        "Compute the value in a workflow step deliberately."
+                        if read_only
+                        else "Compute the value in a workflow step or use a GitHub "
+                        "Actions expression, deliberately."
+                    ),
                 )
-                self._mark_env_scope_blocked(scope)
+                if not read_only:
+                    self._mark_env_scope_blocked(scope)
                 return
-            target.append(
-                EnvVar(
-                    name_tok.value,
-                    decoded.value,
-                    Span(tok.line, tok.col),
-                    dollar_spans=tuple(decoded.dollar_spans),
+            if target is not None:
+                target.append(
+                    EnvVar(
+                        name_tok.value,
+                        decoded.value,
+                        Span(tok.line, tok.col),
+                        dollar_spans=tuple(decoded.dollar_spans),
+                    )
                 )
-            )
             return
-        if tok.kind == "NUMBER":
+        if tok.kind == NUMBER:
             # Jenkins stringifies numeric environment values: meaning preserved.
             self._advance()
-            target.append(EnvVar(name_tok.value, tok.value, Span(tok.line, tok.col)))
+            if target is not None:
+                target.append(EnvVar(name_tok.value, tok.value, Span(tok.line, tok.col)))
             return
         if tok.kind == IDENT and tok.value in ("true", "false"):
             self._advance()
-            target.append(EnvVar(name_tok.value, tok.value, Span(tok.line, tok.col)))
+            if target is not None:
+                target.append(EnvVar(name_tok.value, tok.value, Span(tok.line, tok.col)))
             return
         if tok.kind == IDENT and tok.value == "credentials" and self._peek(1).kind == LPAREN:
-            self._add(
+            add(
                 PB_CRED,
                 "credentials() in environment block",
                 f"Environment variable '{name_tok.value}' binds a Jenkins credential; "
                 "credentials are not migrated automatically.",
                 tok.line,
                 tok.col,
-                "Create a GitHub Actions secret and reference it explicitly (secrets.<NAME>).",
+                (
+                    "Create a GitHub Actions secret and reference it explicitly."
+                    if read_only
+                    else "Create a GitHub Actions secret and reference it explicitly "
+                    "(secrets.<NAME>)."
+                ),
             )
             self._advance()  # 'credentials'
             self._skip_balanced(LPAREN, RPAREN)
-            self._mark_env_scope_blocked(scope)
+            if not read_only:
+                self._mark_env_scope_blocked(scope)
             return
-        self._add(
+        add(
             PB_ENVVAL,
             f"non-literal environment value for '{name_tok.value}'",
             "Environment values must be literals (string, number, true/false) in "
             "the supported subset.",
             tok.line,
             tok.col,
-            "Replace with a literal value or compute it in a workflow step, deliberately.",
+            (
+                "Replace with a literal value or compute it in a step."
+                if read_only
+                else "Replace with a literal value or compute it in a workflow step, "
+                "deliberately."
+            ),
         )
-        self._mark_env_scope_blocked(scope)
+        if not read_only:
+            self._mark_env_scope_blocked(scope)
         self._skip_statement()
 
     def _parse_stages(self) -> None:
@@ -1276,6 +1322,9 @@ class _Parser:
         self._advance()  # '('
         name_tok = self._peek()
         stage_name: str | None = None
+        # Bound for every path: a non-literal stage name is reported below and
+        # must still reach the Stage construction (with no dollar spans).
+        decoded: Decoded | None = None
         if name_tok.kind in STRING_KINDS:
             self._advance()
             decoded = decode_string(name_tok.value, name_tok.kind, name_tok.line, name_tok.col)
@@ -1300,6 +1349,12 @@ class _Parser:
                 name_tok.col,
                 "Use stage('Name') { ... }.",
             )
+            # Consume the offending name so ')' still closes the call and the
+            # body is traversed under the placeholder name. A closer or line
+            # break already ends the argument list: leave it to the checks
+            # below rather than eating the ')' or the next statement.
+            if name_tok.kind not in (RPAREN, RBRACE, NEWLINE, SEMI, EOF):
+                self._advance()
         if self._peek().kind == RPAREN:
             self._advance()
         else:
@@ -2015,111 +2070,7 @@ class _Parser:
 
     def _diagnose_environment_block(self) -> None:
         """Read-only environment scan: no EnvVar is kept and no scope is blocked."""
-        if self._peek().kind != LBRACE:
-            tok = self._peek()
-            self._add_scoped(
-                PB_SYNTAX,
-                "environment block",
-                "Expected '{' after 'environment'.",
-                tok.line,
-                tok.col,
-                "Fix the environment block syntax.",
-            )
-            self._skip_statement()
-            return
-        self._advance()  # '{'
-        while True:
-            self._skip_newlines()
-            tok = self._peek()
-            if tok.kind == RBRACE:
-                self._advance()
-                return
-            if tok.kind == EOF:
-                self._add_scoped(
-                    PB_SYNTAX,
-                    "environment block",
-                    "Unterminated environment block.",
-                    tok.line,
-                    tok.col,
-                    "Add the missing '}'.",
-                )
-                return
-            if tok.kind != IDENT:
-                self._add_scoped(
-                    PB_SYNTAX,
-                    "environment block",
-                    f"Unexpected '{tok.value or tok.kind}' in environment block.",
-                    tok.line,
-                    tok.col,
-                    "Use NAME = 'value' entries only.",
-                )
-                self._advance()
-                self._skip_statement()
-                continue
-            name_tok = self._advance()
-            eq = self._peek()
-            if eq.kind != "EQUALS":
-                self._add_scoped(
-                    PB_SYNTAX,
-                    "environment block",
-                    f"Expected '=' after environment variable '{name_tok.value}'.",
-                    eq.line,
-                    eq.col,
-                    "Use NAME = 'value' entries only.",
-                )
-                self._skip_statement()
-                continue
-            self._advance()  # '='
-            value = self._peek()
-            if value.kind in STRING_KINDS:
-                self._advance()
-                decoded = decode_string(
-                    value.value, value.kind, value.line, value.col
-                )
-                if decoded.has_interpolation:
-                    interp = decoded.interpolations[0]
-                    self._add_scoped(
-                        PB_INTERP,
-                        f"Groovy interpolated string in environment variable "
-                        f"'{name_tok.value}'",
-                        f"Environment variable '{name_tok.value}' uses "
-                        f"interpolation ('{interp.text}'); its runtime value is "
-                        "dynamic.",
-                        interp.line,
-                        interp.col,
-                        "Compute the value in a workflow step deliberately.",
-                    )
-            elif value.kind == "NUMBER":
-                self._advance()
-            elif value.kind == IDENT and value.value in ("true", "false"):
-                self._advance()
-            elif (
-                value.kind == IDENT
-                and value.value == "credentials"
-                and self._peek(1).kind == LPAREN
-            ):
-                self._add_scoped(
-                    PB_CRED,
-                    "credentials() in environment block",
-                    f"Environment variable '{name_tok.value}' binds a Jenkins "
-                    "credential; credentials are not migrated automatically.",
-                    value.line,
-                    value.col,
-                    "Create a GitHub Actions secret and reference it explicitly.",
-                )
-                self._advance()
-                self._skip_balanced(LPAREN, RPAREN)
-            else:
-                self._add_scoped(
-                    PB_ENVVAL,
-                    f"non-literal environment value for '{name_tok.value}'",
-                    "Environment values must be literals (string, number, "
-                    "true/false) in the supported subset.",
-                    value.line,
-                    value.col,
-                    "Replace with a literal value or compute it in a step.",
-                )
-                self._skip_statement()
+        self._env_block(None, "environment block")
 
     def _diagnose_steps_section(self, stage_name: str) -> None:
         if self._peek().kind != LBRACE:

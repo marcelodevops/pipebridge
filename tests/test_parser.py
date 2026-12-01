@@ -476,3 +476,28 @@ def test_stage_names_preserved_verbatim():
     source = "pipeline {\n    agent any\n    stages {\n        stage('Build & Test \"v2\"') {\n            steps {\n                echo 'x'\n            }\n        }\n    }\n}\n"
     result = parse(source)
     assert result.pipeline.stages[0].name == 'Build & Test "v2"'
+
+
+def test_non_string_stage_name_is_a_syntax_blocker_not_a_crash():
+    """A non-literal stage name is a PB-SYNTAX blocker (the generated job is
+    disabled), never an internal error: the stage still reaches the model with
+    the placeholder name and no dollar spans."""
+    source = (
+        "pipeline {\n"
+        "    agent any\n"
+        "    stages {\n"
+        "        stage(123) {\n"
+        "            steps {\n"
+        "                echo 'x'\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    result = parse(source)
+    assert blocker_codes(result) == [F.PB_SYNTAX]
+    stage = result.pipeline.stages[0]
+    assert stage.name == "<unparsed stage>"
+    assert stage.dollar_spans == ()
+    # The body is still traversed: the diagnostic replaces only the name.
+    assert [step.kind for step in stage.steps] == ["echo"]
