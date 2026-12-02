@@ -239,6 +239,92 @@ def test_env_numeric_and_boolean_literals_supported():
     assert values == {"PORT": "8080", "DEBUG": "true"}
 
 
+def test_duplicate_environment_variable_blocks_the_stage():
+    source = (
+        "pipeline {\n"
+        "    agent any\n"
+        "    stages {\n"
+        "        stage('A') {\n"
+        "            environment {\n"
+        "                A = 'x'\n"
+        "                A = 'y'\n"
+        "            }\n"
+        "            steps {\n"
+        "                echo 'x'\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    result = parse(source)
+    assert blocker_codes(result) == [F.PB_SYNTAX]
+    finding = result.findings[0]
+    assert (finding.line, finding.col) == (7, 17)
+    assert finding.construct == "stage 'A' environment"
+    assert finding.message == "Duplicate environment variable 'A' in stage 'A' environment."
+    stage = result.pipeline.stages[0]
+    assert stage.blocked is True
+    # The first declaration is kept; the duplicate is reported, not recorded.
+    assert [(v.name, v.value) for v in stage.env] == [("A", "x")]
+    assert stage.steps == []
+
+
+def test_duplicate_pipeline_environment_variable_blocks_translation():
+    source = (
+        "pipeline {\n"
+        "    agent any\n"
+        "    environment {\n"
+        "        A = 'x'\n"
+        "        A = 'y'\n"
+        "    }\n"
+        "    stages {\n"
+        "        stage('A') {\n"
+        "            steps {\n"
+        "                echo 'x'\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    result = parse(source)
+    assert blocker_codes(result) == [F.PB_SYNTAX]
+    finding = result.findings[0]
+    assert (finding.line, finding.col) == (5, 9)
+    assert finding.message == "Duplicate environment variable 'A' in pipeline environment."
+    assert result.pipeline.blocked is True
+    assert [(v.name, v.value) for v in result.pipeline.env] == [("A", "x")]
+    assert result.pipeline.stages[0].steps == []
+
+
+def test_reserved_pipebridge_prefix_blocks_the_stage():
+    source = (
+        "pipeline {\n"
+        "    agent any\n"
+        "    stages {\n"
+        "        stage('A') {\n"
+        "            environment {\n"
+        "                PIPEBRIDGE_STASH_ROOT = '/tmp/hijack'\n"
+        "                KEEP = 'ok'\n"
+        "            }\n"
+        "            steps {\n"
+        "                echo 'x'\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    result = parse(source)
+    assert blocker_codes(result) == [F.PB_ENVVAL]
+    finding = result.findings[0]
+    assert (finding.line, finding.col) == (6, 17)
+    assert "reserved internal prefix 'PIPEBRIDGE_'" in finding.message
+    stage = result.pipeline.stages[0]
+    assert stage.blocked is True
+    # The reserved variable is not recorded; the rest of the block still is.
+    assert [(v.name, v.value) for v in stage.env] == [("KEEP", "ok")]
+    assert stage.steps == []
+
+
 def test_unknown_step_blocks_stage_without_traversal():
     source = (
         "pipeline {\n"
