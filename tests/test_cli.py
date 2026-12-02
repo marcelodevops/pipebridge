@@ -66,6 +66,36 @@ def test_analyze_blocked_exit_two(tmp_path):
     assert main(["analyze", str(path)]) == 2
 
 
+def test_analyze_non_string_stage_name_reports_blocker_not_internal_error(
+    tmp_path, capsys
+):
+    """A non-literal stage name must be a reported PB-SYNTAX blocker (exit 2,
+    disabled job), not an internal error (exit 1)."""
+    path = tmp_path / "Jenkinsfile"
+    path.write_text(
+        "pipeline {\n"
+        "    agent any\n"
+        "    stages {\n"
+        "        stage(123) {\n"
+        "            steps {\n"
+        "                echo 'x'\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    assert main(["analyze", str(path)]) == 2
+    captured = capsys.readouterr()
+    assert "PB-SYNTAX" in captured.out
+    assert "internal error" not in captured.err
+
+    output = tmp_path / "migration"
+    assert main(["convert", str(path), "--output", str(output)]) == 2
+    workflow = (output / "workflow.yml").read_text()
+    assert "if: false" in workflow
+    assert '"<unparsed stage>"' in workflow
+
+
 def test_analyze_json_format(jenkinsfile, capsys):
     assert main(["analyze", str(jenkinsfile), "--format", "json"]) == 0
     data = json.loads(capsys.readouterr().out)

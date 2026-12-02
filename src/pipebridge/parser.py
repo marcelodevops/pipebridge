@@ -1966,6 +1966,9 @@ class _Parser:
         self._advance()  # '('
         name_tok = self._peek()
         stage_name: str | None = None
+        # Bound for every path: a non-literal stage name is reported below and
+        # must still reach the Stage construction (with no dollar spans).
+        decoded: Decoded | None = None
         if name_tok.kind in STRING_KINDS:
             self._advance()
             decoded = decode_string(name_tok.value, name_tok.kind, name_tok.line, name_tok.col)
@@ -1990,6 +1993,12 @@ class _Parser:
                 name_tok.col,
                 "Use stage('Name') { ... }.",
             )
+            # Consume the offending name so ')' still closes the call and the
+            # body is traversed under the placeholder name. A closer or line
+            # break already ends the argument list: leave it to the checks
+            # below rather than eating the ')' or the next statement.
+            if name_tok.kind not in (RPAREN, RBRACE, NEWLINE, SEMI, EOF):
+                self._advance()
         if self._peek().kind == RPAREN:
             self._advance()
         else:
