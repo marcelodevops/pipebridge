@@ -777,6 +777,90 @@ def test_environment_diagnostics_are_read_only():
     assert all(not stage.env for stage in result.pipeline.stages)
 
 
+DIAGNOSED_ENV_TEMPLATE = (
+    "pipeline {\n"
+    "    agent { docker { image 'maven:3' } }\n"
+    "    stages {\n"
+    "        stage('A') {\n"
+    "            environment {\n"
+    "{body}"
+    "            }\n"
+    "            steps {\n"
+    "                echo 'x'\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "}\n"
+)
+
+
+@pytest.mark.parametrize(
+    "body, expected",
+    [
+        ("                LITERAL = 'ok'\n", []),
+        ("                PORT = 8080\n", []),
+        (
+            '                DYNAMIC = "$WORKSPACE/build"\n',
+            [("PB-INTERP", 6, "Groovy interpolated string in environment variable 'DYNAMIC'")],
+        ),
+        (
+            "                NPM_TOKEN = credentials('npm-id')\n",
+            [("PB-CRED", 6, "binds a Jenkins credential")],
+        ),
+        (
+            "                PORT = serverPort\n",
+            [("PB-ENVVAL", 6, "non-literal environment value for 'PORT'")],
+        ),
+        (
+            "                A = 'x'\n                A = 'y'\n",
+            [("PB-SYNTAX", 7, "Duplicate environment variable 'A'")],
+        ),
+        (
+            "                PIPEBRIDGE_STASH_ROOT = '/tmp/hijack'\n",
+            [("PB-ENVVAL", 6, "reserved internal prefix 'PIPEBRIDGE_'")],
+        ),
+        (
+            "                A 'x'\n",
+            [("PB-SYNTAX", 6, "Expected '=' after environment variable 'A'")],
+        ),
+    ],
+    ids=[
+        "literal",
+        "number",
+        "interpolation",
+        "credentials",
+        "malformed-value",
+        "duplicate-name",
+        "reserved-name",
+        "malformed-entry",
+    ],
+)
+def test_environment_diagnostics_report_every_form_read_only(body, expected):
+    """The diagnostic walk reports what translation would report (including
+    duplicate and reserved-name checks) without recording an EnvVar, blocking
+    a scope, or translating anything."""
+    result = parse(DIAGNOSED_ENV_TEMPLATE.replace("{body}", body))
+    stage = result.pipeline.stages[0]
+    for code, line, fragment in expected:
+        matched = [
+            f
+            for f in result.findings
+            if f.code == code
+            and f.line == line
+            and fragment in f"{f.construct} | {f.message}"
+        ]
+        assert matched, (code, line, fragment, [f.message for f in result.findings])
+        assert matched[0].severity == "blocker"
+        assert matched[0].message.startswith("In stage 'A': ")
+    # Read-only: no EnvVar reaches the model, and diagnosis blocks nothing.
+    assert all(stage.env == [] for stage in result.pipeline.stages)
+    assert all(stage.steps == [] for stage in result.pipeline.stages)
+    assert all(stage.blocked is False for stage in result.pipeline.stages)
+    # Only the pipeline-level agent blocker plus the expected environment
+    # findings; diagnosis itself introduces no other blocker.
+    assert blocker_codes(result) == ["PB-AGENT"] + [code for code, _, _ in expected]
+
+
 def test_report_schema_and_exit_contract_unchanged(tmp_path):
     jf = SYNTHETIC / "java-maven-jetty-like.Jenkinsfile"
     out = tmp_path / "migration"

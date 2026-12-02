@@ -239,6 +239,92 @@ def test_env_numeric_and_boolean_literals_supported():
     assert values == {"PORT": "8080", "DEBUG": "true"}
 
 
+def test_duplicate_environment_variable_blocks_the_stage():
+    source = (
+        "pipeline {\n"
+        "    agent any\n"
+        "    stages {\n"
+        "        stage('A') {\n"
+        "            environment {\n"
+        "                A = 'x'\n"
+        "                A = 'y'\n"
+        "            }\n"
+        "            steps {\n"
+        "                echo 'x'\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    result = parse(source)
+    assert blocker_codes(result) == [F.PB_SYNTAX]
+    finding = result.findings[0]
+    assert (finding.line, finding.col) == (7, 17)
+    assert finding.construct == "stage 'A' environment"
+    assert finding.message == "Duplicate environment variable 'A' in stage 'A' environment."
+    stage = result.pipeline.stages[0]
+    assert stage.blocked is True
+    # The first declaration is kept; the duplicate is reported, not recorded.
+    assert [(v.name, v.value) for v in stage.env] == [("A", "x")]
+    assert stage.steps == []
+
+
+def test_duplicate_pipeline_environment_variable_blocks_translation():
+    source = (
+        "pipeline {\n"
+        "    agent any\n"
+        "    environment {\n"
+        "        A = 'x'\n"
+        "        A = 'y'\n"
+        "    }\n"
+        "    stages {\n"
+        "        stage('A') {\n"
+        "            steps {\n"
+        "                echo 'x'\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    result = parse(source)
+    assert blocker_codes(result) == [F.PB_SYNTAX]
+    finding = result.findings[0]
+    assert (finding.line, finding.col) == (5, 9)
+    assert finding.message == "Duplicate environment variable 'A' in pipeline environment."
+    assert result.pipeline.blocked is True
+    assert [(v.name, v.value) for v in result.pipeline.env] == [("A", "x")]
+    assert result.pipeline.stages[0].steps == []
+
+
+def test_reserved_pipebridge_prefix_blocks_the_stage():
+    source = (
+        "pipeline {\n"
+        "    agent any\n"
+        "    stages {\n"
+        "        stage('A') {\n"
+        "            environment {\n"
+        "                PIPEBRIDGE_STASH_ROOT = '/tmp/hijack'\n"
+        "                KEEP = 'ok'\n"
+        "            }\n"
+        "            steps {\n"
+        "                echo 'x'\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    result = parse(source)
+    assert blocker_codes(result) == [F.PB_ENVVAL]
+    finding = result.findings[0]
+    assert (finding.line, finding.col) == (6, 17)
+    assert "reserved internal prefix 'PIPEBRIDGE_'" in finding.message
+    stage = result.pipeline.stages[0]
+    assert stage.blocked is True
+    # The reserved variable is not recorded; the rest of the block still is.
+    assert [(v.name, v.value) for v in stage.env] == [("KEEP", "ok")]
+    assert stage.steps == []
+
+
 def test_unknown_step_blocks_stage_without_traversal():
     source = (
         "pipeline {\n"
@@ -476,3 +562,105 @@ def test_stage_names_preserved_verbatim():
     source = "pipeline {\n    agent any\n    stages {\n        stage('Build & Test \"v2\"') {\n            steps {\n                echo 'x'\n            }\n        }\n    }\n}\n"
     result = parse(source)
     assert result.pipeline.stages[0].name == 'Build & Test "v2"'
+
+
+# ---- non-literal stage names -------------------------------------------
+#
+# A stage name that is not a string literal is a PB-SYNTAX blocker (the job
+# stays disabled), never an internal exception. The stage still reaches the
+# model under the placeholder name so the body is analyzed and sibling stages
+# are recovered.
+
+
+def _stage_with_name(name_expression, extra=""):
+    return (
+        "pipeline {\n"
+        "    agent any\n"
+        "    stages {\n"
+        f"        stage({name_expression}) {{\n"
+        "            steps {\n"
+        "                echo 'x'\n"
+        "            }\n"
+        "        }\n"
+        f"{extra}"
+        "    }\n"
+        "}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "name_expression, col",
+    [("123", 15), ("stageNumber", 15), ("", 15)],
+    ids=["numeric", "identifier", "missing"],
+)
+def test_non_string_stage_name_is_a_syntax_blocker_not_a_crash(name_expression, col):
+    result = parse(_stage_with_name(name_expression))
+    assert blocker_codes(result) == [F.PB_SYNTAX]
+    finding = result.findings[0]
+    assert finding.construct == "stage directive"
+    assert finding.message == "Stage name must be a string literal."
+    assert (finding.line, finding.col) == (4, col)
+    stage = result.pipeline.stages[0]
+    assert stage.name == "<unparsed stage>"
+    assert stage.dollar_spans == ()
+    # Only the name is replaced: the body is still traversed.
+    assert [step.kind for step in stage.steps] == ["echo"]
+
+
+def test_non_string_stage_name_recovers_sibling_stage():
+    sibling = (
+        "        stage('Next') {\n"
+        "            steps {\n"
+        "                sh 'make'\n"
+        "            }\n"
+        "        }\n"
+    )
+    result = parse(_stage_with_name("123", extra=sibling))
+    assert blocker_codes(result) == [F.PB_SYNTAX]
+    stages = result.pipeline.stages
+    assert [stage.name for stage in stages] == ["<unparsed stage>", "Next"]
+    assert [[step.kind for step in stage.steps] for stage in stages] == [
+        ["echo"],
+        ["sh"],
+    ]
+
+
+def test_non_string_stage_name_is_diagnosed_in_a_blocked_pipeline():
+    """The diagnostic traversal reports the same blocker, without steps."""
+    source = (
+        "pipeline {\n"
+        "    agent { docker { image 'maven:3' } }\n"
+        "    stages {\n"
+        "        stage(123) {\n"
+        "            steps {\n"
+        "                echo 'x'\n"
+        "            }\n"
+        "        }\n"
+        "        stage('Next') {\n"
+        "            steps {\n"
+        "                echo 'y'\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    result = parse(source)
+    assert result.pipeline.blocked is True
+    assert [f.code for f in result.findings if f.code == F.PB_SYNTAX] == [F.PB_SYNTAX]
+    syntax = next(f for f in result.findings if f.code == F.PB_SYNTAX)
+    assert (syntax.line, syntax.col) == (4, 15)
+    # Sibling recovery: diagnosis continues after the unparsed name.
+    assert [stage.name for stage in result.pipeline.stages] == [
+        "<unparsed stage>",
+        "Next",
+    ]
+    assert all(stage.steps == [] for stage in result.pipeline.stages)
+
+
+def test_literal_stage_name_is_unchanged():
+    result = parse(_stage_with_name("'Build'"))
+    assert result.findings == []
+    stage = result.pipeline.stages[0]
+    assert stage.name == "Build"
+    assert stage.dollar_spans == ()
+    assert [step.kind for step in stage.steps] == ["echo"]
