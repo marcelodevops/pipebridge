@@ -3265,6 +3265,7 @@ class _Parser:
                         span=op.span or span,
                         credential_binding_ids=op_binding_ids,
                         source_path=str(op.path) if op.path is not None else None,
+                        call_chain=op.call_chain,
                     )
                 )
             else:
@@ -3289,6 +3290,7 @@ class _Parser:
                         arg_dollar_spans=step_arg_spans,
                         script_path=rel_script,
                         source_path=str(op.path) if op.path is not None else None,
+                        call_chain=op.call_chain,
                     )
                 )
 

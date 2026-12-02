@@ -23,6 +23,7 @@ from .findings import Finding, PB_SHELLCHECK
 from .librarymap import load_library_map
 from .reporting import build_report, render_json_report, render_markdown_report
 from .stash import STASH_HELPER_SOURCE, UNSTASH_HELPER_SOURCE
+from .stasharchive import with_archive_mode
 from .validation import validate_generated_workflow
 from .workflow import generate_workflow
 from .workspace import load_workspace_contract
@@ -363,10 +364,13 @@ def _collect_library_scripts(analysis, output_dir: Path) -> list[tuple[Path, str
                 body = (step.text.rstrip("\n") + "\n") if step.text else "\n"
                 add_rel_file(step.script_path, body)
 
+    archive_mode = any(step.artifact_name for stage in stages_to_scan if not stage.blocked for step in stage.steps)
     if need_stash:
-        add_rel_file("scripts/pipebridge_stash.py", STASH_HELPER_SOURCE)
+        content = with_archive_mode(STASH_HELPER_SOURCE, "stash") if archive_mode else STASH_HELPER_SOURCE
+        add_rel_file("scripts/pipebridge_stash.py", content)
     if need_unstash:
-        add_rel_file("scripts/pipebridge_unstash.py", UNSTASH_HELPER_SOURCE)
+        content = with_archive_mode(UNSTASH_HELPER_SOURCE, "unstash") if archive_mode else UNSTASH_HELPER_SOURCE
+        add_rel_file("scripts/pipebridge_unstash.py", content)
     return script_items
 
 

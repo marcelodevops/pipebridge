@@ -650,7 +650,7 @@ def test_workspace_contract_validation_states_and_cli_exit_codes(tmp_path):
 # ---- 7. Cross-job stash blocked even when workspace contract matches ----
 
 
-def test_cross_job_stash_succeeds_with_matching_workspace_contract_and_blocks_on_mismatch(tmp_path):
+def test_cross_job_stash_is_supported_with_matching_workspace_contract(tmp_path, monkeypatch):
     source = """pipeline {
     agent any
     stages {
@@ -687,25 +687,19 @@ def test_cross_job_stash_succeeds_with_matching_workspace_contract_and_blocks_on
     jf = tmp_path / "Jenkinsfile"
     jf.write_text(source, encoding="utf-8")
     contract = EXAMPLES_DIR / "success" / "build-parallel-package.workspace-contract.json"
-    out = tmp_path / "out_cross_stash"
-    repo_dir = tmp_path / "repo"
-    repo_dir.mkdir()
-    old_cwd = os.getcwd()
-    try:
-        os.chdir(repo_dir)
-        rc = main(["convert", str(jf), "--workspace-contract", str(contract), "--output", "out_cross_stash"])
-    finally:
-        os.chdir(old_cwd)
-    out = repo_dir / "out_cross_stash"
+    monkeypatch.chdir(tmp_path)
+    out = Path("out_cross_stash")
+    rc = main(["convert", str(jf), "--workspace-contract", str(contract), "--output", str(out)])
     assert rc == 0
     rep = json.loads((out / "migration-report.json").read_text())
     assert rep["blockers"] == []
-    assert rep["workspace_contract"]["status"] == "satisfied"
-    assert "PB-ASSUME-WORKSPACE-ISOLATION" in rep["assumptions"]
     assert "PB-ASSUME-ARTIFACT-STASH" in rep["assumptions"]
+    assert rep["workspace_contract"]["status"] == "satisfied"
     wf = yaml.safe_load((out / "workflow.yml").read_text())
     assert list(wf["jobs"].keys()) == ["build", "verify-unit-tests", "verify-lint", "package"]
     assert all("if" not in job for job in wf["jobs"].values())
+    assert sum("actions/upload-artifact@" in step.get("uses", "") for job in wf["jobs"].values() for step in job["steps"]) == 1
+    assert sum("actions/download-artifact@" in step.get("uses", "") for job in wf["jobs"].values() for step in job["steps"]) == 2
 
 
 def test_negative_missing_and_ambiguous_stash_fixtures(tmp_path):

@@ -4,7 +4,7 @@ pipeline {
         stage('Build') {
             steps {
                 sh 'mkdir -p dist && printf "%s\\n" "#!/usr/bin/env bash" "printf binary-payload" > dist/app.bin && chmod +x dist/app.bin'
-                stash name: 'dist-bin', includes: 'dist/**', excludes: 'dist/*.tmp'
+                stash name: 'dist-bin', includes: 'dist/**', excludes: 'dist/tmp/**'
             }
         }
         stage('Verify') {
@@ -15,7 +15,7 @@ pipeline {
                     }
                     steps {
                         unstash 'dist-bin'
-                        sh 'test -x dist/app.bin && test "$(./dist/app.bin)" = "binary-payload" && echo "$TEST_TYPE tests succeeded"'
+                        sh 'test -x dist/app.bin && test "$(./dist/app.bin)" = "binary-payload" && echo "${TEST_TYPE} tests succeeded"'
                     }
                 }
                 stage('Lint') {
@@ -23,7 +23,7 @@ pipeline {
                         TEST_TYPE = 'lint'
                     }
                     steps {
-                        sh 'echo "$TEST_TYPE checks succeeded"'
+                        sh 'echo "${TEST_TYPE} checks succeeded"'
                     }
                 }
             }

@@ -145,6 +145,11 @@ def _jobs_section(analysis, conversion_blocked: bool) -> list[dict]:
                 "stages": [stage.name for stage in job.stages],
                 "stashes_produced": list(job.stashes_produced),
                 "stashes_consumed": list(job.stashes_consumed),
+                "artifact_stashes": [
+                    {"name": step.text, "kind": step.kind, "artifact_name": step.artifact_name}
+                    for stage in job.stages if not stage.blocked
+                    for step in stage.steps if step.artifact_name is not None
+                ],
             }
         )
     return out
