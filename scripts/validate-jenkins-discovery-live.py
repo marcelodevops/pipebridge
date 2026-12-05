@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -24,6 +25,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 JENKINS_LIVE_DIR = REPO_ROOT / "scripts" / "jenkins-live"
 IMAGE_TAG = "pipebridge-jenkins-live:2.541.3-lts-jdk17"
 
+_ALLOWED_CRED_KEYS = ("id", "typeName", "description", "displayName", "fullName")
+_ALLOWED_DOMAIN_KEYS = ("urlName", "name", "description")
+_ALLOWED_STORE_KEYS = ("urlName", "displayName", "id")
+
 
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -31,7 +36,13 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def _run(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
+def _run(
+    cmd: list[str],
+    *,
+    env: dict[str, str] | None = None,
+    cwd: Path | None = None,
+    check: bool = True,
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, env=env, cwd=cwd, text=True, capture_output=True, check=check)
 
 
@@ -59,6 +70,71 @@ def _get_json(url: str, username: str, token: str) -> tuple[int, dict | None]:
         return exc.code, None
 
 
+def _sanitize_snapshot(kind: str, payload: dict | None, forbidden: list[str]) -> str:
+    """Filter live API payload to allowlisted metadata and verify no secret leakage."""
+    if not isinstance(payload, dict):
+        raise ValueError(f"expected dict payload for {kind}")
+    out: dict = {}
+    if kind == "stores":
+        raw = payload.get("stores")
+        if isinstance(raw, dict):
+            out["stores"] = {
+                k: {ak: v[ak] for ak in _ALLOWED_STORE_KEYS if ak in v}
+                for k, v in raw.items()
+                if isinstance(v, dict)
+            }
+        elif isinstance(raw, list):
+            out["stores"] = [
+                {ak: v[ak] for ak in _ALLOWED_STORE_KEYS if ak in v}
+                for v in raw
+                if isinstance(v, dict)
+            ]
+        else:
+            raise ValueError("unexpected stores shape")
+    elif kind == "domains":
+        raw = payload.get("domains")
+        if isinstance(raw, dict):
+            out["domains"] = {
+                k: {ak: v[ak] for ak in _ALLOWED_DOMAIN_KEYS if ak in v}
+                for k, v in raw.items()
+                if isinstance(v, dict)
+            }
+        elif isinstance(raw, list):
+            out["domains"] = [
+                {ak: v[ak] for ak in _ALLOWED_DOMAIN_KEYS if ak in v}
+                for v in raw
+                if isinstance(v, dict)
+            ]
+        else:
+            raise ValueError("unexpected domains shape")
+    elif kind == "credentials":
+        raw = payload.get("credentials")
+        if not isinstance(raw, list):
+            raise ValueError("unexpected credentials shape")
+        out["credentials"] = [
+            {ak: item[ak] for ak in _ALLOWED_CRED_KEYS if ak in item}
+            for item in raw
+            if isinstance(item, dict)
+        ]
+    else:
+        raise ValueError(f"unknown snapshot kind: {kind}")
+
+    rendered = json.dumps(out, indent=2) + "\n"
+    for marker in forbidden:
+        if marker and marker in rendered:
+            raise AssertionError(f"forbidden secret/token marker leaked in {kind} snapshot")
+    return rendered
+
+
+def _copy_source_for_wheel(dst: Path) -> None:
+    dst.mkdir(parents=True, exist_ok=True)
+    for fname in ("pyproject.toml", "README.md", "LICENSE"):
+        src_file = REPO_ROOT / fname
+        if src_file.is_file():
+            shutil.copy2(src_file, dst / fname)
+    shutil.copytree(REPO_ROOT / "src", dst / "src")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Live Jenkins validation for pipebridge discover-credentials")
     parser.add_argument("--runtime", choices=["podman", "docker"], default="podman")
@@ -82,11 +158,20 @@ def main() -> int:
     port = _free_port()
     base_url = f"http://127.0.0.1:{port}/jenkins"
 
+    def _on_signal(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    prev_sigint = signal.signal(signal.SIGINT, _on_signal)
+    prev_sigterm = signal.signal(signal.SIGTERM, _on_signal)
+
+    exit_code = 1
+    container_started = False
     with tempfile.TemporaryDirectory(prefix="pb-jenkins-live-") as tmp_str:
         tmp = Path(tmp_str)
         jenkins_home = tmp / "jenkins_home"
         bootstrap_dir = tmp / "bootstrap"
         init_dir = jenkins_home / "init.groovy.d"
+        src_copy = tmp / "src_copy"
         wheel_dir = tmp / "wheel"
         venv_dir = tmp / "venv"
         work_dir = tmp / "work"
@@ -126,6 +211,7 @@ def main() -> int:
                 capture_output=True,
                 text=True,
             )
+            container_started = True
 
             _wait_for_jenkins(base_url, bootstrap_dir / "ready", timeout_sec=120.0)
             print("==> Disposable Jenkins is ready")
@@ -134,9 +220,9 @@ def main() -> int:
             disc_auth_file = bootstrap_dir / "discoverer-auth.json"
             admin_auth = json.loads(admin_auth_file.read_text(encoding="utf-8"))
             disc_auth = json.loads(disc_auth_file.read_text(encoding="utf-8"))
-            secret_tokens = [admin_auth["api_token"], disc_auth["api_token"]]
+            forbidden_markers = [admin_auth["api_token"], disc_auth["api_token"], "secret-val-"]
 
-            # Inspect actual Credentials Plugin API payloads
+            # Inspect actual Credentials Plugin API payloads (before discovery window)
             st_root, payload_root = _get_json(f"{base_url}/credentials/api/json?tree=stores[displayName,urlName]", admin_auth["username"], admin_auth["api_token"])
             st_dom, payload_dom = _get_json(f"{base_url}/credentials/store/system/api/json?tree=domains[urlName,name,description]", admin_auth["username"], admin_auth["api_token"])
             st_cred, payload_cred = _get_json(f"{base_url}/credentials/store/system/domain/_/api/json?tree=credentials[id,typeName,description,displayName,fullName]", admin_auth["username"], admin_auth["api_token"])
@@ -148,24 +234,23 @@ def main() -> int:
                 f"sys_creds={st_cred}, folder_creds={st_folder}, empty_folder={st_empty}, "
                 f"discoverer_restricted_sub={st_restr}"
             )
-            if args.dump_sanitized_dir:
-                dump_dir = Path(args.dump_sanitized_dir)
-                dump_dir.mkdir(parents=True, exist_ok=True)
-                (dump_dir / "live-root-stores.json").write_text(json.dumps(payload_root, indent=2) + "\n", encoding="utf-8")
-                (dump_dir / "live-system-domains.json").write_text(json.dumps(payload_dom, indent=2) + "\n", encoding="utf-8")
-                (dump_dir / "live-system-domain-default.json").write_text(json.dumps(payload_cred, indent=2) + "\n", encoding="utf-8")
-                (dump_dir / "live-folder-team-a-domain-default.json").write_text(json.dumps(payload_folder, indent=2) + "\n", encoding="utf-8")
-                (dump_dir / "live-empty-folder-stores.json").write_text(json.dumps(payload_empty, indent=2) + "\n", encoding="utf-8")
 
-            # Build wheel and install into fresh venv outside checkout with PYTHONPATH unset
+            sanitized_snapshots = {
+                "live-root-stores.json": _sanitize_snapshot("stores", payload_root, forbidden_markers),
+                "live-system-domains.json": _sanitize_snapshot("domains", payload_dom, forbidden_markers),
+                "live-system-domain-default.json": _sanitize_snapshot("credentials", payload_cred, forbidden_markers),
+                "live-folder-team-a-domain-default.json": _sanitize_snapshot("credentials", payload_folder, forbidden_markers),
+                "live-empty-folder-stores.json": _sanitize_snapshot("stores", payload_empty, forbidden_markers),
+            }
+
+            # Build wheel from a temporary source copy (leaves checkout untouched)
             print("==> Building and installing Pipebridge wheel in fresh venv")
-            _run([sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", str(wheel_dir), str(REPO_ROOT)])
+            _copy_source_for_wheel(src_copy)
+            _run([sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", str(wheel_dir), str(src_copy)])
             wheel_path = next(wheel_dir.glob("pipebridge-*.whl"))
             _run([sys.executable, "-m", "venv", str(venv_dir)])
             _run([str(venv_dir / "bin" / "pip"), "install", "--quiet", str(wheel_path)])
             pb_bin = str(venv_dir / "bin" / "pipebridge")
-            # Remove any egg-info created by pip wheel in checkout
-            shutil.rmtree(REPO_ROOT / "src" / "pipebridge.egg-info", ignore_errors=True)
 
             clean_env = dict(os.environ)
             clean_env.pop("PYTHONPATH", None)
@@ -176,6 +261,10 @@ def main() -> int:
 
             existing_map = work_dir / "existing-map.json"
             existing_map.write_text('{"schema_version": 1, "credentials": {"deploy-token": {"secret": "EXISTING_DEPLOY_TOKEN"}}}\n', encoding="utf-8")
+
+            # Mark start of discovery-only access log window
+            access_log_path = bootstrap_dir / "access.log"
+            log_offset = access_log_path.stat().st_size if access_log_path.exists() else 0
 
             # Scenario 1: Complete discovery (admin on team-a/deploy-app) -> exit 0
             jf_clean = work_dir / "Clean.Jenkinsfile"
@@ -260,7 +349,6 @@ def main() -> int:
             print("Scenario 2 PASSED: duplicates, unsupported bindings, verified not_found (exit 2)")
 
             # Scenario 3: Restricted discoverer on team-a/restricted-sub -> incomplete coverage (exit 2)
-            # discoverer can read team-a (folder-secret) but gets 403 on restricted-sub and root system store.
             jf_restr = work_dir / "Restricted.Jenkinsfile"
             jf_restr.write_text(
                 """pipeline {
@@ -345,33 +433,64 @@ def main() -> int:
             assert "bad-token-xyz" not in r5.stderr
             print("Scenario 6 PASSED: invalid token 401 -> exit 1, no artifacts")
 
-            # Scenario 7: Verify GET-only requests in access log and no auth/secrets in outputs
-            access_log = (bootstrap_dir / "access.log").read_text(encoding="utf-8")
-            for line in access_log.splitlines():
-                if "/credentials" in line:
-                    assert '"GET ' in line, f"Non-GET request to credentials endpoint: {line}"
+            # Scenario 7: Verify isolated discovery access-log window has >=1 credential GETs and zero writes/leaks
+            window_bytes = access_log_path.read_bytes()[log_offset:]
+            window_text = window_bytes.decode("utf-8", errors="replace")
+            cred_lines = [ln for ln in window_text.splitlines() if "/credentials" in ln]
+            assert cred_lines, "expected at least one Pipebridge credential request in discovery access-log window"
+            for line in cred_lines:
+                assert '"GET ' in line, f"Non-GET request to credentials endpoint: {line}"
+
             for p in work_dir.rglob("*"):
                 if p.is_file() and p.parent.name.startswith("out-"):
                     txt = p.read_text(encoding="utf-8")
-                    for tok in secret_tokens:
-                        assert tok not in txt, f"Token leaked into {p}"
-                    assert "secret-val-" not in txt, f"Synthetic secret leaked into {p}"
+                    for marker in forbidden_markers:
+                        assert marker not in txt, f"Sensitive marker leaked into {p}"
             for res in (r1, r2, r3, r4, r_empty, r5):
-                for tok in secret_tokens:
-                    assert tok not in res.stdout and tok not in res.stderr
-                assert "secret-val-" not in res.stdout and "secret-val-" not in res.stderr
-            print("Scenario 7 PASSED: GET-only verified and zero auth/secret leakage")
+                for marker in forbidden_markers:
+                    assert marker not in res.stdout and marker not in res.stderr
+
+            if args.dump_sanitized_dir:
+                dump_dir = Path(args.dump_sanitized_dir)
+                dump_dir.mkdir(parents=True, exist_ok=True)
+                for fname, content in sanitized_snapshots.items():
+                    (dump_dir / fname).write_text(content, encoding="utf-8")
+
+            print(f"Scenario 7 PASSED: {len(cred_lines)} GET-only credential requests verified; zero auth/secret leakage")
             print("\nALL LIVE JENKINS VALIDATION SCENARIOS PASSED")
-            return 0
+            exit_code = 0
         except Exception:
-            logs = subprocess.run([runtime, "logs", "--tail", "80", container_name], capture_output=True, text=True, check=False)
-            if logs.stdout or logs.stderr:
-                print("--- Container logs (tail) ---", file=sys.stderr)
-                print(logs.stdout[-4000:], file=sys.stderr)
-                print(logs.stderr[-2000:], file=sys.stderr)
+            if container_started:
+                logs = subprocess.run([runtime, "logs", "--tail", "80", container_name], capture_output=True, text=True, check=False)
+                if logs.stdout or logs.stderr:
+                    print("--- Container logs (tail) ---", file=sys.stderr)
+                    print(logs.stdout[-4000:], file=sys.stderr)
+                    print(logs.stderr[-2000:], file=sys.stderr)
             raise
         finally:
-            subprocess.run([runtime, "rm", "-f", container_name], capture_output=True, check=False)
+            signal.signal(signal.SIGINT, prev_sigint)
+            signal.signal(signal.SIGTERM, prev_sigterm)
+            if container_started:
+                rm_res = subprocess.run(
+                    [runtime, "rm", "-f", container_name],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                inspect_res = subprocess.run(
+                    [runtime, "inspect", container_name],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if rm_res.returncode != 0 or inspect_res.returncode == 0:
+                    print(
+                        f"ERROR: failed to dispose disposable Jenkins container {container_name!r}: "
+                        f"{rm_res.stderr.strip()}",
+                        file=sys.stderr,
+                    )
+                    exit_code = 1
+    return exit_code
 
 
 if __name__ == "__main__":
