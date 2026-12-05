@@ -360,7 +360,9 @@ def _cmd_discover_credentials(args) -> int:
         jenkins_job=args.jenkins_job,
     )
     artifacts = build_credential_discovery_artifacts(
-        discovery, existing_map=credential_map
+        discovery,
+        existing_map=credential_map,
+        source_findings=analysis.findings,
     )
 
     if output_dir is not None:
@@ -385,17 +387,20 @@ def _cmd_discover_credentials(args) -> int:
     else:
         if output_dir is not None:
             print(f"Wrote {targets[0]}, {targets[1]}, {targets[2]}")
-        creds = artifacts.report_json["credentials"]
-        proposed_count = len(artifacts.proposed_map["credentials"])
-        print(
-            f"Discovered {len(creds)} credential binding(s); "
-            f"{proposed_count} mapped/proposed entry(ies); "
-            f"coverage={artifacts.report_json['lookup_coverage']}; "
-            f"exit code {exit_code}"
-        )
-        print(
-            "Discovery never reads secret values, enables workflows, or implies --secrets-ready."
-        )
+            creds = artifacts.report_json["credentials"]
+            proposed_count = len(artifacts.proposed_map["credentials"])
+            print(
+                f"Discovered {len(creds)} credential binding(s); "
+                f"{proposed_count} mapped/proposed entry(ies); "
+                f"source_inventory={artifacts.report_json['source_inventory_coverage']}; "
+                f"coverage={artifacts.report_json['lookup_coverage']}; "
+                f"exit code {exit_code}"
+            )
+            print(
+                "Discovery never reads secret values, enables workflows, or implies --secrets-ready."
+            )
+        else:
+            sys.stdout.write(artifacts.report_markdown)
     return exit_code
 
 
