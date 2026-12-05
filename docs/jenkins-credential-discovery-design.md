@@ -53,6 +53,14 @@ Pipebridge already separates credential parsing/inventory from stage steps:
     `stage_name`, `span` (`line`, `col`), `source_path`, and `call_chain`.
   - Current inventory statuses: `pending` (internal), `resolved`,
     `missing_mapping`, `invalid_secret_name`, `collision`, `unsupported`.
+  - **Unsupported-binding metadata note:** Today, `match_credential_header()`
+    in [`src/pipebridge/credentials.py`](../src/pipebridge/credentials.py)
+    parses literal named arguments before rejecting non-`string` binding types,
+    but `fail()` omits `credentialsId` and variable names, leaving
+    `credential_id=None` and `variable=None` on `STATUS_UNSUPPORTED` records.
+    To inventory unsupported bindings such as `usernamePassword` by ID during
+    discovery, implementation will add **bounded, metadata-only header
+    extraction** (§4.1, §9) without enabling their translation.
 - **Mapping & validation (`src/pipebridge/credentials.py`):**
   - `load_credential_map()` enforces `schema_version: 1` and
     `credentials: { "<id>": { "secret": "<NAME>" } }`.
@@ -157,15 +165,29 @@ fields:
 
 ## 4. Inventory, Context Resolution, and Ambiguity Rules
 
-### 4.1 Input Contract
+### 4.1 Input Contract and Bounded Unsupported-Binding Extraction
 
 Discovery starts from:
-1. A `Jenkinsfile` (plus optional `--library-map` / `--library-dir` if used
-   with Pipebridge's existing parser) to obtain `CredentialInventory`.
+1. A `Jenkinsfile` (plus optional `--library-map <library-map.json>` matching
+   the existing CLI) to obtain `CredentialInventory`.
 2. `--jenkins-url <https://...>` (explicit controller base URL).
 3. Optional `--jenkins-job <folder/sub-folder/job-name>` (explicit folder/job
    context path; if omitted, only root `/` is inspected and discovery notes
    that folder-scoped credentials were not searched).
+
+For **unsupported `withCredentials` binding types** (`usernamePassword`,
+`file`, `sshUserPrivateKey`, etc.), discovery requires **bounded,
+metadata-only header extraction** in `match_credential_header()` /
+`CredentialBinding`:
+- When the header is a single-entry literal call with a valid literal
+  `credentialsId` and literal variable argument(s) (e.g., `usernameVariable`,
+  `passwordVariable`, `variable`, `keyFileVariable`), record `credential_id`
+  and bound variable names on the inventory entry for discovery and checklist
+  reporting.
+- Keep `status = STATUS_UNSUPPORTED`, preserve the `PB-CRED` blocker, keep the
+  `withCredentials` body opaque/untraversed, and leave translation blocked.
+- Multi-entry `withCredentials([... , ...])` lists or dynamic/non-literal
+  arguments remain `credential_id=None` and `PB-CRED`.
 
 ### 4.2 Context Traversal Order
 
@@ -182,13 +204,24 @@ At each context level:
 - Record exact **context-qualified identity**:
   `(context_path, store_id, domain_name, credential_id)`.
 
-### 4.3 Matching and Disambiguation Rules
+### 4.3 Matching, Coverage, and Disambiguation Rules
 
 Pipebridge **never assumes a credential ID is globally unique**, never trims or
 case-folds credential IDs, and never guesses between multiple matches:
 
-- **Single match in accessible contexts (`found`):**
-  Exactly one matching `credential_id` found across all searched contexts/stores/domains.
+- **Single match with complete coverage (`found`):**
+  Every context/store/domain in the ancestor chain returned HTTP `200`, and
+  exactly one matching `credential_id` was found.
+- **Single visible match with incomplete coverage (`incomplete_coverage`):**
+  A matching `credential_id` was found in an accessible store, **but** at
+  least one other context/store in the ancestor chain was inaccessible (`403`,
+  timeout, or partial failure). Because that hidden context could contain a
+  shadowing credential with the same ID, uniqueness is **not** established:
+  - Preserve the visible candidate(s) and mark `lookup_coverage: "incomplete"`.
+  - **Do not** propose a new mapping in `proposed-credential-map.json` without
+    operator confirmation (`mapping_status: "confirmation_required"`).
+  - **Preserve existing operator mappings** from `--credential-map` unchanged
+    (`mapping_status: "existing_mapped"`).
 - **Multiple matches (`ambiguous`):**
   Same `credential_id` appears in multiple contexts (e.g., both `/job/team-a`
   and root `/`), multiple stores, or multiple domains at the same level.
@@ -198,13 +231,11 @@ case-folds credential IDs, and never guesses between multiple matches:
     truth because domain specifications, `SYSTEM` scope, or item ACLs could
     alter Jenkins' runtime selection; instead it marks the credential
     `ambiguous` and requires operator confirmation.
-- **Inaccessible store or context (`inaccessible`):**
-  One or more context/store/domain requests returned HTTP `403` (or `401` on a
-  sub-resource while root auth succeeded) or timed out / failed.
-  - If the credential ID was not found in accessible stores **and** at least
-    one store/context in the ancestor chain was inaccessible or failed, the
-    lookup status MUST be `lookup_incomplete` / `inaccessible` — **never**
-    `not_found`.
+- **Zero visible matches with inaccessible store or context (`inaccessible`):**
+  No matching `credential_id` was found in accessible stores **and** at least
+  one store/context in the ancestor chain returned `403` (or `401` on a
+  sub-resource while root auth succeeded) or failed. The lookup status MUST be
+  `inaccessible` — **never** `not_found`.
 - **Missing (`not_found`):**
   Reported **only** when every context/store/domain in the ancestor chain was
   successfully queried with HTTP `200` and none contained the `credential_id`.
@@ -266,9 +297,15 @@ case-folds credential IDs, and never guesses between multiple matches:
    - If the operator supplies `--credential-map <path>`, validate it with
      `load_credential_map()`.
    - Existing entries are **always preserved** verbatim (never overwritten or
-     renamed by discovery).
-   - Unmapped credential IDs get a proposed suggestion only if their binding
-     type is supported by Pipebridge (`string` -> `Secret text`).
+     renamed by discovery), even when ancestor lookup coverage is incomplete.
+   - Unmapped credential IDs get a proposed entry in
+     `proposed-credential-map.json` **only** when their binding type is
+     supported by Pipebridge (`string` -> `Secret text`) **and** discovery
+     achieved complete ancestor coverage with a single unambiguous match
+     (`discovery_status == "found"`). If lookup coverage is incomplete
+     (`incomplete_coverage`), discovery records the visible candidate and a
+     suggested name in the report for operator confirmation without adding an
+     unconfirmed entry to `proposed-credential-map.json`.
 2. **Deterministic secret-name suggestion (for review only):**
    - Normalize `credential_id` to uppercase ASCII `[A-Z0-9_]`:
      - Replace non-`[A-Za-z0-9_]` runs with `_`, uppercase, collapse repeated
@@ -299,8 +336,8 @@ Every discovery report separates four independent statuses:
 
 | Dimension | Possible Values | Meaning |
 | --- | --- | --- |
-| `discovery_status` | `found`, `ambiguous`, `not_found`, `inaccessible`, `provider_limited`, `skipped` | Result of querying Jenkins metadata across the context chain. |
-| `mapping_status` | `existing_mapped`, `proposed`, `unsupported_binding`, `unresolved` | Whether a valid `schema_version: 1` GitHub secret mapping exists or is proposed. |
+| `discovery_status` | `found`, `incomplete_coverage`, `ambiguous`, `not_found`, `inaccessible`, `provider_limited`, `skipped` | Result of querying Jenkins metadata across the context chain. |
+| `mapping_status` | `existing_mapped`, `proposed`, `confirmation_required`, `unsupported_binding`, `unresolved` | Whether a valid `schema_version: 1` GitHub secret mapping exists, is proposed, or requires confirmation. |
 | `provisioning_status` | `not_verified` (always in discovery) | Discovery cannot read or verify secret values in GitHub Actions. |
 | `binding_translation_status` | `supported` (`string`), `unsupported` (`PB-CRED`) | Whether Pipebridge can translate the `withCredentials` form. |
 
@@ -332,7 +369,6 @@ pipebridge discover-credentials <jenkinsfile> \
   [--timeout <seconds>] \
   [--credential-map <existing-map.json>] \
   [--library-map <library-map.json>] \
-  [--library-dir <path>] \
   [--output <dir>] \
   [--format text|json]
 ```
@@ -358,7 +394,7 @@ Consistent with Pipebridge's existing `0` / `1` / `2` convention:
 | --- | --- | --- |
 | `0` | Successful inventory | All referenced credentials were unambiguously discovered across accessible stores (note: `provisioning_status` is still `not_verified` and conversion still requires `--credential-map` + `--secrets-ready`). |
 | `1` | Input, auth, transport, or protocol failure | Invalid CLI args, token passed on CLI, unreadable `--jenkins-auth-file` or unsafe permissions, invalid `--credential-map`, TLS/network/timeout error, cross-origin redirect rejected, HTTP `401` authentication failure, HTTP `403` on root auth probe, or malformed/oversized Jenkins API JSON. |
-| `2` | Partial discovery / unresolved items | Jenkins auth succeeded, but at least one credential is `ambiguous`, `not_found`, `inaccessible` (store/folder `403`), `provider_limited`, or `unsupported_binding`. |
+| `2` | Partial discovery / unresolved items | Jenkins auth succeeded, but at least one credential is `incomplete_coverage`, `ambiguous`, `not_found`, `inaccessible` (store/folder `403`), `provider_limited`, or `unsupported_binding`. |
 
 ---
 
@@ -390,10 +426,16 @@ Every item below maps to a concrete fixture/expected-output pair in
      rejection, and allowlist-only JSON parsing (`src/pipebridge/jenkinsclient.py`).
    - Unit tests with local mock HTTP/TLS server fixtures covering auth
      redaction, redirects, malformed JSON, `401`/`403`, and field stripping.
-2. **Increment 2 — Context resolver & ambiguity engine:**
+2. **Increment 2 — Context resolver, unsupported-binding metadata, & ambiguity engine:**
+   - Add bounded, metadata-only header extraction in
+     `match_credential_header()` / `CredentialBinding` for literal
+     single-entry unsupported `withCredentials` bindings (`usernamePassword`,
+     `file`, `sshUserPrivateKey`) while keeping `STATUS_UNSUPPORTED`, `PB-CRED`,
+     and opaque body boundaries intact.
    - Walk job/folder ancestor chain, query stores/domains, build
-     context-qualified candidate records, distinguish `not_found` vs.
-     `inaccessible` vs. `ambiguous` vs. `provider_limited`.
+     context-qualified candidate records, and distinguish `found`,
+     `incomplete_coverage`, `not_found`, `inaccessible`, `ambiguous`, and
+     `provider_limited`.
 3. **Increment 3 — Proposed map generator & discovery reporting:**
    - Reuse `valid_secret_name()`, `_colliding_ids()`, and `load_credential_map()`
      to emit `proposed-credential-map.json`, `credential-discovery.json`, and
