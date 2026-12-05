@@ -1,0 +1,33 @@
+{
+  "_class": "com.cloudbees.plugins.credentials.CredentialsStoreAction$DomainWrapper",
+  "credentials": [
+    {
+      "id": "deploy-token",
+      "typeName": "Secret text",
+      "description": "Root deployment token for release pipeline",
+      "displayName": "deploy-token (Root deployment token for release pipeline)",
+      "fullName": "system/_/deploy-token"
+    },
+    {
+      "id": "existing-deploy-token",
+      "typeName": "Secret text",
+      "description": "Secondary token whose normalized name collides with EXISTING_DEPLOY_TOKEN",
+      "displayName": "existing-deploy-token",
+      "fullName": "system/_/existing-deploy-token"
+    },
+    {
+      "id": "shared-api-key",
+      "typeName": "Secret text",
+      "description": "Root-level shared API key",
+      "displayName": "shared-api-key",
+      "fullName": "system/_/shared-api-key"
+    },
+    {
+      "id": "docker-hub",
+      "typeName": "Username with password",
+      "description": "Container registry service account",
+      "displayName": "docker-hub/****** (Container registry service account)",
+      "fullName": "system/_/docker-hub"
+    }
+  ]
+}

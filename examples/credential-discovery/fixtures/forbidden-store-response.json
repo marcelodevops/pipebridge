@@ -1,0 +1,5 @@
+{
+  "status": 403,
+  "error": "Forbidden",
+  "message": "User lacks Credentials/View permission on /job/team-a/job/restricted-sub"
+}

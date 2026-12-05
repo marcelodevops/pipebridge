@@ -1,0 +1,16 @@
+{
+  "_class": "com.cloudbees.plugins.credentials.CredentialsStoreAction$DomainWrapper",
+  "credentials": [
+    {
+      "id": "deploy-token",
+      "typeName": "Secret text",
+      "description": "Sanitized test\nwith | pipe and \u001b[31mANSI\u001b[0m",
+      "displayName": "deploy-token",
+      "fullName": "system/_/deploy-token",
+      "secret": "",
+      "password": "********",
+      "apiToken": "SYNTHETIC_UNEXPECTED_FIELD_MUST_BE_DISCARDED",
+      "privateKey": "-----BEGIN SYNTHETIC KEY-----\nDISCARDED\n-----END SYNTHETIC KEY-----"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "_class": "com.example.vault.VaultCredentialsStoreAction$DomainWrapper",
+  "credentials": [
+    {
+      "id": "vault-kv-token",
+      "typeName": "Vault Token Credential",
+      "description": null,
+      "displayName": "vault-kv-token",
+      "fullName": null
+    }
+  ]
+}

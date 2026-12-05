@@ -1,0 +1,15 @@
+{
+  "_class": "com.cloudbees.plugins.credentials.CredentialsStoreAction",
+  "domains": [
+    {
+      "urlName": "_",
+      "name": null,
+      "description": "Global credentials not restricted to any domain"
+    },
+    {
+      "urlName": "prod-deploy",
+      "name": "prod-deploy",
+      "description": "Restricted to production deploy hosts"
+    }
+  ]
+}
