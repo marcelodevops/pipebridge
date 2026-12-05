@@ -52,7 +52,17 @@ def main(argv: list[str]) -> int:
         return 2
 
     workspace = Path(ws_env).resolve()
-    stash_root = Path(rt_env).resolve() / "pipebridge-stash"
+    rt_root = Path(rt_env).resolve()
+    custom_root = os.environ.get("PIPEBRIDGE_STASH_ROOT", "")
+    if custom_root:
+        stash_root = Path(custom_root).resolve()
+        try:
+            stash_root.relative_to(rt_root)
+        except ValueError:
+            print(f"pipebridge-unstash: PIPEBRIDGE_STASH_ROOT escapes RUNNER_TEMP: {stash_root}", file=sys.stderr)
+            return 2
+    else:
+        stash_root = rt_root / "pipebridge-stash"
     src = stash_root / name
     if src.is_symlink():
         print(f"pipebridge-unstash: stash source is a symlink: {name}", file=sys.stderr)

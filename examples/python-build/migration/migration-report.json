@@ -1,9 +1,9 @@
 {
   "tool": {
     "name": "pipebridge",
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
-  "generated_at": "2026-11-22T21:06:46Z",
+  "generated_at": "2026-12-05T23:15:22Z",
   "source": {
     "path": "examples/python-build/Jenkinsfile",
     "sha256": "7c680aa3e5b21c16f444f95d4817d5877b163556ebb71c468e52c5403666a354"
@@ -124,6 +124,34 @@
       ]
     }
   ],
+  "jobs": [
+    {
+      "id": "migrated-pipeline",
+      "name": "migrated-pipeline",
+      "kind": "sequential",
+      "needs": [],
+      "runs_on": "ubuntu-latest",
+      "blocked": false,
+      "stages": [
+        "Checkout",
+        "Test",
+        "Build"
+      ],
+      "stashes_produced": [],
+      "stashes_consumed": [],
+      "artifact_stashes": []
+    }
+  ],
+  "workspace_contract": {
+    "required": false,
+    "supplied": false,
+    "status": "not_required",
+    "expected_contract": {
+      "schema_version": 1,
+      "isolated_jobs_acknowledged": true,
+      "jobs": {}
+    }
+  },
   "credentials": {
     "map_supplied": false,
     "setup_acknowledged": false,

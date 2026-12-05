@@ -1,9 +1,9 @@
 {
   "tool": {
     "name": "pipebridge",
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
-  "generated_at": "2026-11-22T21:06:46Z",
+  "generated_at": "2026-12-05T23:15:22Z",
   "source": {
     "path": "examples/shared-library/failure/Jenkinsfile",
     "sha256": "0a04f3dd51aca3fef26c9b7622f374481ec71dd1f416f8b6dd00ebdeac3ccf99"
@@ -92,20 +92,20 @@
           "source_line": 2,
           "detail": "printf %s before > marker.txt",
           "script_path": "scripts/build-lib/publish/call-1.sh",
-          "source_path": "/Users/mac/ops/repos/pipebridge/.worktrees/release-v0.5.0-alpha/examples/shared-library/failure/build-lib/vars/publish.groovy"
+          "source_path": "/Users/mac/ops/repos/pipebridge/.worktrees/release-v0.6.0/examples/shared-library/failure/build-lib/vars/publish.groovy"
         },
         {
           "kind": "sh",
           "source_line": 3,
           "detail": "exit 1",
           "script_path": "scripts/build-lib/publish/call-2.sh",
-          "source_path": "/Users/mac/ops/repos/pipebridge/.worktrees/release-v0.5.0-alpha/examples/shared-library/failure/build-lib/vars/publish.groovy"
+          "source_path": "/Users/mac/ops/repos/pipebridge/.worktrees/release-v0.6.0/examples/shared-library/failure/build-lib/vars/publish.groovy"
         },
         {
           "kind": "stash",
           "source_line": 4,
           "detail": "dist",
-          "source_path": "/Users/mac/ops/repos/pipebridge/.worktrees/release-v0.5.0-alpha/examples/shared-library/failure/build-lib/vars/publish.groovy"
+          "source_path": "/Users/mac/ops/repos/pipebridge/.worktrees/release-v0.6.0/examples/shared-library/failure/build-lib/vars/publish.groovy"
         }
       ]
     },
@@ -127,6 +127,37 @@
       ]
     }
   ],
+  "jobs": [
+    {
+      "id": "migrated-pipeline",
+      "name": "migrated-pipeline",
+      "kind": "sequential",
+      "needs": [],
+      "runs_on": "ubuntu-latest",
+      "blocked": false,
+      "stages": [
+        "Fail",
+        "Restore"
+      ],
+      "stashes_produced": [
+        "dist"
+      ],
+      "stashes_consumed": [
+        "dist"
+      ],
+      "artifact_stashes": []
+    }
+  ],
+  "workspace_contract": {
+    "required": false,
+    "supplied": false,
+    "status": "not_required",
+    "expected_contract": {
+      "schema_version": 1,
+      "isolated_jobs_acknowledged": true,
+      "jobs": {}
+    }
+  },
   "credentials": {
     "map_supplied": false,
     "setup_acknowledged": false,
