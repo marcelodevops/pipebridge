@@ -71,6 +71,7 @@ class ContextQueryOutcome:
     stores_queried: tuple[str, ...] = ()
     inaccessible_stores: tuple[str, ...] = ()
     unverified_stores: tuple[str, ...] = ()
+    provider_limited_stores: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -101,6 +102,7 @@ class DiscoveryInventoryResult:
     lookup_coverage: LookupCoverage
     contexts_queried: tuple[ContextQueryOutcome, ...]
     records: tuple[DiscoveredCredentialRecord, ...]
+    has_provider_limitation: bool = False
 
 
 def format_context_path(job_path: str | None) -> str:
@@ -147,6 +149,8 @@ def resolve_credential_contexts(
     client.probe_root_auth()
 
     coverage: LookupCoverage = "complete"
+    has_inaccessible_or_unverified = False
+    has_provider_limitation = False
     context_outcomes: list[ContextQueryOutcome] = []
     candidates_by_id: dict[str, list[ContextQualifiedCredential]] = {}
     seen_identities: set[tuple[str, str, str, str]] = set()
@@ -156,12 +160,14 @@ def resolve_credential_contexts(
         stores_res = client.list_stores(job_path=job_path)
         if stores_res.status == "unauthorized":
             coverage = "incomplete"
+            has_inaccessible_or_unverified = True
             context_outcomes.append(
                 ContextQueryOutcome(context_path=ctx_path, status="unauthorized")
             )
             continue
         if stores_res.status == "forbidden":
             coverage = "incomplete"
+            has_inaccessible_or_unverified = True
             context_outcomes.append(
                 ContextQueryOutcome(context_path=ctx_path, status="forbidden")
             )
@@ -170,6 +176,7 @@ def resolve_credential_contexts(
             # 404 on /credentials/api/json cannot distinguish an item with no store
             # from a hidden/unavailable folder; treat coverage conservatively.
             coverage = "incomplete"
+            has_inaccessible_or_unverified = True
             context_outcomes.append(
                 ContextQueryOutcome(
                     context_path=ctx_path, status="not_found_or_unverified"
@@ -185,17 +192,26 @@ def resolve_credential_contexts(
         queried_stores: list[str] = []
         inaccessible_stores: list[str] = []
         unverified_stores: list[str] = []
+        provider_limited_stores: list[str] = []
 
         for store in stores_res.stores:
             store_id = store.store_id
             is_external = store_id not in BUILTIN_STORE_IDS
+            if is_external:
+                # External credential providers can return HTTP 200 with partial or
+                # runtime-only inventory, so completeness is not established.
+                coverage = "incomplete"
+                has_provider_limitation = True
+                provider_limited_stores.append(store_id)
             domains_res = client.list_domains(store_id, job_path=job_path)
             if domains_res.status in ("unauthorized", "forbidden"):
                 coverage = "incomplete"
+                has_inaccessible_or_unverified = True
                 inaccessible_stores.append(store_id)
                 continue
             if domains_res.status == "not_found":
                 coverage = "incomplete"
+                has_inaccessible_or_unverified = True
                 unverified_stores.append(store_id)
                 continue
 
@@ -211,12 +227,14 @@ def resolve_credential_contexts(
                 )
                 if creds_res.status in ("unauthorized", "forbidden"):
                     coverage = "incomplete"
+                    has_inaccessible_or_unverified = True
                     store_complete = False
                     if store_id not in inaccessible_stores:
                         inaccessible_stores.append(store_id)
                     continue
                 if creds_res.status == "not_found":
                     coverage = "incomplete"
+                    has_inaccessible_or_unverified = True
                     store_complete = False
                     if store_id not in unverified_stores:
                         unverified_stores.append(store_id)
@@ -254,11 +272,18 @@ def resolve_credential_contexts(
                 stores_queried=tuple(queried_stores),
                 inaccessible_stores=tuple(inaccessible_stores),
                 unverified_stores=tuple(unverified_stores),
+                provider_limited_stores=tuple(provider_limited_stores),
             )
         )
 
     records = tuple(
-        _classify_entry(entry, candidates_by_id, coverage)
+        _classify_entry(
+            entry,
+            candidates_by_id,
+            coverage,
+            has_inaccessible_or_unverified=has_inaccessible_or_unverified,
+            has_provider_limitation=has_provider_limitation,
+        )
         for entry in inventory.entries
     )
     return DiscoveryInventoryResult(
@@ -268,6 +293,7 @@ def resolve_credential_contexts(
         lookup_coverage=coverage,
         contexts_queried=tuple(context_outcomes),
         records=records,
+        has_provider_limitation=has_provider_limitation,
     )
 
 
@@ -275,6 +301,9 @@ def _classify_entry(
     entry: CredentialBinding,
     candidates_by_id: dict[str, list[ContextQualifiedCredential]],
     coverage: LookupCoverage,
+    *,
+    has_inaccessible_or_unverified: bool,
+    has_provider_limitation: bool,
 ) -> DiscoveredCredentialRecord:
     if entry.credential_id is None:
         return DiscoveredCredentialRecord(
@@ -296,14 +325,19 @@ def _classify_entry(
     if len(matches) > 1:
         status: DiscoveryStatus = "ambiguous"
     elif len(matches) == 1:
-        if coverage == "incomplete":
-            status = "incomplete_coverage"
-        elif matches[0].is_external_provider:
+        if matches[0].is_external_provider:
             status = "provider_limited"
+        elif coverage == "incomplete":
+            status = "incomplete_coverage"
         else:
             status = "found"
     else:
-        status = "not_found" if coverage == "complete" else "inaccessible"
+        if has_inaccessible_or_unverified:
+            status = "inaccessible"
+        elif has_provider_limitation:
+            status = "provider_limited"
+        else:
+            status = "not_found"
 
     return DiscoveredCredentialRecord(
         binding_id=entry.binding_id,
