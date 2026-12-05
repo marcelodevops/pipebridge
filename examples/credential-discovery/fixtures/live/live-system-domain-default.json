@@ -1,0 +1,54 @@
+{
+  "_class": "com.cloudbees.plugins.credentials.CredentialsStoreAction$DomainWrapper",
+  "credentials": [
+    {
+      "description": "Root deployment token",
+      "displayName": "Root deployment token",
+      "fullName": "system/_/deploy-token",
+      "id": "deploy-token",
+      "typeName": "Secret text"
+    },
+    {
+      "description": "Colliding normalized name token",
+      "displayName": "Colliding normalized name token",
+      "fullName": "system/_/existing-deploy-token",
+      "id": "existing-deploy-token",
+      "typeName": "Secret text"
+    },
+    {
+      "description": "Root-level shared API key",
+      "displayName": "Root-level shared API key",
+      "fullName": "system/_/shared-api-key",
+      "id": "shared-api-key",
+      "typeName": "Secret text"
+    },
+    {
+      "description": "Global domain duplicate ID",
+      "displayName": "Global domain duplicate ID",
+      "fullName": "system/_/domain-dup-id",
+      "id": "domain-dup-id",
+      "typeName": "Secret text"
+    },
+    {
+      "description": "Container registry service account",
+      "displayName": "registry-user/****** (Container registry service account)",
+      "fullName": "system/_/docker-hub",
+      "id": "docker-hub",
+      "typeName": "Username with password"
+    },
+    {
+      "description": "Synthetic kubeconfig file",
+      "displayName": "kubeconfig.yaml (Synthetic kubeconfig file)",
+      "fullName": "system/_/kubeconfig-file",
+      "id": "kubeconfig-file",
+      "typeName": "Secret file"
+    },
+    {
+      "description": "Synthetic SSH deploy key",
+      "displayName": "Synthetic SSH key (Synthetic SSH deploy key)",
+      "fullName": "system/_/ssh-deploy-key",
+      "id": "ssh-deploy-key",
+      "typeName": "SSH Username with private key"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "_class": "com.cloudbees.plugins.credentials.CredentialsStoreAction$DomainWrapper",
+  "credentials": [
+    {
+      "description": "Team A folder-scoped secret",
+      "displayName": "Team A folder-scoped secret",
+      "fullName": "team-a/folder/_/folder-secret",
+      "id": "folder-secret",
+      "typeName": "Secret text"
+    },
+    {
+      "description": "Team A override for shared API key",
+      "displayName": "Team A override for shared API key",
+      "fullName": "team-a/folder/_/shared-api-key",
+      "id": "shared-api-key",
+      "typeName": "Secret text"
+    }
+  ]
+}

@@ -15,7 +15,11 @@ synthetic placeholders. No live Jenkins controller is contacted.
   operator-supplied `schema_version: 1` credential map preserved during discovery.
 - [`fixtures/`](fixtures/): Synthetic Jenkins Credentials API responses covering
   normal, redacted/secret-bearing, external-provider, `403` inaccessible, and
-  malformed payloads.
+  malformed payloads, plus [`fixtures/live/`](fixtures/live/) sanitized snapshots
+  captured from a disposable Jenkins `2.541.3` controller.
+- [`docs/jenkins-credential-discovery-live-validation.md`](../../docs/jenkins-credential-discovery-live-validation.md)
+  and [`scripts/validate-jenkins-discovery-live.py`](../../scripts/validate-jenkins-discovery-live.py):
+  Opt-in live container validation record and reproducible harness (separate from unit tests).
 - [`expected/`](expected/): Expected sanitized discovery JSON, Markdown
   provisioning checklist, and reviewable `proposed-credential-map.json`
   reconciled with the Increment 3 reporting contract (`binding_id`,

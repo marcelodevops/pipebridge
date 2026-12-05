@@ -1,0 +1,8 @@
+{
+  "_class": "com.cloudbees.plugins.credentials.ViewCredentialsAction$RootActionImpl",
+  "stores": {
+    "system": {
+      "_class": "com.cloudbees.plugins.credentials.SystemCredentialsProvider$UserFacingAction"
+    }
+  }
+}
