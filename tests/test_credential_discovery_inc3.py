@@ -285,7 +285,7 @@ def test_incompatible_types_unresolved_statuses_and_repeated_conflicting_ids(
 def test_markdown_escaping_for_untrusted_metadata() -> None:
     discovery = DiscoveryInventoryResult(
         jenkins_url="https://jenkins.example.com",
-        jenkins_job="team|a/[bad]<tag>",
+        jenkins_job="team|a/[click](https://evil.example)<tag>",
         folder_context_searched=True,
         lookup_coverage="complete",
         contexts_queried=(),
@@ -293,13 +293,13 @@ def test_markdown_escaping_for_untrusted_metadata() -> None:
             DiscoveredCredentialRecord(
                 binding_id="cred-1",
                 binding_type="string",
-                credential_id="id|with`ticks",
+                credential_id="`id|with``ticks`",
                 variable="V",
                 variables=("V",),
-                stage_name="Stage|1",
+                stage_name="Stage|1`s",
                 span=Span(1, 1),
-                source_path="vars/[helper].groovy",
-                call_chain=("vars/[helper].groovy",),
+                source_path="vars/[helper](https://evil.example).groovy",
+                call_chain=("vars/`helper`.groovy",),
                 discovery_status="ambiguous",
                 lookup_coverage="complete",
                 candidates=(
@@ -307,21 +307,162 @@ def test_markdown_escaping_for_untrusted_metadata() -> None:
                         "/job/a",
                         "folder",
                         "_",
-                        "id|with`ticks",
-                        "Secret|text`[x]",
+                        "`id|with``ticks`",
+                        "Secret|text[link](https://evil.example)",
                         description="line1\nline2",
                     ),
-                    ContextQualifiedCredential("/", "system", "_", "id|with`ticks", "Secret text"),
+                    ContextQualifiedCredential("/", "system", "_", "`id|with``ticks`", "Secret text"),
                 ),
             ),
         ),
     )
     artifacts = build_credential_discovery_artifacts(discovery)
     md = artifacts.report_markdown
-    assert "\\|" in md
-    assert "\\`" in md
-    assert "\\[" in md and "\\]" in md
-    assert "\\<" in md and "\\>" in md
+    # Embedded double backtick + leading/trailing backticks use a 3-backtick padded code span.
+    assert "``` `id\\|with``ticks` ```" in md
+    # Single backtick inside Stage|1`s uses a 2-backtick code span without backslash-backtick inside.
+    assert "``Stage\\|1`s``" in md
+    # Target context is inside a balanced code span; plain-text cells escape links.
+    assert "`team\\|a/[click](https://evil.example)<tag>`" in md
+    assert "Secret\\|text\\[link\\](https://evil.example)" in md
+
+
+def test_coverage_check_conflicting_uses_and_existing_map_validation(tmp_path: Path) -> None:
+    existing = CredentialMap(
+        entries={
+            "incompat-id": MappedSecret("VALID_INCOMPAT"),
+            "invalid-id": MappedSecret("bad-name"),
+            "col-a": MappedSecret("DUP_SECRET"),
+            "col-b": MappedSecret("DUP_SECRET"),
+        }
+    )
+    discovery = DiscoveryInventoryResult(
+        jenkins_url="https://jenkins.example.com",
+        jenkins_job="team-a/app",
+        folder_context_searched=True,
+        lookup_coverage="incomplete",
+        contexts_queried=(),
+        records=(
+            # found status but incomplete coverage must NOT auto-propose
+            DiscoveredCredentialRecord(
+                binding_id="cred-1",
+                binding_type="string",
+                credential_id="inconsistent-cov",
+                variable="A",
+                variables=("A",),
+                stage_name="S1",
+                span=Span(1, 1),
+                source_path=None,
+                call_chain=(),
+                discovery_status="found",
+                lookup_coverage="complete",
+                candidates=(
+                    ContextQualifiedCredential("/", "system", "_", "inconsistent-cov", "Secret text"),
+                ),
+            ),
+            DiscoveredCredentialRecord(
+                binding_id="cred-2",
+                binding_type="string",
+                credential_id="inconsistent-cov",
+                variable="B",
+                variables=("B",),
+                stage_name="S2",
+                span=Span(2, 1),
+                source_path=None,
+                call_chain=(),
+                discovery_status="found",
+                lookup_coverage="incomplete",
+                candidates=(
+                    ContextQualifiedCredential("/", "system", "_", "inconsistent-cov", "Secret text"),
+                ),
+            ),
+            DiscoveredCredentialRecord(
+                binding_id="cred-3",
+                binding_type="string",
+                credential_id="found-incomplete",
+                variable="C",
+                variables=("C",),
+                stage_name="S3",
+                span=Span(3, 1),
+                source_path=None,
+                call_chain=(),
+                discovery_status="found",
+                lookup_coverage="incomplete",
+                candidates=(
+                    ContextQualifiedCredential("/", "system", "_", "found-incomplete", "Secret text"),
+                ),
+            ),
+            DiscoveredCredentialRecord(
+                binding_id="cred-4",
+                binding_type="string",
+                credential_id="incompat-id",
+                variable="D",
+                variables=("D",),
+                stage_name="S4",
+                span=Span(4, 1),
+                source_path=None,
+                call_chain=(),
+                discovery_status="found",
+                lookup_coverage="complete",
+                candidates=(
+                    ContextQualifiedCredential(
+                        "/", "system", "_", "incompat-id", "Username with password"
+                    ),
+                ),
+            ),
+            DiscoveredCredentialRecord(
+                binding_id="cred-5",
+                binding_type="string",
+                credential_id="invalid-id",
+                variable="E",
+                variables=("E",),
+                stage_name="S5",
+                span=Span(5, 1),
+                source_path=None,
+                call_chain=(),
+                discovery_status="found",
+                lookup_coverage="complete",
+                candidates=(
+                    ContextQualifiedCredential("/", "system", "_", "invalid-id", "Secret text"),
+                ),
+            ),
+            DiscoveredCredentialRecord(
+                binding_id="cred-6",
+                binding_type="string",
+                credential_id="col-a",
+                variable="F",
+                variables=("F",),
+                stage_name="S6",
+                span=Span(6, 1),
+                source_path=None,
+                call_chain=(),
+                discovery_status="found",
+                lookup_coverage="complete",
+                candidates=(
+                    ContextQualifiedCredential("/", "system", "_", "col-a", "Secret text"),
+                ),
+            ),
+        ),
+    )
+
+    artifacts = build_credential_discovery_artifacts(discovery, existing_map=existing)
+    # Existing entries are preserved verbatim, and neither inconsistent-cov nor found-incomplete is added.
+    assert set(artifacts.proposed_map["credentials"]) == {
+        "incompat-id",
+        "invalid-id",
+        "col-a",
+        "col-b",
+    }
+    _roundtrip_map(tmp_path, artifacts.proposed_map)
+    assert artifacts.report_json["exit_code"] == 2
+
+    recs = {r["binding_id"]: r for r in artifacts.report_json["credentials"]}
+    assert recs["cred-1"]["mapping_status"] == "review_required"
+    assert recs["cred-2"]["mapping_status"] == "review_required"
+    assert recs["cred-3"]["mapping_status"] == "confirmation_required"
+    assert recs["cred-4"]["mapping_status"] == "incompatible_type"
+    assert recs["cred-5"]["mapping_status"] == "invalid_secret_name"
+    assert recs["cred-6"]["mapping_status"] == "collision"
 
 
 def test_reconcile_example_fixtures_and_expected_outputs(tmp_path: Path) -> None:
