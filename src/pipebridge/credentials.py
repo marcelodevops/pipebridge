@@ -39,6 +39,7 @@ from .model import (
     STATUS_MISSING_MAPPING,
     STATUS_PENDING,
     STATUS_RESOLVED,
+    STATUS_UNSUPPORTED,
     CredentialInventory,
     Pipeline,
     Span,
@@ -65,6 +66,40 @@ class CredentialHeaderMatch:
     variable: str | None
     body_pos: int | None
     reason: str
+    variables: tuple[str, ...] = ()
+
+
+_UNSUPPORTED_METADATA_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    # binding_type -> (required_var_keys, optional_var_keys)
+    "usernamePassword": (("usernameVariable", "passwordVariable"), ()),
+    "file": (("variable",), ()),
+    "sshUserPrivateKey": (("keyFileVariable",), ("usernameVariable", "passphraseVariable")),
+}
+
+
+def _extract_unsupported_metadata(
+    binding_type: str, args: dict[str, str]
+) -> tuple[str | None, tuple[str, ...]]:
+    """Extract literal credentialsId and variables for known unsupported bindings."""
+    spec = _UNSUPPORTED_METADATA_SPECS.get(binding_type)
+    if spec is None:
+        return None, ()
+    req_vars, opt_vars = spec
+    allowed_keys = {"credentialsId", *req_vars, *opt_vars}
+    required_keys = {"credentialsId", *req_vars}
+    if not required_keys.issubset(args) or not set(args).issubset(allowed_keys):
+        return None, ()
+    credential_id = args["credentialsId"]
+    if not valid_credential_id(credential_id):
+        return None, ()
+    extracted_vars: list[str] = []
+    for key in (*req_vars, *opt_vars):
+        if key in args:
+            var_name = args[key]
+            if not valid_variable(var_name):
+                return None, ()
+            extracted_vars.append(var_name)
+    return credential_id, tuple(extracted_vars)
 
 
 def match_credential_header(tokens, start_pos: int) -> CredentialHeaderMatch:
@@ -80,8 +115,11 @@ def match_credential_header(tokens, start_pos: int) -> CredentialHeaderMatch:
         reason: str,
         credential_id: str | None = None,
         variable: str | None = None,
+        variables: tuple[str, ...] = (),
     ) -> CredentialHeaderMatch:
-        return CredentialHeaderMatch(False, binding_type, credential_id, variable, None, reason)
+        return CredentialHeaderMatch(
+            False, binding_type, credential_id, variable, None, reason, variables=variables
+        )
 
     if not tokens:
         return fail("unknown", "withCredentials call is not the accepted literal string form")
@@ -148,7 +186,13 @@ def match_credential_header(tokens, start_pos: int) -> CredentialHeaderMatch:
     if tokens[index].kind != LBRACE:
         return fail(binding_type, "withCredentials body is missing")
     if binding_type != "string":
-        return fail(binding_type, f"credential binding type '{binding_type}' is not the accepted string form")
+        meta_cred_id, meta_vars = _extract_unsupported_metadata(binding_type, args)
+        return fail(
+            binding_type,
+            f"credential binding type '{binding_type}' is not the accepted string form",
+            credential_id=meta_cred_id,
+            variables=meta_vars,
+        )
     if set(args) != {"credentialsId", "variable"}:
         return fail("string", "string binding must have exactly credentialsId and variable")
     credential_id = args["credentialsId"]
@@ -167,7 +211,15 @@ def match_credential_header(tokens, start_pos: int) -> CredentialHeaderMatch:
             credential_id,
             variable,
         )
-    return CredentialHeaderMatch(True, "string", credential_id, variable, index, "")
+    return CredentialHeaderMatch(
+        True,
+        "string",
+        credential_id,
+        variable,
+        index,
+        "",
+        variables=(variable,),
+    )
 
 
 @dataclass(frozen=True)
@@ -237,7 +289,7 @@ def resolve_credentials(
     referenced = {
         entry.credential_id
         for entry in inventory.entries
-        if entry.credential_id is not None
+        if entry.credential_id is not None and entry.status != STATUS_UNSUPPORTED
     }
     colliding = _colliding_ids(credential_map)
     resolved: list = []

@@ -3459,6 +3459,7 @@ class _Parser:
         reason: str | None,
         stage_name: str,
         span: Span,
+        variables: tuple[str, ...] = (),
     ) -> None:
         self.inventory.append(
             CredentialBinding(
@@ -3471,6 +3472,7 @@ class _Parser:
                 reason=reason,
                 stage_name=stage_name,
                 span=span,
+                variables=variables,
             )
         )
 
@@ -3482,12 +3484,13 @@ class _Parser:
             self._append_binding(
                 binding_id,
                 header.binding_type,
-                None,
+                header.credential_id if not header.accepted else None,
                 None,
                 STATUS_UNSUPPORTED,
                 header.reason,
                 stage.name,
                 span,
+                variables=header.variables if not header.accepted else (),
             )
             self._add(
                 PB_CRED,
@@ -3544,6 +3547,7 @@ class _Parser:
             None,
             stage.name,
             span,
+            variables=header.variables,
         )
 
     def _scan_credential_body(self) -> tuple[list[Step], str | None]:
@@ -3721,13 +3725,14 @@ class _Parser:
         self._append_binding(
             self._alloc_binding_id(),
             header.binding_type,
-            header.credential_id if header.accepted else None,
+            header.credential_id,
             header.variable if header.accepted else None,
             STATUS_UNSUPPORTED,
             "withCredentials was reached only through diagnostic traversal; "
             "the body was not analyzed and the binding is not resolvable",
             stage_name,
             Span(tok.line, tok.col),
+            variables=header.variables,
         )
 
     def _parse_sh(self, stage: Stage, span: Span) -> None:
