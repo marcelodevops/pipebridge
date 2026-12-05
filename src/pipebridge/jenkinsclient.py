@@ -122,21 +122,24 @@ class JenkinsCredentialMeta:
     full_name: str | None = None
 
 
+ApiStatus = Literal["ok", "unauthorized", "forbidden", "not_found"]
+
+
 @dataclass(frozen=True)
 class StoreListResult:
-    status: Literal["ok", "forbidden", "not_found"]
+    status: ApiStatus
     stores: tuple[JenkinsStoreMeta, ...] = ()
 
 
 @dataclass(frozen=True)
 class DomainListResult:
-    status: Literal["ok", "forbidden", "not_found"]
+    status: ApiStatus
     domains: tuple[JenkinsDomainMeta, ...] = ()
 
 
 @dataclass(frozen=True)
 class CredentialListResult:
-    status: Literal["ok", "forbidden", "not_found"]
+    status: ApiStatus
     credentials: tuple[JenkinsCredentialMeta, ...] = ()
 
 
@@ -376,7 +379,7 @@ class JenkinsClient:
             url = f"{url}?{query}"
         return url
 
-    def _get_json(self, url: str) -> tuple[Literal["ok", "forbidden", "not_found"], dict | None]:
+    def _get_json(self, url: str) -> tuple[ApiStatus, dict | None]:
         """Issue a single read-only GET request and parse bounded JSON."""
         handler = _SameOriginGetRedirectHandler(self._origin, self.max_redirects)
         https_handler = urllib.request.HTTPSHandler(context=self._ssl_context)
@@ -396,7 +399,7 @@ class JenkinsClient:
             raise
         except urllib.error.HTTPError as exc:
             if exc.code == 401:
-                raise JenkinsAuthError("Jenkins authentication failed (HTTP 401)") from None
+                return "unauthorized", None
             if exc.code == 403:
                 return "forbidden", None
             if exc.code == 404:
@@ -437,11 +440,21 @@ class JenkinsClient:
         return "ok", payload
 
     def probe_root_auth(self) -> None:
-        """Verify controller authentication on the root credentials endpoint."""
+        """Verify controller authentication and root credentials API availability."""
         url = self.build_endpoint_url("credentials/api/json", tree="stores[displayName,urlName]")
-        status, _payload = self._get_json(url)
+        status, payload = self._get_json(url)
+        if status == "unauthorized":
+            raise JenkinsAuthError("Jenkins authentication failed (HTTP 401)")
         if status == "forbidden":
             raise JenkinsAuthError("Jenkins authentication lacks root credentials permission (HTTP 403)")
+        if status == "not_found":
+            raise JenkinsTransportError(
+                "Jenkins root credentials endpoint not found (HTTP 404)"
+            )
+        if payload is None or not isinstance(payload.get("stores"), (dict, list)):
+            raise JenkinsMalformedResponseError(
+                "Jenkins root credentials response missing valid 'stores' collection"
+            )
 
     def list_stores(self, *, job_path: str | None = None) -> StoreListResult:
         """List allowlisted store metadata at the given job/folder or root context."""
@@ -451,12 +464,16 @@ class JenkinsClient:
             tree="stores[displayName,urlName]",
         )
         status, payload = self._get_json(url)
+        if status == "unauthorized" and not job_path:
+            raise JenkinsAuthError("Jenkins authentication failed (HTTP 401)")
         if status != "ok" or payload is None:
             return StoreListResult(status=status)
 
-        raw_stores = payload.get("stores")
-        if raw_stores is None:
-            return StoreListResult(status="ok", stores=())
+        if "stores" not in payload or payload["stores"] is None:
+            raise JenkinsMalformedResponseError(
+                "Jenkins response missing valid 'stores' collection"
+            )
+        raw_stores = payload["stores"]
 
         items: list[JenkinsStoreMeta] = []
         if isinstance(raw_stores, dict):
@@ -497,12 +514,16 @@ class JenkinsClient:
             tree="domains[urlName,name,description]",
         )
         status, payload = self._get_json(url)
+        if status == "unauthorized" and not job_path:
+            raise JenkinsAuthError("Jenkins authentication failed (HTTP 401)")
         if status != "ok" or payload is None:
             return DomainListResult(status=status)
 
-        raw_domains = payload.get("domains")
-        if raw_domains is None:
-            return DomainListResult(status="ok", domains=())
+        if "domains" not in payload or payload["domains"] is None:
+            raise JenkinsMalformedResponseError(
+                "Jenkins response missing valid 'domains' collection"
+            )
+        raw_domains = payload["domains"]
         if isinstance(raw_domains, dict):
             iterable = list(raw_domains.values())
         elif isinstance(raw_domains, list):
@@ -547,12 +568,16 @@ class JenkinsClient:
             tree="credentials[id,typeName,description,displayName,fullName]",
         )
         status, payload = self._get_json(url)
+        if status == "unauthorized" and not job_path:
+            raise JenkinsAuthError("Jenkins authentication failed (HTTP 401)")
         if status != "ok" or payload is None:
             return CredentialListResult(status=status)
 
-        raw_creds = payload.get("credentials")
-        if raw_creds is None:
-            return CredentialListResult(status="ok", credentials=())
+        if "credentials" not in payload or payload["credentials"] is None:
+            raise JenkinsMalformedResponseError(
+                "Jenkins response missing valid 'credentials' collection"
+            )
+        raw_creds = payload["credentials"]
         if not isinstance(raw_creds, list):
             raise JenkinsMalformedResponseError("Jenkins 'credentials' field must be an array")
         if len(raw_creds) > MAX_CREDENTIALS:
