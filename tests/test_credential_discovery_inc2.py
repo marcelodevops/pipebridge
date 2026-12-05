@@ -163,7 +163,7 @@ pipeline {
     assert any(f.code == PB_CRED_MAP_UNUSED for f in analysis.findings)
 
 
-def test_resolver_complete_coverage_found_ambiguous_provider_and_not_found() -> None:
+def test_resolver_complete_coverage_found_ambiguous_and_not_found() -> None:
     jenkinsfile = """
 pipeline {
     agent any
@@ -181,9 +181,6 @@ pipeline {
                 }
                 withCredentials([string(credentialsId: 'dup-domain', variable: 'D2')]) {
                     sh 'echo "$D2"'
-                }
-                withCredentials([string(credentialsId: 'vault-cred', variable: 'V')]) {
-                    sh 'echo "$V"'
                 }
                 withCredentials([string(credentialsId: 'absent-cred', variable: 'A')]) {
                     sh 'echo "$A"'
@@ -209,10 +206,7 @@ pipeline {
                 }
             ),
         ),
-        "/credentials/api/json": (
-            200,
-            _j({"stores": [{"urlName": "system"}, {"urlName": "vault"}]}),
-        ),
+        "/credentials/api/json": (200, _j({"stores": [{"urlName": "system"}]})),
         "/credentials/store/system/api/json": (
             200,
             _j({"domains": [{"urlName": "_"}, {"urlName": "prod"}]}),
@@ -233,11 +227,6 @@ pipeline {
             200,
             _j({"credentials": [{"id": "dup-domain", "typeName": "Secret text"}]}),
         ),
-        "/credentials/store/vault/api/json": (200, _j({"domains": [{"urlName": "_"}]})),
-        "/credentials/store/vault/domain/_/api/json": (
-            200,
-            _j({"credentials": [{"id": "vault-cred", "typeName": "Vault Token"}]}),
-        ),
     }
 
     with _mock_server(routes) as port:
@@ -249,6 +238,7 @@ pipeline {
         )
 
     assert res.lookup_coverage == "complete"
+    assert res.has_provider_limitation is False
     assert res.folder_context_searched is True
     by_id = {r.credential_id: r for r in res.records}
 
@@ -269,11 +259,101 @@ pipeline {
     assert by_id["dup-domain"].discovery_status == "ambiguous"
     assert [c.domain_name for c in by_id["dup-domain"].candidates] == ["_", "prod"]
 
-    assert by_id["vault-cred"].discovery_status == "provider_limited"
-    assert by_id["vault-cred"].candidates[0].is_external_provider is True
-
     assert by_id["absent-cred"].discovery_status == "not_found"
     assert by_id["absent-cred"].candidates == ()
+
+
+def test_empty_external_provider_store_prevents_not_found() -> None:
+    jenkinsfile = """
+pipeline {
+    agent any
+    stages {
+        stage('Build') {
+            steps {
+                withCredentials([string(credentialsId: 'unlisted-cred', variable: 'U')]) {
+                    sh 'echo "$U"'
+                }
+            }
+        }
+    }
+}
+"""
+    analysis = analyze_source(jenkinsfile)
+    routes = {
+        "/credentials/api/json": (
+            200,
+            _j({"stores": [{"urlName": "system"}, {"urlName": "vault"}]}),
+        ),
+        "/credentials/store/system/api/json": (200, _j({"domains": [{"urlName": "_"}]})),
+        "/credentials/store/system/domain/_/api/json": (200, _j({"credentials": []})),
+        "/credentials/store/vault/api/json": (200, _j({"domains": [{"urlName": "_"}]})),
+        "/credentials/store/vault/domain/_/api/json": (200, _j({"credentials": []})),
+    }
+
+    with _mock_server(routes) as port:
+        client = JenkinsClient(
+            f"http://127.0.0.1:{port}", JenkinsAuth("u", "t"), allow_insecure_http=True
+        )
+        res = resolve_credential_contexts(analysis.credential_inventory, client)
+
+    assert res.has_provider_limitation is True
+    assert res.lookup_coverage == "incomplete"
+    assert res.records[0].discovery_status == "provider_limited"
+
+
+def test_builtin_match_alongside_external_provider_is_incomplete_coverage() -> None:
+    jenkinsfile = """
+pipeline {
+    agent any
+    stages {
+        stage('Build') {
+            steps {
+                withCredentials([string(credentialsId: 'root-cred', variable: 'R')]) {
+                    sh 'echo "$R"'
+                }
+                withCredentials([string(credentialsId: 'vault-cred', variable: 'V')]) {
+                    sh 'echo "$V"'
+                }
+                withCredentials([string(credentialsId: 'absent-cred', variable: 'A')]) {
+                    sh 'echo "$A"'
+                }
+            }
+        }
+    }
+}
+"""
+    analysis = analyze_source(jenkinsfile)
+    routes = {
+        "/credentials/api/json": (
+            200,
+            _j({"stores": [{"urlName": "system"}, {"urlName": "vault"}]}),
+        ),
+        "/credentials/store/system/api/json": (200, _j({"domains": [{"urlName": "_"}]})),
+        "/credentials/store/system/domain/_/api/json": (
+            200,
+            _j({"credentials": [{"id": "root-cred", "typeName": "Secret text"}]}),
+        ),
+        "/credentials/store/vault/api/json": (200, _j({"domains": [{"urlName": "_"}]})),
+        "/credentials/store/vault/domain/_/api/json": (
+            200,
+            _j({"credentials": [{"id": "vault-cred", "typeName": "Vault Token"}]}),
+        ),
+    }
+
+    with _mock_server(routes) as port:
+        client = JenkinsClient(
+            f"http://127.0.0.1:{port}", JenkinsAuth("u", "t"), allow_insecure_http=True
+        )
+        res = resolve_credential_contexts(analysis.credential_inventory, client)
+
+    assert res.has_provider_limitation is True
+    assert res.lookup_coverage == "incomplete"
+    by_id = {r.credential_id: r for r in res.records}
+    assert by_id["root-cred"].discovery_status == "incomplete_coverage"
+    assert by_id["root-cred"].candidates[0].identity == ("/", "system", "_", "root-cred")
+    assert by_id["vault-cred"].discovery_status == "provider_limited"
+    assert by_id["vault-cred"].candidates[0].is_external_provider is True
+    assert by_id["absent-cred"].discovery_status == "provider_limited"
 
 
 @pytest.mark.parametrize("sub_status", [401, 403, 404])
