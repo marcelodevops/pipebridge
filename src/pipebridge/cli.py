@@ -17,9 +17,16 @@ from pathlib import Path
 
 from . import __version__
 from .analysis import analyze_source
+from .credentialdiscovery import build_ancestor_chain, resolve_credential_contexts
+from .credentialreport import build_credential_discovery_artifacts
 from .credentials import load_credential_map
 from .errors import PipebridgeError
 from .findings import Finding, PB_SHELLCHECK
+from .jenkinsclient import (
+    DEFAULT_TIMEOUT_SECONDS,
+    JenkinsClient,
+    load_jenkins_auth,
+)
 from .librarymap import load_library_map
 from .reporting import build_report, render_json_report, render_markdown_report
 from .stash import STASH_HELPER_SOURCE, UNSTASH_HELPER_SOURCE
@@ -78,6 +85,70 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_credential_args(p_convert)
     _add_library_arg(p_convert)
     _add_workspace_contract_arg(p_convert)
+
+    p_discover = sub.add_parser(
+        "discover-credentials",
+        help="query read-only Jenkins Credentials API metadata and propose mappings",
+    )
+    p_discover.add_argument("jenkinsfile", help="path to the Jenkinsfile")
+    p_discover.add_argument(
+        "--jenkins-url",
+        required=True,
+        help="Jenkins controller base URL (https://...)",
+    )
+    p_discover.add_argument(
+        "--jenkins-job",
+        default=None,
+        help="optional folder/job context path (e.g. team-a/app)",
+    )
+    p_discover.add_argument(
+        "--jenkins-auth-file",
+        default=None,
+        help="owner-only (0600) file containing Jenkins username and api_token",
+    )
+    p_discover.add_argument(
+        "--ca-bundle",
+        default=None,
+        help="PEM CA bundle for verifying Jenkins TLS certificates",
+    )
+    p_discover.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT_SECONDS,
+        help="HTTP request timeout in seconds (1..60)",
+    )
+    p_discover.add_argument(
+        "--allow-insecure-http",
+        action="store_true",
+        help="allow http:// Jenkins URLs for local testing only",
+    )
+    p_discover.add_argument(
+        "--credential-map",
+        help=(
+            "existing schema_version 1 credential map to preserve. "
+            "Names only; pipebridge never reads secret values."
+        ),
+    )
+    _add_library_arg(p_discover)
+    p_discover.add_argument(
+        "--output",
+        default=None,
+        help=(
+            "optional directory to write credential-discovery.json, "
+            "credential-discovery.md, and proposed-credential-map.json"
+        ),
+    )
+    p_discover.add_argument(
+        "--force",
+        action="store_true",
+        help="replace existing generated files (default: never overwrite)",
+    )
+    p_discover.add_argument(
+        "--format",
+        choices=["text", "json"],
+        default="text",
+        help="stdout output format",
+    )
     return parser
 
 
@@ -125,9 +196,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = parser.parse_args(argv)
         if not getattr(args, "command", None):
-            parser.error("a command is required: 'analyze' or 'convert'")
+            parser.error(
+                "a command is required: 'analyze', 'convert', or 'discover-credentials'"
+            )
         if args.command == "analyze":
             return _cmd_analyze(args)
+        if args.command == "discover-credentials":
+            return _cmd_discover_credentials(args)
         return _cmd_convert(args)
     except SystemExit as exc:  # --version / -h exit via SystemExit(0)
         return int(exc.code or 0)
@@ -198,6 +273,135 @@ def _cmd_analyze(args) -> int:
     else:
         sys.stdout.write(render_markdown_report(report))
     return int(report["exit_code"])
+
+
+# ---- discover-credentials -----------------------------------------------
+
+_DISCOVERY_OUTPUT_FILES = (
+    "credential-discovery.json",
+    "credential-discovery.md",
+    "proposed-credential-map.json",
+)
+
+
+def _collect_protected_inputs(args, jenkinsfile_path: Path) -> list[Path]:
+    protected: list[Path] = [jenkinsfile_path]
+    for attr in ("jenkins_auth_file", "credential_map", "library_map", "ca_bundle"):
+        val = getattr(args, attr, None)
+        if val:
+            protected.append(Path(val))
+    return protected
+
+
+def _check_output_targets(
+    targets: list[Path],
+    *,
+    force: bool,
+    protected_inputs: list[Path],
+) -> None:
+    resolved_protected = [p.resolve() for p in protected_inputs]
+    for target in targets:
+        resolved_target = target.resolve()
+        for idx, prot in enumerate(resolved_protected):
+            if resolved_target == prot:
+                label = "input Jenkinsfile" if idx == 0 else "input file"
+                raise PipebridgeError(
+                    f"refusing to overwrite protected {label}: {target}"
+                )
+    existing = [t for t in targets if t.exists()]
+    if existing and not force:
+        listing = ", ".join(str(t) for t in existing)
+        raise PipebridgeError(
+            f"refusing to overwrite existing file(s): {listing}. Use --force to replace them."
+        )
+
+
+def _cmd_discover_credentials(args) -> int:
+    # Validate all local inputs and output path conflicts BEFORE contacting Jenkins.
+    credential_map = _load_credential_map(args)
+    library_map = _load_library_map(args)
+    path, text = _read_source(args.jenkinsfile)
+    auth_file = Path(args.jenkins_auth_file) if args.jenkins_auth_file else None
+    ca_bundle = Path(args.ca_bundle) if args.ca_bundle else None
+    auth = load_jenkins_auth(auth_file=auth_file)
+    client = JenkinsClient(
+        args.jenkins_url,
+        auth,
+        timeout=float(args.timeout),
+        ca_bundle=ca_bundle,
+        allow_insecure_http=bool(args.allow_insecure_http),
+    )
+    build_ancestor_chain(args.jenkins_job)
+
+    protected_inputs = _collect_protected_inputs(args, path)
+    output_dir: Path | None = None
+    targets: list[Path] = []
+    if args.output is not None:
+        output_dir = Path(args.output)
+        if output_dir.exists() and not output_dir.is_dir():
+            raise PipebridgeError(
+                f"output path exists and is not a directory: {output_dir}"
+            )
+        targets = [output_dir / name for name in _DISCOVERY_OUTPUT_FILES]
+        _check_output_targets(
+            targets, force=bool(args.force), protected_inputs=protected_inputs
+        )
+
+    analysis = analyze_source(
+        text,
+        credential_map=credential_map,
+        secrets_ready=False,
+        library_map=library_map,
+        source_path=str(path),
+    )
+    discovery = resolve_credential_contexts(
+        analysis.credential_inventory,
+        client,
+        jenkins_job=args.jenkins_job,
+    )
+    artifacts = build_credential_discovery_artifacts(
+        discovery,
+        existing_map=credential_map,
+        source_findings=analysis.findings,
+    )
+
+    if output_dir is not None:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        _write_all(
+            [
+                (targets[0], artifacts.render_report_json()),
+                (targets[1], artifacts.report_markdown),
+                (targets[2], artifacts.render_proposed_map_json()),
+            ],
+            protected=protected_inputs,
+        )
+
+    exit_code = int(artifacts.report_json["exit_code"])
+    if args.format == "json":
+        if output_dir is not None:
+            print(
+                f"Wrote {targets[0]}, {targets[1]}, {targets[2]}",
+                file=sys.stderr,
+            )
+        sys.stdout.write(artifacts.render_report_json())
+    else:
+        if output_dir is not None:
+            print(f"Wrote {targets[0]}, {targets[1]}, {targets[2]}")
+            creds = artifacts.report_json["credentials"]
+            proposed_count = len(artifacts.proposed_map["credentials"])
+            print(
+                f"Discovered {len(creds)} credential binding(s); "
+                f"{proposed_count} mapped/proposed entry(ies); "
+                f"source_inventory={artifacts.report_json['source_inventory_coverage']}; "
+                f"coverage={artifacts.report_json['lookup_coverage']}; "
+                f"exit code {exit_code}"
+            )
+            print(
+                "Discovery never reads secret values, enables workflows, or implies --secrets-ready."
+            )
+        else:
+            sys.stdout.write(artifacts.report_markdown)
+    return exit_code
 
 
 # ---- convert ------------------------------------------------------------
@@ -374,7 +578,10 @@ def _collect_library_scripts(analysis, output_dir: Path) -> list[tuple[Path, str
     return script_items
 
 
-def _write_all(items: list[tuple[Path, str]], protected: Path | None = None) -> None:
+def _write_all(
+    items: list[tuple[Path, str]],
+    protected: Path | list[Path] | None = None,
+) -> None:
     """Stage every artifact, then commit replacements one rename at a time.
 
     Guarantees (deliberately honest — this is NOT a crash-atomic
@@ -405,12 +612,21 @@ def _write_all(items: list[tuple[Path, str]], protected: Path | None = None) -> 
     - Any target that resolves to ``protected`` (the input Jenkinsfile) is
       rejected before anything is written.
     """
-    protected_resolved = protected.resolve() if protected is not None else None
+    if protected is None:
+        protected_list: list[Path] = []
+    elif isinstance(protected, Path):
+        protected_list = [protected]
+    else:
+        protected_list = list(protected)
+    protected_resolved = [p.resolve() for p in protected_list]
     for target, _content in items:
-        if protected_resolved is not None and target.resolve() == protected_resolved:
-            raise PipebridgeError(
-                f"refusing to overwrite the input Jenkinsfile: {target}"
-            )
+        resolved_target = target.resolve()
+        for idx, prot in enumerate(protected_resolved):
+            if resolved_target == prot:
+                label = "input Jenkinsfile" if idx == 0 else "input file"
+                raise PipebridgeError(
+                    f"refusing to overwrite protected {label}: {target}"
+                )
 
     staged: list[tuple[Path, Path]] = []  # (temp, target)
     backups: list[tuple[Path, Path]] = []  # (backup, target), existing targets only

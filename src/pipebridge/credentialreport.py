@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import re
-from typing import Literal
+from typing import Literal, Sequence
 
 from .credentialdiscovery import (
     ContextQualifiedCredential,
@@ -25,6 +25,33 @@ from .credentialdiscovery import (
     DiscoveryInventoryResult,
 )
 from .credentials import CredentialMap, _colliding_ids, valid_secret_name
+from .findings import (
+    Finding,
+    PB_GROOVY_POSTLUDE,
+    PB_GROOVY_PRELUDE,
+    PB_LIB,
+    PB_LIB_CALL,
+    PB_MATRIX,
+    PB_PARALLEL,
+    PB_POST,
+    PB_SCRIPT,
+    PB_SYNTAX,
+)
+
+# Findings that leave pipeline regions opaque/unparsed for withCredentials extraction.
+SOURCE_INCOMPLETE_FINDING_CODES = frozenset(
+    {
+        PB_SCRIPT,
+        PB_LIB,
+        PB_LIB_CALL,
+        PB_GROOVY_PRELUDE,
+        PB_GROOVY_POSTLUDE,
+        PB_SYNTAX,
+        PB_POST,
+        PB_PARALLEL,
+        PB_MATRIX,
+    }
+)
 
 _COMPATIBLE_STRING_TYPE_NAMES = frozenset({"Secret text"})
 _RESERVED_SECRET_PREFIXES = ("GITHUB_", "RUNNER_", "PIPEBRIDGE_")
@@ -172,6 +199,7 @@ def _records_consistent(group: list[DiscoveredCredentialRecord]) -> bool:
 def build_credential_discovery_artifacts(
     discovery: DiscoveryInventoryResult,
     existing_map: CredentialMap | None = None,
+    source_findings: Sequence[Finding] = (),
 ) -> CredentialDiscoveryArtifacts:
     """Build proposed-credential-map.json, credential-discovery.json, and Markdown."""
     proposed_entries: dict[str, dict[str, str]] = {}
@@ -289,8 +317,26 @@ def build_credential_discovery_artifacts(
         "credentials": proposed_entries,
     }
 
+    source_gaps = [
+        {
+            "code": f.code,
+            "line": f.line,
+            "col": f.col,
+            "construct": f.construct,
+            "message": f.message,
+        }
+        for f in source_findings
+        if f.code in SOURCE_INCOMPLETE_FINDING_CODES
+    ]
+    source_inventory_coverage: Literal["complete", "incomplete"] = (
+        "incomplete" if source_gaps else "complete"
+    )
+
     json_records: list[dict] = []
-    all_clean = discovery.lookup_coverage == "complete"
+    all_clean = (
+        discovery.lookup_coverage == "complete"
+        and source_inventory_coverage == "complete"
+    )
     for rec in discovery.records:
         translation_status = "supported" if rec.binding_type == "string" else "unsupported"
         if rec.binding_type != "string":
@@ -372,6 +418,8 @@ def build_credential_discovery_artifacts(
         "jenkins_url": discovery.jenkins_url,
         "jenkins_job": discovery.jenkins_job,
         "folder_context_searched": discovery.folder_context_searched,
+        "source_inventory_coverage": source_inventory_coverage,
+        "source_inventory_gaps": source_gaps,
         "lookup_coverage": discovery.lookup_coverage,
         "has_provider_limitation": discovery.has_provider_limitation,
         "exit_code": 0 if all_clean else 2,
@@ -407,6 +455,7 @@ def render_discovery_markdown(report: dict) -> str:
         "",
         f"- **Jenkins URL:** {_escape_md(report.get('jenkins_url'), code=True)}",
         f"- **Target context:** {_escape_md(report.get('jenkins_job'), code=True)}",
+        f"- **Source inventory coverage:** {_escape_md(report.get('source_inventory_coverage', 'complete'), code=True)}",
         f"- **Lookup coverage:** {_escape_md(report.get('lookup_coverage'), code=True)}",
         f"- **Provider limitations:** {'yes' if report.get('has_provider_limitation') else 'no'}",
         f"- **Discovery exit code:** `{report.get('exit_code')}`",
@@ -463,6 +512,24 @@ def render_discovery_markdown(report: dict) -> str:
         )
 
     lines.extend(["", "## Action Required Before Conversion", ""])
+
+    source_gaps = report.get("source_inventory_gaps") or []
+    if source_gaps:
+        lines.append("### Incomplete Source Inventory")
+        lines.append(
+            "Unsupported or opaque Jenkinsfile regions prevented full static credential extraction:"
+        )
+        for gap in source_gaps:
+            lines.append(
+                "- `{code}` (line {line}:{col}, {construct}): {msg}".format(
+                    code=_escape_md(gap.get("code")),
+                    line=gap.get("line", 0),
+                    col=gap.get("col", 0),
+                    construct=_escape_md(gap.get("construct")),
+                    msg=_escape_md(gap.get("message")),
+                )
+            )
+        lines.append("")
 
     unresolved_notes: list[str] = []
     unsupported_notes: list[str] = []

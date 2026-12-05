@@ -248,6 +248,26 @@ Map that ID to a secret name in `credential-map.json`. This is the whole file fo
 
 `schema_version` must be the integer `1`. `credentials` maps each Jenkins credential ID to an object with exactly one member, `secret`. The secret name must full-match `^[A-Z][A-Z0-9_]{0,99}$` and must not start with `GITHUB_` or `RUNNER_`. pipebridge does not guess either name and never reads a secret value.
 
+### Jenkins credential discovery (metadata & mapping assistance)
+
+`pipebridge discover-credentials` is an explicit, opt-in command that queries read-only Jenkins Credentials REST API metadata to propose a reviewable `schema_version: 1` credential map and provisioning checklist. Existing `analyze` and `convert` commands remain 100% offline.
+
+- **Metadata only:** Discovery never reads, extracts, logs, or transfers secret values, never queries `config.xml` or Groovy Script Console, never provisions GitHub secrets, and makes no live Jenkins runtime equivalence claim.
+- **Authentication:** Supply credentials via `PIPEBRIDGE_JENKINS_USER` and `PIPEBRIDGE_JENKINS_API_TOKEN` (or `JENKINS_USER` / `JENKINS_API_TOKEN`), or an owner-only (`chmod 600`) `--jenkins-auth-file`. Command-line token flags and embedded `user:token@host` URLs are rejected.
+
+```bash
+export PIPEBRIDGE_JENKINS_USER="alice"
+export PIPEBRIDGE_JENKINS_API_TOKEN="..."
+
+pipebridge discover-credentials Jenkinsfile \
+  --jenkins-url https://jenkins.example.com \
+  --jenkins-job team-a/app \
+  --output ./discovery
+```
+
+- **Exit codes:** `0` for complete, unambiguous discovery across accessible stores; `2` for partial discovery (incomplete coverage, ambiguity, external-provider limitations, missing credentials, or unsupported bindings) with reviewable artifacts written; `1` for invalid inputs, auth/TLS/redirect/transport failures, malformed responses, or write/overwrite errors (with no partial artifacts left behind).
+- **Review and provision:** Review `./discovery/credential-discovery.md` and `./discovery/proposed-credential-map.json`, create each required secret manually (e.g., `gh secret set SECRET_NAME`), and then run `pipebridge convert` with `--credential-map ./discovery/proposed-credential-map.json --secrets-ready`. Discovery alone never enables workflows or clears `PB-CRED-SETUP`.
+
 Convert without acknowledging setup:
 
 ```sh
