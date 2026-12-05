@@ -274,7 +274,9 @@ pipeline {
     assert "SECRET" not in messages
     assert "'{'" not in messages
     assert any(f.code == "PB-SYNTAX" and "mavenBuild" in f.message for f in result.findings)
-    assert result.credential_inventory.entries[0].credential_id is None
+    assert result.credential_inventory.entries[0].credential_id == "f"
+    assert result.credential_inventory.entries[0].variables == ("F",)
+    assert result.credential_inventory.entries[0].status == "unsupported"
 
     diagnosed = """
 pipeline {

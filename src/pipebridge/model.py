@@ -77,6 +77,7 @@ class CredentialBinding:
     span: Span
     source_path: str | None = None
     call_chain: tuple[str, ...] = ()
+    variables: tuple[str, ...] = ()
 
 
 @dataclass
