@@ -1,0 +1,12 @@
+{
+  "domains": {
+    "_": {
+      "urlName": "_",
+      "description": "Credentials that should be available everywhere."
+    },
+    "prod-deploy": {
+      "urlName": "prod-deploy",
+      "description": "Production deploy domain"
+    }
+  }
+}
