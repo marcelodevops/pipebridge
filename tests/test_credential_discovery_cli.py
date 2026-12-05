@@ -451,3 +451,127 @@ def test_existing_analyze_and_convert_remain_offline(
     assert main(["analyze", str(jf)]) == 0
     assert main(["convert", str(jf), "--output", str(tmp_path / "mig")]) == 0
     capsys.readouterr()
+
+
+def test_cli_incomplete_source_inventory_and_unrelated_blockers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PIPEBRIDGE_JENKINS_USER", "u")
+    monkeypatch.setenv("PIPEBRIDGE_JENKINS_API_TOKEN", "t")
+
+    routes = {
+        "/credentials/api/json": (200, _j({"stores": [{"urlName": "system"}]})),
+        "/credentials/store/system/api/json": (200, _j({"domains": [{"urlName": "_"}]})),
+        "/credentials/store/system/domain/_/api/json": (
+            200,
+            _j({"credentials": [{"id": "deploy-token", "typeName": "Secret text"}]}),
+        ),
+    }
+
+    # Scripted / opaque source region with 0 extracted bindings must NOT exit 0.
+    scripted_jf = tmp_path / "Scripted.Jenkinsfile"
+    scripted_jf.write_text("node { sh 'echo hi' }\n", encoding="utf-8")
+    with _mock_server(routes) as (port, _hits):
+        rc_scripted = main(
+            [
+                "discover-credentials",
+                str(scripted_jf),
+                "--jenkins-url",
+                f"http://127.0.0.1:{port}",
+                "--allow-insecure-http",
+                "--format",
+                "json",
+            ]
+        )
+    doc_scripted = json.loads(capsys.readouterr().out)
+    assert rc_scripted == 2
+    assert doc_scripted["source_inventory_coverage"] == "incomplete"
+    assert doc_scripted["lookup_coverage"] == "complete"
+    assert any(g["code"] == "PB-SCRIPT" for g in doc_scripted["source_inventory_gaps"])
+
+    # Unrelated migration blocker (PB-TRIGGER) does not mark source inventory incomplete.
+    unrelated_jf = tmp_path / "Trigger.Jenkinsfile"
+    unrelated_jf.write_text(
+        """
+pipeline {
+    agent any
+    triggers { cron('0 * * * *') }
+    stages {
+        stage('Deploy') {
+            steps {
+                withCredentials([string(credentialsId: 'deploy-token', variable: 'DEPLOY_TOKEN')]) {
+                    sh 'echo "$DEPLOY_TOKEN"'
+                }
+            }
+        }
+    }
+}
+""",
+        encoding="utf-8",
+    )
+    with _mock_server(routes) as (port, _hits):
+        rc_unrel = main(
+            [
+                "discover-credentials",
+                str(unrelated_jf),
+                "--jenkins-url",
+                f"http://127.0.0.1:{port}",
+                "--allow-insecure-http",
+                "--format",
+                "json",
+            ]
+        )
+    doc_unrel = json.loads(capsys.readouterr().out)
+    assert rc_unrel == 0
+    assert doc_unrel["source_inventory_coverage"] == "complete"
+    assert doc_unrel["source_inventory_gaps"] == []
+
+
+def test_cli_default_text_mode_without_output_renders_actionable_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PIPEBRIDGE_JENKINS_USER", "u")
+    monkeypatch.setenv("PIPEBRIDGE_JENKINS_API_TOKEN", "t")
+
+    jf = tmp_path / "Jenkinsfile"
+    jf.write_text(
+        """
+pipeline {
+    agent any
+    stages {
+        stage('Deploy') {
+            steps {
+                withCredentials([string(credentialsId: 'deploy-token', variable: 'DEPLOY_TOKEN')]) {
+                    sh 'echo "$DEPLOY_TOKEN"'
+                }
+            }
+        }
+    }
+}
+""",
+        encoding="utf-8",
+    )
+    routes = {
+        "/credentials/api/json": (200, _j({"stores": [{"urlName": "system"}]})),
+        "/credentials/store/system/api/json": (200, _j({"domains": [{"urlName": "_"}]})),
+        "/credentials/store/system/domain/_/api/json": (
+            200,
+            _j({"credentials": [{"id": "deploy-token", "typeName": "Secret text"}]}),
+        ),
+    }
+    with _mock_server(routes) as (port, _hits):
+        rc = main(
+            [
+                "discover-credentials",
+                str(jf),
+                "--jenkins-url",
+                f"http://127.0.0.1:{port}",
+                "--allow-insecure-http",
+            ]
+        )
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "# Jenkins Credential Discovery Report" in out
+    assert "`deploy-token`" in out
+    assert "`DEPLOY_TOKEN`" in out
+    assert "gh secret set DEPLOY_TOKEN" in out
