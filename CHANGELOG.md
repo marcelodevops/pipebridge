@@ -4,6 +4,59 @@ All notable changes to pipebridge are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] — Alpha (2026-12-05)
+
+**Jenkinsfile postlude helpers, declarative `parallel` execution graph with
+`--workspace-contract`, cross-job `stash`/`unstash` artifact archives, and
+read-only Jenkins credential discovery.**
+
+Not yet published: no `v0.6.0` tag, GitHub release, or release asset exists.
+Published `v0.1.0`, `v0.2.0`, `v0.2.1`, and `v0.3.0` assets remain unchanged
+(and `v0.4.0` / `v0.5.0` were unpublished preparation versions). Live
+disposable Jenkins `2.541.3-lts-jdk17` credential discovery validation is
+recorded in
+[`docs/jenkins-credential-discovery-live-validation.md`](docs/jenkins-credential-discovery-live-validation.md).
+
+### Added
+
+- Local Jenkinsfile postlude helper functions (`def helper(...)` after
+  `pipeline { ... }`) for `sh`, `echo`, bounded `withCredentials` `string`,
+  and `stash`/`unstash`.
+- Execution graph (`JobGraph`/`JobNode`) lowering declarative `parallel`
+  branches to separate GitHub Actions jobs with deterministic collision-free
+  IDs, `needs:` edges, `failFast false` support, `PB-PARALLEL-FAILFAST`
+  blocker for `failFast true` / `parallelsAlwaysFailFast()`, and strict
+  `--workspace-contract` gating (`PB-WORKSPACE-TRANSFER`,
+  `PB-ASSUME-WORKSPACE-ISOLATION`).
+- Cross-job `stash` / `unstash` via validated `.tar.gz` artifact archives
+  (`stasharchive.py`), pinned `actions/upload-artifact` (`v4.6.2`) /
+  `actions/download-artifact` (`v4.3.0`) into isolated `RUNNER_TEMP` staging,
+  Phase 1 prevalidation, Phase 2 atomic `os.replace` restoration,
+  `PB-ASSUME-ARTIFACT-STASH`, `PB-STASH-MISSING`, and `PB-STASH-AMBIGUOUS`.
+- Opt-in `pipebridge discover-credentials <Jenkinsfile>` subcommand, `GET`-only
+  `JenkinsClient`, context-qualified ancestor resolver, unsupported-binding
+  metadata retention (`usernamePassword`, `file`, `sshUserPrivateKey`),
+  `source_inventory_coverage` tracking, and sanitized
+  `proposed-credential-map.json` / `credential-discovery.json` /
+  `credential-discovery.md` generation.
+- Opt-in live validation harness (`scripts/validate-jenkins-discovery-live.py`)
+  against disposable Jenkins `2.541.3-lts-jdk17`.
+
+### Fixed
+
+- Non-literal stage names are reported as `PB-SYNTAX` instead of crashing.
+- Postlude helper pre-scan respects complete definition boundaries at EOF and
+  multi-line opening braces.
+
+### Known limitations
+
+- `matrix`, `when`, `tools`, `parameters`, `triggers`, `input`, `post`, and
+  `script { }` remain blocked.
+- Non-`string` `withCredentials` forms remain blocked (`PB-CRED`);
+  `discover-credentials` is read-only metadata discovery and mapping
+  assistance only (never transfers secrets or implies `--secrets-ready`).
+- Ordinary `analyze` and `convert` remain 100% offline.
+
 ## [0.5.0] — Alpha (2026-11-22)
 
 **Bounded local shared-library migration (`vars/*.groovy`), script emission,
