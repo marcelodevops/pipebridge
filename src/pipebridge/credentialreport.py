@@ -24,7 +24,7 @@ from .credentialdiscovery import (
     DiscoveredCredentialRecord,
     DiscoveryInventoryResult,
 )
-from .credentials import CredentialMap, valid_secret_name
+from .credentials import CredentialMap, _colliding_ids, valid_secret_name
 
 _COMPATIBLE_STRING_TYPE_NAMES = frozenset({"Secret text"})
 _RESERVED_SECRET_PREFIXES = ("GITHUB_", "RUNNER_", "PIPEBRIDGE_")
@@ -37,6 +37,8 @@ MappingStatus = Literal[
     "proposed",
     "confirmation_required",
     "incompatible_type",
+    "invalid_secret_name",
+    "collision",
     "review_required",
     "unsupported_binding",
     "unresolved",
@@ -99,7 +101,17 @@ def _escape_md(value: str | None, *, code: bool = False) -> str:
         return "-"
     cleaned = value.replace("\r", " ").replace("\n", " ").replace("\t", " ")
     cleaned = "".join(ch for ch in cleaned if ord(ch) >= 32 and ord(ch) != 127)
-    cleaned = (
+    if code:
+        # GFM table cells split on unescaped '|' before inline code parsing;
+        # CommonMark code spans use a backtick fence longer than any inner run.
+        safe = cleaned.replace("|", "\\|")
+        runs = re.findall(r"`+", safe)
+        max_ticks = max((len(r) for r in runs), default=0)
+        fence = "`" * (max_ticks + 1)
+        if safe.startswith("`") or safe.endswith("`"):
+            return f"{fence} {safe} {fence}"
+        return f"{fence}{safe}{fence}"
+    return (
         cleaned.replace("\\", "\\\\")
         .replace("|", "\\|")
         .replace("`", "\\`")
@@ -108,7 +120,6 @@ def _escape_md(value: str | None, *, code: bool = False) -> str:
         .replace("<", "\\<")
         .replace(">", "\\>")
     )
-    return f"`{cleaned}`" if code else cleaned
 
 
 def _detect_conflicting_ids(
@@ -136,6 +147,28 @@ def _has_compatible_type(candidates: tuple[ContextQualifiedCredential, ...]) -> 
     )
 
 
+def _records_consistent(group: list[DiscoveredCredentialRecord]) -> bool:
+    """Return True if all string records for one credential_id agree on status, coverage, and candidates."""
+    first = group[0]
+    first_cands = tuple(
+        (c.context_path, c.store_id, c.domain_name, c.credential_id, c.type_name)
+        for c in first.candidates
+    )
+    for rec in group[1:]:
+        if (
+            rec.discovery_status != first.discovery_status
+            or rec.lookup_coverage != first.lookup_coverage
+        ):
+            return False
+        rec_cands = tuple(
+            (c.context_path, c.store_id, c.domain_name, c.credential_id, c.type_name)
+            for c in rec.candidates
+        )
+        if rec_cands != first_cands:
+            return False
+    return True
+
+
 def build_credential_discovery_artifacts(
     discovery: DiscoveryInventoryResult,
     existing_map: CredentialMap | None = None,
@@ -143,6 +176,7 @@ def build_credential_discovery_artifacts(
     """Build proposed-credential-map.json, credential-discovery.json, and Markdown."""
     proposed_entries: dict[str, dict[str, str]] = {}
     reserved_folded: set[str] = set()
+    existing_colliding = _colliding_ids(existing_map)
 
     if existing_map is not None:
         for cred_id, mapped in existing_map.entries.items():
@@ -151,38 +185,78 @@ def build_credential_discovery_artifacts(
                 reserved_folded.add(mapped.secret.casefold())
 
     conflicting_ids = _detect_conflicting_ids(discovery.records)
+    string_groups: dict[str, list[DiscoveredCredentialRecord]] = {}
+    for rec in discovery.records:
+        if rec.credential_id is not None and rec.binding_type == "string":
+            string_groups.setdefault(rec.credential_id, []).append(rec)
+
     decided_by_id: dict[str, tuple[MappingStatus, str | None, str | None, bool, str | None]] = {}
 
-    # First pass: deduplicate proposals by exact credential_id in source order.
-    for rec in discovery.records:
-        cid = rec.credential_id
-        if cid is None or rec.binding_type != "string":
-            continue
-        if cid in decided_by_id:
-            continue
-
+    # Evaluate all string uses of each credential_id before proposing any mapping.
+    for cid, group in string_groups.items():
         if existing_map is not None and cid in existing_map.entries:
+            mapped = existing_map.entries[cid]
+            if not valid_secret_name(mapped.secret):
+                decided_by_id[cid] = (
+                    "invalid_secret_name",
+                    mapped.secret,
+                    None,
+                    False,
+                    f"Existing credential map secret name {mapped.secret!r} is not a valid GitHub Actions secret name.",
+                )
+                continue
+            if cid in existing_colliding:
+                decided_by_id[cid] = (
+                    "collision",
+                    mapped.secret,
+                    None,
+                    False,
+                    f"Existing credential map entry '{cid}' collides with another mapping on secret name '{mapped.secret}'.",
+                )
+                continue
+            if not _records_consistent(group):
+                decided_by_id[cid] = (
+                    "review_required",
+                    mapped.secret,
+                    None,
+                    False,
+                    f"Multiple uses of '{cid}' have inconsistent discovery coverage or candidates; review manually.",
+                )
+                continue
+            rep_rec = group[0]
+            if len(rep_rec.candidates) == 1:
+                compatible, type_reason = _has_compatible_type(rep_rec.candidates)
+                if not compatible:
+                    decided_by_id[cid] = (
+                        "incompatible_type",
+                        mapped.secret,
+                        None,
+                        False,
+                        type_reason,
+                    )
+                    continue
             decided_by_id[cid] = (
                 "existing_mapped",
-                existing_map.entries[cid].secret,
+                mapped.secret,
                 None,
                 False,
                 None,
             )
             continue
 
-        if cid in conflicting_ids:
+        if cid in conflicting_ids or not _records_consistent(group):
             decided_by_id[cid] = (
                 "review_required",
                 None,
                 None,
                 False,
-                f"Credential ID '{cid}' is referenced by multiple binding types; review manually.",
+                f"Credential ID '{cid}' has conflicting binding types, coverage, or candidates; review manually.",
             )
             continue
 
-        if rec.discovery_status == "found":
-            compatible, type_reason = _has_compatible_type(rec.candidates)
+        rep_rec = group[0]
+        if rep_rec.discovery_status == "found" and rep_rec.lookup_coverage == "complete":
+            compatible, type_reason = _has_compatible_type(rep_rec.candidates)
             if not compatible:
                 decided_by_id[cid] = ("incompatible_type", None, None, False, type_reason)
                 continue
@@ -191,8 +265,10 @@ def build_credential_discovery_artifacts(
             decided_by_id[cid] = ("proposed", secret_name, None, collided, None)
             continue
 
-        if rec.discovery_status == "incomplete_coverage":
-            compatible, type_reason = _has_compatible_type(rec.candidates)
+        if rep_rec.discovery_status == "incomplete_coverage" or (
+            rep_rec.discovery_status == "found" and rep_rec.lookup_coverage != "complete"
+        ):
+            compatible, type_reason = _has_compatible_type(rep_rec.candidates)
             if not compatible:
                 decided_by_id[cid] = ("incompatible_type", None, None, False, type_reason)
                 continue
