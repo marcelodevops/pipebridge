@@ -1,15 +1,12 @@
 {
-  "_class": "com.cloudbees.plugins.credentials.SystemCredentialsProvider$UserFacingAction",
   "domains": {
     "_": {
-      "_class": "com.cloudbees.plugins.credentials.CredentialsStoreAction$DomainWrapper",
-      "description": "Credentials that should be available everywhere.",
-      "urlName": "_"
+      "urlName": "_",
+      "description": "Credentials that should be available everywhere."
     },
     "prod-deploy": {
-      "_class": "com.cloudbees.plugins.credentials.CredentialsStoreAction$DomainWrapper",
-      "description": "Production deploy domain",
-      "urlName": "prod-deploy"
+      "urlName": "prod-deploy",
+      "description": "Production deploy domain"
     }
   }
 }

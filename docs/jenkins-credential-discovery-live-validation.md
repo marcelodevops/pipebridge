@@ -24,7 +24,8 @@ python3 scripts/validate-jenkins-discovery-live.py
 ```
 
 All container instances, temporary `JENKINS_HOME` directories, and `0600`
-bootstrap auth files are removed automatically on completion or failure.
+bootstrap auth files are cleaned up on exit (including `SIGINT`/`SIGTERM`), and
+the harness fails non-zero if container disposal cannot be confirmed.
 
 ## Observed Scenarios and Outcomes
 

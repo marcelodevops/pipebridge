@@ -1,8 +1,5 @@
 {
-  "_class": "com.cloudbees.plugins.credentials.ViewCredentialsAction",
   "stores": {
-    "folder": {
-      "_class": "com.cloudbees.hudson.plugins.folder.properties.FolderCredentialsProvider$FolderCredentialsProperty$CredentialsStoreActionImpl"
-    }
+    "folder": {}
   }
 }
