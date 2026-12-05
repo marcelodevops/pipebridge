@@ -331,14 +331,18 @@ def test_timeout_oversized_and_malformed_responses() -> None:
 
 
 def test_root_vs_subresource_401_403_404_and_500() -> None:
+    mode = {"root": 403}
+
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
             if "/job/unauth/" in self.path:
                 self.send_response(401)
-            elif "/job/forbidden/" in self.path or self.path.startswith("/credentials/api/json"):
+            elif "/job/forbidden/" in self.path:
                 self.send_response(403)
             elif "/job/missing/" in self.path:
                 self.send_response(404)
+            elif self.path.startswith("/credentials/"):
+                self.send_response(mode["root"])
             else:
                 self.send_response(500)
             self.end_headers()
@@ -352,10 +356,26 @@ def test_root_vs_subresource_401_403_404_and_500() -> None:
         client = JenkinsClient(
             f"http://127.0.0.1:{port}", auth, allow_insecure_http=True
         )
+        mode["root"] = 403
         with pytest.raises(JenkinsAuthError, match="HTTP 403"):
             client.probe_root_auth()
+
+        mode["root"] = 401
         with pytest.raises(JenkinsAuthError, match="HTTP 401"):
-            client.list_stores(job_path="unauth")
+            client.probe_root_auth()
+        with pytest.raises(JenkinsAuthError, match="HTTP 401"):
+            client.list_stores()
+
+        mode["root"] = 404
+        with pytest.raises(JenkinsTransportError, match="HTTP 404"):
+            client.probe_root_auth()
+
+        assert client.list_stores(job_path="unauth").status == "unauthorized"
+        assert client.list_domains("folder", job_path="unauth").status == "unauthorized"
+        assert (
+            client.list_domain_credentials("folder", "_", job_path="unauth").status
+            == "unauthorized"
+        )
         assert client.list_stores(job_path="forbidden").status == "forbidden"
         assert client.list_domains("folder", job_path="forbidden").status == "forbidden"
         assert (
@@ -367,3 +387,50 @@ def test_root_vs_subresource_401_403_404_and_500() -> None:
             client.list_stores(job_path="server-err")
         assert "raw-error-body-must-not-leak" not in str(exc.value)
         assert "secret-tok" not in str(exc.value)
+
+
+def test_missing_or_null_collections_rejected_while_verified_empty_succeeds() -> None:
+    payloads = {
+        "/job/empty-obj/credentials/api/json": b"{}",
+        "/job/null-stores/credentials/api/json": b'{"stores": null}',
+        "/job/null-domains/credentials/store/folder/api/json": b'{"domains": null}',
+        "/job/null-creds/credentials/store/folder/domain/_/api/json": b'{"credentials": null}',
+        "/job/verified-empty/credentials/api/json": b'{"stores": []}',
+        "/job/verified-empty/credentials/store/folder/api/json": b'{"domains": []}',
+        "/job/verified-empty/credentials/store/folder/domain/_/api/json": b'{"credentials": []}',
+    }
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            path = self.path.split("?", 1)[0]
+            body = payloads.get(path, b"{}")
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+    with _mock_server(Handler) as (_srv, port):
+        client = JenkinsClient(
+            f"http://127.0.0.1:{port}",
+            JenkinsAuth("alice", "tok"),
+            allow_insecure_http=True,
+        )
+        with pytest.raises(JenkinsMalformedResponseError, match="stores"):
+            client.probe_root_auth()
+        with pytest.raises(JenkinsMalformedResponseError, match="stores"):
+            client.list_stores(job_path="empty-obj")
+        with pytest.raises(JenkinsMalformedResponseError, match="stores"):
+            client.list_stores(job_path="null-stores")
+        with pytest.raises(JenkinsMalformedResponseError, match="domains"):
+            client.list_domains("folder", job_path="null-domains")
+        with pytest.raises(JenkinsMalformedResponseError, match="credentials"):
+            client.list_domain_credentials("folder", "_", job_path="null-creds")
+
+        s_res = client.list_stores(job_path="verified-empty")
+        d_res = client.list_domains("folder", job_path="verified-empty")
+        c_res = client.list_domain_credentials("folder", "_", job_path="verified-empty")
+        assert s_res.status == "ok" and s_res.stores == ()
+        assert d_res.status == "ok" and d_res.domains == ()
+        assert c_res.status == "ok" and c_res.credentials == ()
