@@ -14,16 +14,28 @@
 
 ## What v0.6.0 covers
 
-Since the published `v0.3.0` release (and the unpublished `0.4.0` / `0.5.0`
-preparations), Pipebridge adds:
+Since the published `v0.3.0` release (including the unpublished `0.4.0` and
+`0.5.0` preparations), Pipebridge adds:
 
-1. **Jenkinsfile postlude helpers** ([PR #32](https://github.com/marcelodevops/pipebridge/pull/32), [PR #33](https://github.com/marcelodevops/pipebridge/pull/33)):
+1. **Literal `string(...)` credential bindings** ([PR #23](https://github.com/marcelodevops/pipebridge/pull/23), detailed in [`release-notes-v0.4.0.md`](release-notes-v0.4.0.md)):
+   - Translates single-entry literal `withCredentials([string(credentialsId: '...', variable: 'NAME')])`
+     bindings into step-scoped `secrets.<NAME>` environment variables via an
+     explicit, validated `--credential-map` (`schema_version: 1`) and
+     `--secrets-ready` acknowledgement (`PB-CRED-MAP`, `PB-CRED-SETUP`,
+     `PB-ASSUME-CREDENTIALS`).
+2. **Bounded local shared-library translation and single-job `stash`/`unstash`** ([PR #26](https://github.com/marcelodevops/pipebridge/pull/26), [PR #29](https://github.com/marcelodevops/pipebridge/pull/29), detailed in [`release-notes-v0.5.0.md`](release-notes-v0.5.0.md) and [`shared-library-live-validation.md`](shared-library-live-validation.md)):
+   - Statically resolves eligible `@Library('name') _` / `@Library('name@rev') _`
+     declarations via `--library-map` (`vars/*.groovy`) without repository
+     fetching or Groovy execution, emits deterministic `.sh` scripts invoked
+     under `bash --noprofile --norc -eo pipefail`, and supports bounded
+     single-job `stash` / `unstash` (`pipebridge_stash.py`, `pipebridge_unstash.py`).
+3. **Jenkinsfile postlude helpers** ([PR #32](https://github.com/marcelodevops/pipebridge/pull/32), [PR #33](https://github.com/marcelodevops/pipebridge/pull/33)):
    - Static resolution of local `def helper(...)` definitions placed after the
      top-level `pipeline { ... }` block, supporting `sh`, `echo`, bounded
      `withCredentials` `string(...)` bindings, and `stash`/`unstash`.
    - Unreached postlude helpers, non-`def` definitions, and executable
      postlude statements remain `PB-GROOVY-POSTLUDE`.
-2. **Execution graph and declarative `parallel`** ([PR #34](https://github.com/marcelodevops/pipebridge/pull/34), [PR #35](https://github.com/marcelodevops/pipebridge/pull/35)):
+4. **Execution graph and declarative `parallel`** ([PR #34](https://github.com/marcelodevops/pipebridge/pull/34), [PR #35](https://github.com/marcelodevops/pipebridge/pull/35)):
    - Lowers supported declarative `parallel` branches into separate GitHub
      Actions jobs with deterministic collision-free job IDs, `needs:` edges,
      and contiguous sequential stage coalescing.
@@ -34,7 +46,7 @@ preparations), Pipebridge adds:
      multi-job / parallel graphs (`PB-WORKSPACE-TRANSFER`,
      `PB-ASSUME-WORKSPACE-ISOLATION`).
    - `matrix` execution remains deferred and blocked with `PB-MATRIX`.
-3. **Cross-job `stash` / `unstash` via validated artifact archives** ([PR #37](https://github.com/marcelodevops/pipebridge/pull/37)):
+5. **Cross-job `stash` / `unstash` via validated artifact archives** ([PR #37](https://github.com/marcelodevops/pipebridge/pull/37)):
    - Resolves single valid producers across the job DAG via dominating
      upstream dependencies (`PB-STASH-MISSING`, `PB-STASH-AMBIGUOUS`).
    - Archives explicitly selected regular files into `.tar.gz` (`PAX_FORMAT`,
@@ -45,10 +57,10 @@ preparations), Pipebridge adds:
      atomically per file in Phase 2.
    - Discloses 1-day artifact retention (`PB-ASSUME-ARTIFACT-STASH`)
      separately from runner-local cleanup.
-4. **Parser resilience** ([PR #39](https://github.com/marcelodevops/pipebridge/pull/39)):
+6. **Parser resilience** ([PR #39](https://github.com/marcelodevops/pipebridge/pull/39)):
    - Non-literal stage names are reported cleanly as `PB-SYNTAX` instead of
      raising an unhandled exception.
-5. **Read-only Jenkins credential discovery** ([PR #40](https://github.com/marcelodevops/pipebridge/pull/40), [PR #41](https://github.com/marcelodevops/pipebridge/pull/41), [PR #42](https://github.com/marcelodevops/pipebridge/pull/42), [PR #43](https://github.com/marcelodevops/pipebridge/pull/43), [PR #44](https://github.com/marcelodevops/pipebridge/pull/44), [PR #45](https://github.com/marcelodevops/pipebridge/pull/45)):
+7. **Read-only Jenkins credential discovery** ([PR #40](https://github.com/marcelodevops/pipebridge/pull/40), [PR #41](https://github.com/marcelodevops/pipebridge/pull/41), [PR #42](https://github.com/marcelodevops/pipebridge/pull/42), [PR #43](https://github.com/marcelodevops/pipebridge/pull/43), [PR #44](https://github.com/marcelodevops/pipebridge/pull/44), [PR #45](https://github.com/marcelodevops/pipebridge/pull/45)):
    - Adds `pipebridge discover-credentials <Jenkinsfile>` for read-only
      metadata discovery and mapping assistance (`GET`-only `JenkinsClient`,
      env or `chmod 600` `--jenkins-auth-file`, HTTPS verification by default,

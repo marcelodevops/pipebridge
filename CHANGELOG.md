@@ -6,7 +6,9 @@ the project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [0.6.0] — Alpha (2026-12-05)
 
-**Jenkinsfile postlude helpers, declarative `parallel` execution graph with
+**Includes all changes since the published `v0.3.0` release: literal `string`
+credential bindings, bounded local shared-library translation, Jenkinsfile
+postlude helpers, declarative `parallel` execution graph with
 `--workspace-contract`, cross-job `stash`/`unstash` artifact archives, and
 read-only Jenkins credential discovery.**
 
@@ -19,6 +21,12 @@ recorded in
 
 ### Added
 
+- Supported literal `string` `withCredentials` bindings via `--credential-map`
+  and `--secrets-ready` (see [`docs/release-notes-v0.4.0.md`](docs/release-notes-v0.4.0.md)).
+- Bounded local shared-library migration (`--library-map`, `vars/*.groovy`),
+  script emission, library `withCredentials`, and single-job `stash`/`unstash`
+  (see [`docs/release-notes-v0.5.0.md`](docs/release-notes-v0.5.0.md) and
+  [`docs/shared-library-live-validation.md`](docs/shared-library-live-validation.md)).
 - Local Jenkinsfile postlude helper functions (`def helper(...)` after
   `pipeline { ... }`) for `sh`, `echo`, bounded `withCredentials` `string`,
   and `stash`/`unstash`.
