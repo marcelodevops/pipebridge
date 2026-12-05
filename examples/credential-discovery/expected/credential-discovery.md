@@ -2,6 +2,7 @@
 
 - **Jenkins URL:** `https://jenkins.example.com`
 - **Target context:** `team-a/restricted-sub/deploy-app`
+- **Source inventory coverage:** `complete`
 - **Lookup coverage:** `incomplete`
 - **Provider limitations:** yes
 - **Discovery exit code:** `2`
