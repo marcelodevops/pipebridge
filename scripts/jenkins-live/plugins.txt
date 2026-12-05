@@ -1,0 +1,6 @@
+cloudbees-folder:6.1107.v31f8955765c8
+credentials:1511.v2e3cb_0008ef0
+credentials-binding:728.v902a_273b_8947
+matrix-auth:3.3
+plain-credentials:199.v9f8e1f741799
+ssh-credentials:372.va_250881b_08cd
