@@ -17,4 +17,7 @@ synthetic placeholders. No live Jenkins controller is contacted.
   normal, redacted/secret-bearing, external-provider, `403` inaccessible, and
   malformed payloads.
 - [`expected/`](expected/): Expected sanitized discovery JSON, Markdown
-  provisioning checklist, and reviewable `proposed-credential-map.json`.
+  provisioning checklist, and reviewable `proposed-credential-map.json`
+  reconciled with the Increment 3 reporting contract (`binding_id`,
+  `has_provider_limitation`, `required_secrets`, per-context store arrays,
+  and `gh secret set` limited to validated `required_secrets`).
