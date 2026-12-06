@@ -263,7 +263,7 @@ def main() -> None:
     require(pipebridge is not None, f"pipebridge CLI not found: {args.pipebridge!r}")
     print(f"pipebridge CLI: {pipebridge}")
 
-    work = Path(tempfile.mkdtemp(prefix="pb-matrix-validation-"))
+    work = Path(tempfile.mkdtemp(prefix="pb-matrix-validation-")).resolve()
     print(f"work directory: {work}")
     if not args.keep:
         atexit.register(shutil.rmtree, work, ignore_errors=True)
