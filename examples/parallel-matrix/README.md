@@ -30,9 +30,9 @@
 
    Validation in tests executes emitted commands in separate workspaces and copies only the archive between them. This is controlled local validation, not a live GitHub Actions or Jenkins equivalence claim.
 
-3. [`success/matrix-two-axis.Jenkinsfile`](success/matrix-two-axis.Jenkinsfile) (**Increment 3 design fixture — blocked in Increment 1**):
+3. [`success/matrix-two-axis.Jenkinsfile`](success/matrix-two-axis.Jenkinsfile) and [`success/matrix-two-axis.workspace-contract.json`](success/matrix-two-axis.workspace-contract.json) (**Increment 3 design fixture — planned in [`docs/matrix-implementation-plan.md`](../../docs/matrix-implementation-plan.md)**):
    - **Structure**: Top-level `Cross-Matrix` stage containing a declarative `matrix` block with two literal string axes (`OS` and `NODE_VERSION`) and one `exclude` block.
-   - **Increment 1 Status**: Remains blocked with `PB-MATRIX` (exit `2`, disabled draft).
+   - **Current Status**: Remains blocked with `PB-MATRIX` (exit `2`, disabled draft) until Increment 3 is implemented.
 
 ### Negative Diagnostic Fixtures
 
@@ -58,3 +58,15 @@ All negative fixtures exit with code `2` and disable **every** generated job in 
 5. [`negative/matrix-dynamic-groovy.Jenkinsfile`](negative/matrix-dynamic-groovy.Jenkinsfile) (**Increment 1 — active**):
    - A matrix axis definition uses Groovy string interpolation (`"${BUILD_TYPE}-env"`).
    - **Diagnostic**: `PB-MATRIX` and `PB-INTERP` (blockers); generated workflow is disabled with `if: false`.
+
+6. [`negative/matrix-empty-excludes.Jenkinsfile`](negative/matrix-empty-excludes.Jenkinsfile) (**Increment 3 design fixture**):
+   - Excludes all combinations (`0` surviving cells).
+   - **Diagnostic**: `PB-MATRIX` today; `PB-MATRIX-LIMIT` once Increment 3 Slice 1 lands.
+
+7. [`negative/matrix-reserved-axis.Jenkinsfile`](negative/matrix-reserved-axis.Jenkinsfile) (**Increment 3 design fixture**):
+   - Uses reserved axis name `GITHUB_TOKEN`.
+   - **Diagnostic**: `PB-MATRIX` (blocker); generated workflow is disabled with `if: false`.
+
+8. [`negative/matrix-downstream-stash.Jenkinsfile`](negative/matrix-downstream-stash.Jenkinsfile) (**Increment 3 design fixture**):
+   - Produces `stash 'matrix-out'` inside a `matrix` stage and consumes it in a downstream `Package` stage outside the matrix.
+   - **Diagnostic**: `PB-MATRIX` today; `PB-STASH-AMBIGUOUS` once Increment 3 Slice 2 lands.
