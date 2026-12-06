@@ -10,7 +10,7 @@ This document records the manual-dispatch (`workflow_dispatch`) live validation 
 
 ## 1. Prepared Workflows & Generated-vs-Live Differences
 
-All three workflows use `on: workflow_dispatch:`, `permissions: { contents: read }`, `timeout-minutes: 10` per job, full commit SHA pins for all actions, and zero real credentials or GitHub secrets. Committed outputs under `examples/` remain unmodified.
+All three workflows use `on: workflow_dispatch:`, minimal `permissions:` (`contents: read` on `matrix-live-success.yml`, plus `actions: read` on `matrix-live-failfast-false.yml` and `matrix-live-failfast-true.yml` for Actions Jobs API verification), `timeout-minutes: 10` per job, full commit SHA pins for all actions, and zero real credentials or GitHub secrets. Committed outputs under `examples/` remain unmodified.
 
 1. **[`.github/workflows/matrix-live-success.yml`](../.github/workflows/matrix-live-success.yml)** (`Live validation - matrix success`)
    - **Base source**: [`examples/parallel-matrix/success/matrix-fanout-local-stash.Jenkinsfile`](../examples/parallel-matrix/success/matrix-fanout-local-stash.Jenkinsfile) + [`matrix-fanout-local-stash-migration/workflow.yml`](../examples/parallel-matrix/success/matrix-fanout-local-stash-migration/workflow.yml).
@@ -24,20 +24,20 @@ All three workflows use `on: workflow_dispatch:`, `permissions: { contents: read
 2. **[`.github/workflows/matrix-live-failfast-false.yml`](../.github/workflows/matrix-live-failfast-false.yml)** (`Live validation - matrix fail-fast false`)
    - **Base source**: 1x3 `matrix` (`CELL`: `'ok-0'`, `'fail-1'`, `'ok-2'`) with `failFast false` (`strategy.fail-fast: false`) and Pipebridge local stash + `always()` cleanup.
    - **Documented adjustments**:
-     - `name` set to `Live validation - matrix fail-fast false`; `timeout-minutes: 10` added per job.
-     - Cell `fail-1` exits `1` after creating local stash `cell-tmp`; every cell uploads a validation-only marker `live-ff-false-cell-${{ strategy.job-index }}`.
+     - `name` set to `Live validation - matrix fail-fast false`; `timeout-minutes: 10` added per job; `permissions: { contents: read, actions: read }`.
+     - Cell `fail-1` exits `1` after creating local stash `cell-tmp`; healthy cells (`ok-0`, `ok-2`) upload validation-only completion markers (`live-ff-false-cell-${{ strategy.job-index }}`) *after* the failure probe (skipped on `fail-1`).
      - Post-cleanup `if: always()` step asserts `PIPEBRIDGE_STASH_ROOT` was removed even in `fail-1`.
      - Ordinary downstream job `after-matrix` (`needs: cross-matrix`) is expected to be `skipped`.
-     - `observe-failfast-false` (`if: always()`) asserts `cross-matrix == failure`, `after-matrix == skipped`, and all 3 cells (`fail-1`, `ok-0`, `ok-2`) uploaded their markers.
-   - **Expected outcome**: `cross-matrix` fails (on `fail-1` only), `after-matrix` is `skipped`, and `observe-failfast-false` succeeds confirming all 3 cells ran and cleaned up.
+     - `observe-failfast-false` (`if: always()`) asserts `cross-matrix == failure`, `after-matrix == skipped`, healthy completion markers for `['ok-0', 'ok-2']`, and queries the Actions Jobs API to verify each cell's actual conclusion (`ok-0: success`, `ok-2: success`, `fail-1: failure`) as well as `fail-1`'s intended failing step (`Controlled failure probe on fail-1`) and passing `always()` cleanup assertion (`Verify always() cleanup removed populated stash root`).
+   - **Expected outcome**: `cross-matrix` fails (on `fail-1` only), `after-matrix` is `skipped`, and `observe-failfast-false` succeeds confirming `ok-0`/`ok-2` completed post-probe, `fail-1` failed in its probe and cleaned up.
 
 3. **[`.github/workflows/matrix-live-failfast-true.yml`](../.github/workflows/matrix-live-failfast-true.yml)** (`Live validation - matrix fail-fast true`)
    - **Base source**: 1x3 `matrix` (`CELL`: `'fast-fail'`, `'slow-a'`, `'slow-b'`) with `failFast true` (`strategy.fail-fast: true`).
    - **Documented adjustments**:
-     - `name` set to `Live validation - matrix fail-fast true`; `timeout-minutes: 10` added per job.
+     - `name` set to `Live validation - matrix fail-fast true`; `timeout-minutes: 10` added per job; `permissions: { contents: read, actions: read }`.
      - `fast-fail` exits `1` after 5s; `slow-a` and `slow-b` upload start markers (`live-ff-true-start-*`) immediately, sleep 90s, and upload completion markers (`live-ff-true-done-*`) only if not cancelled.
-     - `observe-failfast-true` (`if: always()`) distinguishes **queued cancellation** (no start marker) from **in-flight cancellation** (start marker without completion marker), and reports **inconclusive** if timing allowed all slow siblings to complete before cancellation.
-   - **Expected outcome**: `cross-matrix` fails/cancels; `observe-failfast-true` reports observed queued/in-flight cancellation (or explicitly `INCONCLUSIVE` if timing prevented cancellation).
+     - `observe-failfast-true` (`if: always()`) queries the Actions Jobs API for actual per-cell job conclusions and step outcomes to distinguish **queued cancellation** from **in-flight cancellation**, treats downloaded markers as supporting context, and classifies missing/failed evidence retrieval or all-completed slow siblings as `INCONCLUSIVE`.
+   - **Expected outcome**: `cross-matrix` fails/cancels; `observe-failfast-true` reports observed queued/in-flight cancellation (or explicitly `INCONCLUSIVE` if evidence retrieval failed or timing prevented cancellation).
 
 ---
 
