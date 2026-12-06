@@ -26,6 +26,7 @@ Design rules:
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -37,7 +38,7 @@ from .credentials import (
     valid_variable,
 )
 from .errors import MalformedPipelineError
-from .findings import Finding, REGISTRY, PB_AGENT, PB_ASSUME_LIBRARY, PB_CRED, PB_ENVVAL, PB_GROOVY_IMPORT, PB_GROOVY_POSTLUDE, PB_GROOVY_PRELUDE, PB_INPUT, PB_INTERP, PB_LIB, PB_LIB_CALL, PB_MATRIX, PB_PARAM, PB_PARALLEL, PB_PARALLEL_FAILFAST, PB_POST, PB_SCRIPT, PB_SYNTAX, PB_TRIGGER, PB_TOOLS, PB_WHEN
+from .findings import Finding, REGISTRY, PB_AGENT, PB_ASSUME_LIBRARY, PB_CRED, PB_ENVVAL, PB_GROOVY_IMPORT, PB_GROOVY_POSTLUDE, PB_GROOVY_PRELUDE, PB_INPUT, PB_INTERP, PB_LIB, PB_LIB_CALL, PB_MATRIX, PB_MATRIX_LIMIT, PB_PARAM, PB_PARALLEL, PB_PARALLEL_FAILFAST, PB_POST, PB_SCRIPT, PB_SYNTAX, PB_TRIGGER, PB_TOOLS, PB_WHEN
 from .groovystrings import Decoded, decode_string
 from .librarybody import Resolver as LibraryBodyResolver
 from .librarymap import LIBRARY_NAME_RE, LibraryMap
@@ -84,14 +85,39 @@ from .model import (
     LibraryCallRecord,
     LibraryInventory,
     LoadedLibrary,
+    MatrixAxis,
+    MatrixExclude,
+    MatrixSpec,
     ParseResult,
     Pipeline,
     Span,
     Stage,
     Step,
+    assign_cell_ids,
 )
 
 STRING_KINDS = (STRING_SQ, STRING_DQ, STRING_TS, STRING_TD)
+
+MATRIX_MAX_RAW_CELLS = 4096
+MATRIX_MAX_SURVIVING_CELLS = 256
+_MATRIX_AXIS_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_MATRIX_RESERVED_PREFIXES = ("GITHUB_", "RUNNER_", "PIPEBRIDGE_")
+_MATRIX_RESERVED_KEYWORDS = frozenset(
+    {
+        "include",
+        "exclude",
+        "matrix",
+        "strategy",
+        "env",
+        "job",
+        "steps",
+        "runner",
+        "needs",
+        "inputs",
+        "secrets",
+        "github",
+    }
+)
 
 # Bounded pipeline-level agent label grammar. Deliberately narrow: it maps a
 # selector, not an environment, and never evaluates Groovy.
@@ -1297,25 +1323,27 @@ class _Parser:
                 pipeline.span.col,
             )
         for stage in pipeline.stages:
-            if stage.is_parallel:
-                for branch in stage.branches:
-                    if branch.blocked or stage.blocked:
+            if stage.is_parallel or (stage.is_matrix and stage.matrix is not None):
+                sub_stages = stage.branches if stage.is_parallel else stage.matrix.stages
+                sub_kind = "parallel branch" if stage.is_parallel else "matrix inner stage"
+                for sub in sub_stages:
+                    if sub.blocked or stage.blocked:
                         continue
-                    if id(branch) not in self._stages_with_steps_section:
+                    if id(sub) not in self._stages_with_steps_section:
                         raise MalformedPipelineError(
-                            f"parallel branch '{branch.name}' in stage '{stage.name}' "
-                            "has no 'steps' section; every branch requires one "
+                            f"{sub_kind} '{sub.name}' in stage '{stage.name}' "
+                            "has no 'steps' section; every inner stage requires one "
                             "(with at least one step)",
-                            branch.span.line,
-                            branch.span.col,
+                            sub.span.line,
+                            sub.span.col,
                         )
-                    if id(branch) not in self._stages_with_nonempty_steps:
+                    if id(sub) not in self._stages_with_nonempty_steps:
                         raise MalformedPipelineError(
-                            f"the 'steps' section of parallel branch '{branch.name}' "
+                            f"the 'steps' section of {sub_kind} '{sub.name}' "
                             f"in stage '{stage.name}' is empty; it must contain one "
                             "or more steps",
-                            branch.span.line,
-                            branch.span.col,
+                            sub.span.line,
+                            sub.span.col,
                         )
                 continue
             if stage.blocked:
@@ -2100,22 +2128,25 @@ class _Parser:
         failfast_true_tok = None
         saw_steps_tok = None
         saw_parallel_tok = None
+        saw_matrix_tok = None
         while True:
             self._skip_newlines()
             tok = self._peek()
             if tok.kind == RBRACE:
                 stage.end_line = tok.line
                 self._advance()
-                if saw_failfast_tok is not None and not stage.is_parallel and not stage.blocked:
+                if saw_failfast_tok is not None and not stage.is_parallel and not stage.is_matrix and not stage.blocked:
                     self._add(
                         PB_SYNTAX,
                         "failFast directive",
-                        f"Stage '{stage.name}' specifies failFast without a parallel section.",
+                        f"Stage '{stage.name}' specifies failFast without a parallel or matrix section.",
                         saw_failfast_tok.line,
                         saw_failfast_tok.col,
-                        "Use failFast only on a stage containing a parallel { ... } block.",
+                        "Use failFast only on a stage containing a parallel or matrix block.",
                     )
                     self._mark_stage_blocked(stage)
+                if stage.is_matrix and stage.matrix is not None:
+                    stage.matrix.fail_fast = bool(stage.fail_fast)
                 return
             if tok.kind == EOF:
                 self._add(
@@ -2184,14 +2215,15 @@ class _Parser:
             elif name == "steps":
                 saw_steps_tok = tok
                 self._advance()
-                if stage.is_parallel:
+                if stage.is_parallel or stage.is_matrix:
+                    kind_label = "parallel" if stage.is_parallel else "matrix"
                     self._add(
                         PB_SYNTAX,
                         "steps section",
-                        f"Stage '{stage.name}' combines 'parallel' and 'steps' in the same stage.",
+                        f"Stage '{stage.name}' combines '{kind_label}' and 'steps' in the same stage.",
                         tok.line,
                         tok.col,
-                        "Place steps inside each parallel branch stage.",
+                        f"Place steps inside each {kind_label} inner stage.",
                     )
                     self._mark_stage_blocked(stage)
                     self._skip_opaque_body()
@@ -2238,14 +2270,15 @@ class _Parser:
                     self._mark_stage_blocked(stage)
                     self._advance()
                     self._skip_opaque_body()
-                elif saw_steps_tok is not None:
+                elif saw_steps_tok is not None or stage.is_matrix:
+                    other = "steps" if saw_steps_tok is not None else "matrix"
                     self._add(
                         PB_SYNTAX,
                         "parallel section",
-                        f"Stage '{stage.name}' combines 'steps' and 'parallel' in the same stage.",
+                        f"Stage '{stage.name}' combines '{other}' and 'parallel' in the same stage.",
                         tok.line,
                         tok.col,
-                        "Place steps inside each parallel branch stage.",
+                        "Keep 'parallel' and 'steps'/'matrix' in separate stages.",
                     )
                     self._mark_stage_blocked(stage)
                     self._advance()
@@ -2269,27 +2302,34 @@ class _Parser:
                         self._diagnose_stage_remainder(stage.name)
                         return
             elif name == "matrix":
-                self._advance()
-                self.pipeline.has_matrix = True
-                axes = self._scan_matrix_axis_names()
-                message = (
-                    f"Stage '{stage.name}' uses matrix execution, which is not "
-                    "supported by the MVP."
-                )
-                if axes:
-                    message += " Axes: " + ", ".join(f"'{axis}'" for axis in axes) + "."
-                self._add(
-                    PB_MATRIX,
-                    "matrix execution",
-                    message,
-                    tok.line,
-                    tok.col,
-                    "Translate to a workflow matrix strategy deliberately.",
-                )
-                self._mark_stage_blocked(stage)
-                self._diagnose_triggered(stage.name, "matrix")
-                self._diagnose_stage_remainder(stage.name)
-                return
+                if saw_matrix_tok is not None:
+                    self._add(
+                        PB_SYNTAX,
+                        "matrix section",
+                        f"Duplicate 'matrix' section in stage '{stage.name}'.",
+                        tok.line,
+                        tok.col,
+                        "Keep a single matrix section per stage.",
+                    )
+                    self._mark_stage_blocked(stage)
+                    self._advance()
+                    self._skip_opaque_body()
+                elif saw_steps_tok is not None or stage.is_parallel:
+                    other = "steps" if saw_steps_tok is not None else "parallel"
+                    self._add(
+                        PB_SYNTAX,
+                        "matrix section",
+                        f"Stage '{stage.name}' combines '{other}' and 'matrix' in the same stage.",
+                        tok.line,
+                        tok.col,
+                        "Keep 'matrix' in its own stage without 'steps' or 'parallel'.",
+                    )
+                    self._mark_stage_blocked(stage)
+                    self._advance()
+                    self._skip_opaque_body()
+                else:
+                    saw_matrix_tok = tok
+                    self._parse_matrix(stage, tok)
             elif name == "stages":
                 self._add(
                     PB_SYNTAX,
@@ -2371,21 +2411,17 @@ class _Parser:
         if val_tok.kind == IDENT and val_tok.value == "false":
             self._advance()
             stage.fail_fast = False
+            if stage.matrix is not None:
+                stage.matrix.fail_fast = False
             return None
         if val_tok.kind == IDENT and val_tok.value == "true":
             self._advance()
             stage.fail_fast = True
-            self._add(
-                PB_PARALLEL_FAILFAST,
-                "parallel failFast",
-                f"Stage '{stage.name}' sets 'failFast true' on parallel branches; "
-                "GitHub Actions has no native fail-fast cancellation across "
-                "separate heterogeneous jobs.",
-                tok.line,
-                tok.col,
-                "Use 'failFast false' (or omit failFast) or implement explicit "
-                "cross-job cancellation manually in GitHub Actions.",
-            )
+            if stage.matrix is not None:
+                stage.matrix.fail_fast = True
+            if stage.is_parallel:
+                self._emit_parallel_failfast(stage, tok)
+                self._mark_stage_blocked(stage)
             return tok
         if val_tok.kind in STRING_KINDS:
             self._advance()
@@ -2512,7 +2548,21 @@ class _Parser:
             return
 
         if failfast_true_tok is not None:
+            self._emit_parallel_failfast(parent_stage, failfast_true_tok)
             self._mark_stage_blocked(parent_stage)
+
+    def _emit_parallel_failfast(self, stage: Stage, tok) -> None:
+        self._add(
+            PB_PARALLEL_FAILFAST,
+            "parallel failFast",
+            f"Stage '{stage.name}' sets 'failFast true' on parallel branches; "
+            "GitHub Actions has no native fail-fast cancellation across "
+            "separate heterogeneous jobs.",
+            tok.line,
+            tok.col,
+            "Use 'failFast false' (or omit failFast) or implement explicit "
+            "cross-job cancellation manually in GitHub Actions.",
+        )
 
     def _parse_parallel_branch(
         self,
@@ -2877,6 +2927,1186 @@ class _Parser:
                 self._scope.append(f"parallel branch '{branch.name}'")
                 try:
                     self._diagnose_stage_sections(branch.name)
+                finally:
+                    self._scope.pop()
+                    self._scope.pop()
+                return
+
+    def _parse_matrix(self, parent_stage: Stage, matrix_tok) -> None:
+        """Parse a bounded declarative ``matrix { axes { ... } excludes { ... } stages { ... } }`` block."""
+        self._advance()  # 'matrix'
+        self._skip_newlines()
+        self.pipeline.has_matrix = True
+        parent_stage.is_matrix = True
+        if self._peek().kind != LBRACE:
+            tok = self._peek()
+            self._add(
+                PB_MATRIX,
+                "matrix execution",
+                f"Stage '{parent_stage.name}' contains a matrix block that could not be parsed.",
+                matrix_tok.line,
+                matrix_tok.col,
+                "Use matrix { axes { ... } stages { ... } }.",
+            )
+            self._add(
+                PB_SYNTAX,
+                "matrix block",
+                "Expected '{' after 'matrix'.",
+                tok.line,
+                tok.col,
+                "Use matrix { axes { ... } stages { ... } }.",
+            )
+            self._mark_stage_blocked(parent_stage)
+            self._skip_statement()
+            return
+
+        self._advance()  # '{'
+        axes: list[MatrixAxis] | None = None
+        excludes: list[MatrixExclude] | None = None
+        inner_stages: list[Stage] | None = None
+        matrix_invalid = False
+
+        while True:
+            self._skip_newlines()
+            tok = self._peek()
+            if tok.kind == RBRACE:
+                self._advance()
+                break
+            if tok.kind == EOF:
+                self._add(
+                    PB_SYNTAX,
+                    "matrix block",
+                    "Unterminated `matrix` block.",
+                    tok.line,
+                    tok.col,
+                    "Add the missing '}'.",
+                )
+                self._mark_stage_blocked(parent_stage)
+                return
+            if tok.kind != IDENT:
+                self._add(
+                    PB_SYNTAX,
+                    "matrix block",
+                    f"Unexpected '{tok.value or tok.kind}' in `matrix` block.",
+                    tok.line,
+                    tok.col,
+                    "Use matrix { axes { ... } excludes { ... } stages { ... } }.",
+                )
+                self._mark_stage_blocked(parent_stage)
+                self._skip_rest_of_block()
+                return
+
+            name = tok.value
+            if name == "axes":
+                if axes is not None:
+                    self._add(
+                        PB_SYNTAX,
+                        "matrix axes",
+                        f"Duplicate 'axes' section in matrix stage '{parent_stage.name}'.",
+                        tok.line,
+                        tok.col,
+                        "Keep a single axes { ... } section per matrix block.",
+                    )
+                    matrix_invalid = True
+                    self._advance()
+                    self._skip_opaque_body()
+                else:
+                    parsed_axes, ok = self._parse_matrix_axes(parent_stage, tok)
+                    axes = parsed_axes
+                    if not ok:
+                        matrix_invalid = True
+            elif name == "excludes":
+                if excludes is not None:
+                    self._add(
+                        PB_SYNTAX,
+                        "matrix excludes",
+                        f"Duplicate 'excludes' section in matrix stage '{parent_stage.name}'.",
+                        tok.line,
+                        tok.col,
+                        "Keep a single excludes { ... } section per matrix block.",
+                    )
+                    matrix_invalid = True
+                    self._advance()
+                    self._skip_opaque_body()
+                else:
+                    parsed_excludes, ok = self._parse_matrix_excludes(parent_stage, tok)
+                    excludes = parsed_excludes
+                    if not ok:
+                        matrix_invalid = True
+            elif name == "stages":
+                if inner_stages is not None:
+                    self._add(
+                        PB_SYNTAX,
+                        "matrix stages",
+                        f"Duplicate 'stages' section in matrix stage '{parent_stage.name}'.",
+                        tok.line,
+                        tok.col,
+                        "Keep a single stages { ... } section per matrix block.",
+                    )
+                    matrix_invalid = True
+                    self._advance()
+                    self._skip_opaque_body()
+                else:
+                    parsed_stages, ok = self._parse_matrix_stages(parent_stage, tok)
+                    inner_stages = parsed_stages
+                    if not ok:
+                        matrix_invalid = True
+            elif name in ("agent", "when", "input", "options", "tools", "post"):
+                code_map = {
+                    "agent": PB_AGENT,
+                    "when": PB_WHEN,
+                    "input": PB_INPUT,
+                    "options": PB_SYNTAX,
+                    "tools": PB_TOOLS,
+                    "post": PB_POST,
+                }
+                self._add(
+                    code_map[name],
+                    f"matrix {name}",
+                    f"Matrix block in stage '{parent_stage.name}' contains unsupported '{name}' section.",
+                    tok.line,
+                    tok.col,
+                    f"Move or remove '{name}' from inside the matrix {{ ... }} block.",
+                )
+                matrix_invalid = True
+                self._advance()
+                self._skip_step_tail()
+            else:
+                self._add(
+                    PB_SYNTAX,
+                    "matrix section",
+                    f"Unknown section '{name}' in matrix block of stage '{parent_stage.name}'.",
+                    tok.line,
+                    tok.col,
+                    "Use only axes, excludes, and stages inside matrix { ... }.",
+                )
+                matrix_invalid = True
+                self._advance()
+                self._skip_step_tail()
+
+        if not axes:
+            if axes is None:
+                self._add(
+                    PB_MATRIX,
+                    "matrix axes",
+                    f"Matrix block in stage '{parent_stage.name}' is missing an 'axes' section.",
+                    matrix_tok.line,
+                    matrix_tok.col,
+                    "Add axes { axis { name '...'; values '...' } } inside matrix { ... }.",
+                )
+            matrix_invalid = True
+        if not inner_stages:
+            if inner_stages is None:
+                self._add(
+                    PB_MATRIX,
+                    "matrix stages",
+                    f"Matrix block in stage '{parent_stage.name}' is missing a 'stages' section.",
+                    matrix_tok.line,
+                    matrix_tok.col,
+                    "Add stages { stage('...') { steps { ... } } } inside matrix { ... }.",
+                )
+            matrix_invalid = True
+
+        axes_list = axes or []
+        excludes_list = excludes or []
+        stages_list = inner_stages or []
+
+        if axes_list and excludes_list:
+            axis_by_name = {a.name: a for a in axes_list}
+            for exc in excludes_list:
+                for axis_name, vals in exc.clauses:
+                    target_axis = axis_by_name.get(axis_name)
+                    if target_axis is None:
+                        self._add(
+                            PB_MATRIX,
+                            "matrix exclude",
+                            f"Matrix exclude references unknown axis '{axis_name}'.",
+                            exc.span.line,
+                            exc.span.col,
+                            "Reference only axes declared in matrix.axes.",
+                        )
+                        matrix_invalid = True
+                        continue
+                    declared_vals = set(target_axis.values)
+                    for val in vals:
+                        if val not in declared_vals:
+                            self._add(
+                                PB_MATRIX,
+                                "matrix exclude",
+                                f"Matrix exclude for axis '{axis_name}' references undeclared value '{val}'.",
+                                exc.span.line,
+                                exc.span.col,
+                                "Exclude only values declared on that axis.",
+                            )
+                            matrix_invalid = True
+
+        if matrix_invalid or any(st.blocked for st in stages_list):
+            self._mark_stage_blocked(parent_stage)
+            return
+
+        raw_count = math.prod(len(a.values) for a in axes_list)
+        if raw_count > MATRIX_MAX_RAW_CELLS:
+            self._add(
+                PB_MATRIX_LIMIT,
+                "matrix expansion limit",
+                f"Matrix in stage '{parent_stage.name}' has {raw_count} raw combinations, "
+                f"exceeding the {MATRIX_MAX_RAW_CELLS} raw combination limit.",
+                matrix_tok.line,
+                matrix_tok.col,
+                "Reduce axis value counts so raw Cartesian expansion is at most 4096.",
+            )
+            self._mark_stage_blocked(parent_stage)
+            return
+
+        surviving = self._compute_surviving_matrix_cells(axes_list, excludes_list)
+        if not surviving:
+            self._add(
+                PB_MATRIX_LIMIT,
+                "matrix expansion limit",
+                f"Matrix in stage '{parent_stage.name}' produces 0 surviving cells after exclusions; "
+                "at least 1 surviving cell is required.",
+                matrix_tok.line,
+                matrix_tok.col,
+                "Adjust axes or excludes so 1 to 256 cells survive.",
+            )
+            self._mark_stage_blocked(parent_stage)
+            return
+        if len(surviving) > MATRIX_MAX_SURVIVING_CELLS:
+            self._add(
+                PB_MATRIX_LIMIT,
+                "matrix expansion limit",
+                f"Matrix in stage '{parent_stage.name}' produces {len(surviving)} surviving cells, "
+                f"exceeding the GitHub Actions limit of {MATRIX_MAX_SURVIVING_CELLS}.",
+                matrix_tok.line,
+                matrix_tok.col,
+                "Reduce axes or add excludes so at most 256 cells survive.",
+            )
+            self._mark_stage_blocked(parent_stage)
+            return
+
+        parent_stage.matrix = MatrixSpec(
+            axes=tuple(axes_list),
+            excludes=tuple(excludes_list),
+            stages=stages_list,
+            cells=assign_cell_ids(surviving),
+            raw_cell_count=raw_count,
+            fail_fast=bool(parent_stage.fail_fast),
+            span=Span(matrix_tok.line, matrix_tok.col),
+        )
+
+    @staticmethod
+    def _compute_surviving_matrix_cells(
+        axes: list[MatrixAxis],
+        excludes: list[MatrixExclude],
+    ) -> list[dict[str, str]]:
+        tuples: list[dict[str, str]] = [{}]
+        for axis in axes:
+            next_tuples: list[dict[str, str]] = []
+            for base in tuples:
+                for val in axis.values:
+                    entry = dict(base)
+                    entry[axis.name] = val
+                    next_tuples.append(entry)
+            tuples = next_tuples
+        if not excludes:
+            return tuples
+        surviving: list[dict[str, str]] = []
+        for coord in tuples:
+            excluded = any(
+                all(coord.get(axis_name) in vals for axis_name, vals in exc.clauses)
+                for exc in excludes
+            )
+            if not excluded:
+                surviving.append(coord)
+        return surviving
+
+    def _parse_matrix_literal_string(
+        self,
+        *,
+        construct: str,
+        interp_msg: str,
+        non_string_msg: str,
+    ) -> tuple[str | None, bool]:
+        tok = self._peek()
+        if tok.kind not in STRING_KINDS:
+            self._add(
+                PB_MATRIX,
+                construct,
+                non_string_msg,
+                tok.line,
+                tok.col,
+                "Use a non-empty literal string.",
+            )
+            return None, False
+        self._advance()
+        dec = decode_string(tok.value, tok.kind, tok.line, tok.col)
+        if dec.has_interpolation:
+            interp = dec.interpolations[0]
+            self._add(
+                PB_INTERP,
+                f"Groovy interpolated string in {construct}",
+                f"{interp_msg} ('{interp.text}').",
+                interp.line,
+                interp.col,
+                "Use a literal string without Groovy interpolation.",
+            )
+            self._add(
+                PB_MATRIX,
+                construct,
+                f"Dynamic expression in {construct} is not supported.",
+                tok.line,
+                tok.col,
+                "Use a literal string.",
+            )
+            return None, False
+        val = dec.value
+        if val is None or val == "" or "\n" in val or "\r" in val:
+            self._add(
+                PB_MATRIX,
+                construct,
+                f"Matrix {construct} must be a non-empty single-line literal string.",
+                tok.line,
+                tok.col,
+                "Provide a non-empty single-line string literal.",
+            )
+            return None, False
+        return val, True
+
+    def _parse_matrix_axes(self, parent_stage: Stage, axes_tok) -> tuple[list[MatrixAxis], bool]:
+        self._advance()  # 'axes'
+        self._skip_newlines()
+        if self._peek().kind != LBRACE:
+            tok = self._peek()
+            self._add(
+                PB_SYNTAX,
+                "matrix axes",
+                "Expected '{' after 'axes'.",
+                tok.line,
+                tok.col,
+                "Use axes { axis { name '...'; values '...' } }.",
+            )
+            self._skip_statement()
+            return [], False
+        self._advance()  # '{'
+        axes: list[MatrixAxis] = []
+        seen_cf: set[str] = set()
+        ok = True
+        while True:
+            self._skip_newlines()
+            tok = self._peek()
+            if tok.kind == RBRACE:
+                self._advance()
+                break
+            if tok.kind == EOF:
+                self._add(
+                    PB_SYNTAX,
+                    "matrix axes",
+                    "Unterminated `axes` block.",
+                    tok.line,
+                    tok.col,
+                    "Add the missing '}'.",
+                )
+                return axes, False
+            if tok.kind == IDENT and tok.value == "axis":
+                axis_obj, axis_ok = self._parse_matrix_axis(seen_cf, allow_reserved_check=True)
+                if not axis_ok:
+                    ok = False
+                elif axis_obj is not None:
+                    axes.append(axis_obj)
+                continue
+            self._add(
+                PB_SYNTAX,
+                "matrix axes",
+                f"Unexpected '{tok.value or tok.kind}' in `axes` block.",
+                tok.line,
+                tok.col,
+                "Declare one or more axis { ... } blocks inside axes { ... }.",
+            )
+            self._skip_rest_of_block()
+            return axes, False
+        if not axes and ok:
+            self._add(
+                PB_MATRIX,
+                "matrix axes",
+                f"Matrix 'axes' block in stage '{parent_stage.name}' must declare at least one axis.",
+                axes_tok.line,
+                axes_tok.col,
+                "Add at least one axis { name '...'; values '...' }.",
+            )
+            ok = False
+        return axes, ok
+
+    def _parse_matrix_axis(
+        self,
+        seen_names_cf: set[str],
+        *,
+        allow_reserved_check: bool,
+    ) -> tuple[MatrixAxis | None, bool]:
+        axis_tok = self._advance()  # 'axis'
+        self._skip_newlines()
+        if self._peek().kind != LBRACE:
+            tok = self._peek()
+            self._add(
+                PB_SYNTAX,
+                "matrix axis",
+                "Expected '{' after 'axis'.",
+                tok.line,
+                tok.col,
+                "Use axis { name '...'; values '...' }.",
+            )
+            self._skip_statement()
+            return None, False
+        self._advance()  # '{'
+        axis_name: str | None = None
+        name_tok = None
+        values: list[str] | None = None
+        ok = True
+
+        while True:
+            self._skip_newlines()
+            tok = self._peek()
+            if tok.kind == RBRACE:
+                self._advance()
+                break
+            if tok.kind == EOF:
+                self._add(
+                    PB_SYNTAX,
+                    "matrix axis",
+                    "Unterminated `axis` block.",
+                    tok.line,
+                    tok.col,
+                    "Add the missing '}'.",
+                )
+                return None, False
+            if tok.kind != IDENT:
+                self._add(
+                    PB_SYNTAX,
+                    "matrix axis",
+                    f"Unexpected '{tok.value or tok.kind}' in `axis` block.",
+                    tok.line,
+                    tok.col,
+                    "Use name '...' and values '...' inside axis { ... }.",
+                )
+                self._skip_rest_of_block()
+                return None, False
+            directive = tok.value
+            if directive == "name":
+                if axis_name is not None or name_tok is not None:
+                    self._add(
+                        PB_SYNTAX,
+                        "matrix axis name",
+                        "Duplicate 'name' directive in `axis` block.",
+                        tok.line,
+                        tok.col,
+                        "Specify a single name per axis block.",
+                    )
+                    ok = False
+                    self._advance()
+                    self._skip_statement()
+                    continue
+                name_tok = self._advance()
+                has_paren = False
+                if self._peek().kind == LPAREN:
+                    has_paren = True
+                    self._advance()
+                val, val_ok = self._parse_matrix_literal_string(
+                    construct="matrix axis name",
+                    interp_msg="Matrix axis name uses Groovy interpolation",
+                    non_string_msg="Matrix axis name must be a literal string.",
+                )
+                if has_paren and self._peek().kind == RPAREN:
+                    self._advance()
+                if not val_ok or val is None:
+                    ok = False
+                    self._skip_statement_remainder()
+                    continue
+                if allow_reserved_check:
+                    if _MATRIX_AXIS_NAME_RE.fullmatch(val) is None:
+                        self._add(
+                            PB_MATRIX,
+                            "matrix axis name",
+                            f"Matrix axis name '{val}' is invalid; must match ^[A-Za-z_][A-Za-z0-9_]{{0,63}}$.",
+                            name_tok.line,
+                            name_tok.col,
+                            "Use a valid identifier-style axis name.",
+                        )
+                        ok = False
+                    elif val.upper().startswith(_MATRIX_RESERVED_PREFIXES):
+                        self._add(
+                            PB_MATRIX,
+                            "matrix axis name",
+                            f"Matrix axis name '{val}' uses a reserved prefix ({', '.join(_MATRIX_RESERVED_PREFIXES)}).",
+                            name_tok.line,
+                            name_tok.col,
+                            "Rename the axis to avoid reserved prefixes.",
+                        )
+                        ok = False
+                    elif val.lower() in _MATRIX_RESERVED_KEYWORDS:
+                        self._add(
+                            PB_MATRIX,
+                            "matrix axis name",
+                            f"Matrix axis name '{val}' is reserved and cannot be used as a matrix axis.",
+                            name_tok.line,
+                            name_tok.col,
+                            "Choose an axis name that is not a GitHub Actions reserved keyword.",
+                        )
+                        ok = False
+                    elif val.casefold() in seen_names_cf:
+                        self._add(
+                            PB_MATRIX,
+                            "matrix axis name",
+                            f"Duplicate matrix axis '{val}'.",
+                            name_tok.line,
+                            name_tok.col,
+                            "Use distinct axis names (case-insensitively).",
+                        )
+                        ok = False
+                    else:
+                        seen_names_cf.add(val.casefold())
+                else:
+                    if val in seen_names_cf:
+                        self._add(
+                            PB_MATRIX,
+                            "matrix exclude",
+                            f"Duplicate axis '{val}' in matrix exclude block.",
+                            name_tok.line,
+                            name_tok.col,
+                            "Specify each axis at most once per exclude block.",
+                        )
+                        ok = False
+                    else:
+                        seen_names_cf.add(val)
+                axis_name = val
+                self._skip_statement_remainder()
+            elif directive == "values":
+                if values is not None:
+                    self._add(
+                        PB_SYNTAX,
+                        "matrix axis values",
+                        "Duplicate 'values' directive in `axis` block.",
+                        tok.line,
+                        tok.col,
+                        "Combine all values in a single values directive.",
+                    )
+                    ok = False
+                    self._advance()
+                    self._skip_statement()
+                    continue
+                self._advance()
+                parsed_vals, vals_ok = self._parse_matrix_values_list()
+                values = parsed_vals
+                if not vals_ok:
+                    ok = False
+            elif directive == "notValues":
+                self._add(
+                    PB_MATRIX,
+                    "matrix notValues",
+                    "Matrix 'notValues' exclusions are not supported.",
+                    tok.line,
+                    tok.col,
+                    "Use explicit 'values' inside excludes { exclude { axis { ... } } }.",
+                )
+                ok = False
+                self._advance()
+                self._skip_statement()
+            else:
+                self._add(
+                    PB_SYNTAX,
+                    "matrix axis",
+                    f"Unknown directive '{directive}' in `axis` block.",
+                    tok.line,
+                    tok.col,
+                    "Use only name and values inside axis { ... }.",
+                )
+                ok = False
+                self._advance()
+                self._skip_statement()
+
+        if axis_name is None:
+            if name_tok is None:
+                self._add(
+                    PB_MATRIX,
+                    "matrix axis",
+                    "Matrix `axis` block is missing a 'name' directive.",
+                    axis_tok.line,
+                    axis_tok.col,
+                    "Add name '<AXIS>' inside axis { ... }.",
+                )
+            ok = False
+        if values is None or not values:
+            if values is None:
+                self._add(
+                    PB_MATRIX,
+                    "matrix axis",
+                    "Matrix `axis` block is missing a 'values' directive.",
+                    axis_tok.line,
+                    axis_tok.col,
+                    "Add values 'v1', 'v2' inside axis { ... }.",
+                )
+            ok = False
+        if not ok or axis_name is None or not values:
+            return None, False
+        return MatrixAxis(
+            name=axis_name,
+            values=tuple(values),
+            span=Span(axis_tok.line, axis_tok.col),
+        ), True
+
+    def _parse_matrix_values_list(self) -> tuple[list[str], bool]:
+        has_paren = False
+        if self._peek().kind == LPAREN:
+            has_paren = True
+            self._advance()
+            self._skip_newlines()
+        vals: list[str] = []
+        seen: set[str] = set()
+        ok = True
+        if has_paren and self._peek().kind == RPAREN:
+            tok = self._advance()
+            self._add(
+                PB_MATRIX,
+                "matrix axis values",
+                "Matrix axis 'values' must contain at least one literal string.",
+                tok.line,
+                tok.col,
+                "Provide one or more literal string values.",
+            )
+            self._skip_statement_remainder()
+            return [], False
+        while True:
+            val, val_ok = self._parse_matrix_literal_string(
+                construct="matrix axis value",
+                interp_msg="Matrix axis value uses Groovy interpolation",
+                non_string_msg="Matrix axis values must be non-empty literal strings.",
+            )
+            if not val_ok or val is None:
+                ok = False
+                if not has_paren:
+                    self._skip_statement_remainder()
+                    return vals, False
+            else:
+                if val in seen:
+                    tok = self._tokens[self._pos - 1]
+                    self._add(
+                        PB_MATRIX,
+                        "matrix axis value",
+                        f"Matrix axis contains duplicate value '{val}'.",
+                        tok.line,
+                        tok.col,
+                        "Remove duplicate values from the axis.",
+                    )
+                    ok = False
+                else:
+                    seen.add(val)
+                    vals.append(val)
+            if has_paren:
+                self._skip_newlines()
+            if self._peek().kind == COMMA:
+                self._advance()
+                self._skip_newlines()
+                continue
+            break
+        if has_paren:
+            self._skip_newlines()
+            if self._peek().kind == RPAREN:
+                self._advance()
+            else:
+                tok = self._peek()
+                self._add(
+                    PB_SYNTAX,
+                    "matrix axis values",
+                    "Expected ')' after matrix axis values.",
+                    tok.line,
+                    tok.col,
+                    "Close the parenthesized values list with ')'.",
+                )
+                ok = False
+        self._skip_statement_remainder()
+        return vals, ok
+
+    def _skip_statement_remainder(self) -> None:
+        while self._peek().kind not in (NEWLINE, SEMI, RBRACE, EOF):
+            self._advance()
+        if self._peek().kind == SEMI:
+            self._advance()
+
+    def _parse_matrix_excludes(
+        self, parent_stage: Stage, excludes_tok
+    ) -> tuple[list[MatrixExclude], bool]:
+        self._advance()  # 'excludes'
+        self._skip_newlines()
+        if self._peek().kind != LBRACE:
+            tok = self._peek()
+            self._add(
+                PB_SYNTAX,
+                "matrix excludes",
+                "Expected '{' after 'excludes'.",
+                tok.line,
+                tok.col,
+                "Use excludes { exclude { axis { ... } } }.",
+            )
+            self._skip_statement()
+            return [], False
+        self._advance()  # '{'
+        excludes: list[MatrixExclude] = []
+        ok = True
+        while True:
+            self._skip_newlines()
+            tok = self._peek()
+            if tok.kind == RBRACE:
+                self._advance()
+                break
+            if tok.kind == EOF:
+                self._add(
+                    PB_SYNTAX,
+                    "matrix excludes",
+                    "Unterminated `excludes` block.",
+                    tok.line,
+                    tok.col,
+                    "Add the missing '}'.",
+                )
+                return excludes, False
+            if tok.kind == IDENT and tok.value == "exclude":
+                exc_obj, exc_ok = self._parse_matrix_exclude()
+                if not exc_ok:
+                    ok = False
+                elif exc_obj is not None:
+                    excludes.append(exc_obj)
+                continue
+            self._add(
+                PB_SYNTAX,
+                "matrix excludes",
+                f"Unexpected '{tok.value or tok.kind}' in `excludes` block.",
+                tok.line,
+                tok.col,
+                "Use exclude { axis { ... } } inside excludes { ... }.",
+            )
+            self._skip_rest_of_block()
+            return excludes, False
+        return excludes, ok
+
+    def _parse_matrix_exclude(self) -> tuple[MatrixExclude | None, bool]:
+        exc_tok = self._advance()  # 'exclude'
+        self._skip_newlines()
+        if self._peek().kind != LBRACE:
+            tok = self._peek()
+            self._add(
+                PB_SYNTAX,
+                "matrix exclude",
+                "Expected '{' after 'exclude'.",
+                tok.line,
+                tok.col,
+                "Use exclude { axis { name '...'; values '...' } }.",
+            )
+            self._skip_statement()
+            return None, False
+        self._advance()  # '{'
+        clauses: list[tuple[str, tuple[str, ...]]] = []
+        seen_axes: set[str] = set()
+        ok = True
+        while True:
+            self._skip_newlines()
+            tok = self._peek()
+            if tok.kind == RBRACE:
+                self._advance()
+                break
+            if tok.kind == EOF:
+                self._add(
+                    PB_SYNTAX,
+                    "matrix exclude",
+                    "Unterminated `exclude` block.",
+                    tok.line,
+                    tok.col,
+                    "Add the missing '}'.",
+                )
+                return None, False
+            if tok.kind == IDENT and tok.value == "axis":
+                axis_obj, axis_ok = self._parse_matrix_axis(seen_axes, allow_reserved_check=False)
+                if not axis_ok:
+                    ok = False
+                elif axis_obj is not None:
+                    clauses.append((axis_obj.name, axis_obj.values))
+                continue
+            self._add(
+                PB_SYNTAX,
+                "matrix exclude",
+                f"Unexpected '{tok.value or tok.kind}' in `exclude` block.",
+                tok.line,
+                tok.col,
+                "Use axis { name '...'; values '...' } inside exclude { ... }.",
+            )
+            self._skip_rest_of_block()
+            return None, False
+        if not clauses and ok:
+            self._add(
+                PB_MATRIX,
+                "matrix exclude",
+                "Matrix `exclude` block must contain at least one axis clause.",
+                exc_tok.line,
+                exc_tok.col,
+                "Add one or more axis { name '...'; values '...' } clauses.",
+            )
+            ok = False
+        if not ok or not clauses:
+            return None, False
+        return MatrixExclude(clauses=tuple(clauses), span=Span(exc_tok.line, exc_tok.col)), True
+
+    def _parse_matrix_stages(
+        self, parent_stage: Stage, stages_tok
+    ) -> tuple[list[Stage], bool]:
+        self._advance()  # 'stages'
+        self._skip_newlines()
+        if self._peek().kind != LBRACE:
+            tok = self._peek()
+            self._add(
+                PB_SYNTAX,
+                "matrix stages",
+                "Expected '{' after 'stages'.",
+                tok.line,
+                tok.col,
+                "Use stages { stage('...') { steps { ... } } }.",
+            )
+            self._skip_statement()
+            return [], False
+        self._advance()  # '{'
+        inner_stages: list[Stage] = []
+        seen_names: set[str] = set()
+        ok = True
+        while True:
+            self._skip_newlines()
+            tok = self._peek()
+            if tok.kind == RBRACE:
+                self._advance()
+                break
+            if tok.kind == EOF:
+                self._add(
+                    PB_SYNTAX,
+                    "matrix stages",
+                    "Unterminated `stages` block in matrix.",
+                    tok.line,
+                    tok.col,
+                    "Add the missing '}'.",
+                )
+                return inner_stages, False
+            if tok.kind == IDENT and tok.value == "stage":
+                header = self._advance()
+                st = self._parse_matrix_inner_stage(parent_stage, header, seen_names)
+                if st is not None:
+                    inner_stages.append(st)
+                    if st.blocked:
+                        ok = False
+                else:
+                    ok = False
+                continue
+            self._add(
+                PB_SYNTAX,
+                "matrix stages",
+                f"Unexpected '{tok.value or tok.kind}' in matrix `stages` block.",
+                tok.line,
+                tok.col,
+                "Declare stage('...') { ... } blocks inside matrix.stages.",
+            )
+            self._skip_rest_of_block()
+            return inner_stages, False
+        if not inner_stages and ok:
+            self._add(
+                PB_MATRIX,
+                "matrix stages",
+                f"Matrix 'stages' block in stage '{parent_stage.name}' must contain at least one stage.",
+                stages_tok.line,
+                stages_tok.col,
+                "Add at least one stage('...') { steps { ... } } inside matrix.stages.",
+            )
+            ok = False
+        return inner_stages, ok
+
+    def _parse_matrix_inner_stage(
+        self,
+        parent_stage: Stage,
+        header,
+        seen_names: set[str],
+    ) -> Stage | None:
+        self._skip_newlines()
+        if self._peek().kind != LPAREN:
+            tok = self._peek()
+            self._add(
+                PB_SYNTAX,
+                "matrix inner stage",
+                "Expected '(' after 'stage' in matrix.stages.",
+                tok.line,
+                tok.col,
+                "Use stage('Name') { steps { ... } }.",
+            )
+            self._skip_statement()
+            return None
+        self._advance()  # '('
+        name_tok = self._peek()
+        stage_name: str | None = None
+        decoded = None
+        name_blocked = False
+        if name_tok.kind in STRING_KINDS:
+            self._advance()
+            decoded = decode_string(name_tok.value, name_tok.kind, name_tok.line, name_tok.col)
+            if decoded.has_interpolation:
+                interp = decoded.interpolations[0]
+                self._add(
+                    PB_INTERP,
+                    "Groovy interpolated stage name",
+                    f"Matrix inner stage name uses interpolation ('{interp.text}').",
+                    interp.line,
+                    interp.col,
+                    "Use a literal inner stage name.",
+                )
+                name_blocked = True
+            else:
+                stage_name = decoded.value
+                if stage_name is None or stage_name.strip() == "":
+                    self._add(
+                        PB_MATRIX,
+                        "matrix inner stage",
+                        f"Matrix inner stage name in '{parent_stage.name}' must not be empty.",
+                        name_tok.line,
+                        name_tok.col,
+                        "Use a non-empty literal string for every matrix inner stage name.",
+                    )
+                    name_blocked = True
+                elif stage_name in seen_names:
+                    self._add(
+                        PB_MATRIX,
+                        "matrix inner stage",
+                        f"Duplicate matrix inner stage '{stage_name}' in '{parent_stage.name}'.",
+                        name_tok.line,
+                        name_tok.col,
+                        "Give each inner stage in the same matrix block a unique name.",
+                    )
+                    name_blocked = True
+                else:
+                    seen_names.add(stage_name)
+        else:
+            self._add(
+                PB_SYNTAX,
+                "matrix inner stage",
+                "Matrix inner stage name must be a string literal.",
+                name_tok.line,
+                name_tok.col,
+                "Use stage('Name') { ... }.",
+            )
+            name_blocked = True
+            if name_tok.kind not in (RPAREN, RBRACE, EOF):
+                self._advance()
+        if self._peek().kind == RPAREN:
+            self._advance()
+        else:
+            tok = self._peek()
+            self._add(
+                PB_SYNTAX,
+                "matrix inner stage",
+                "Expected ')' after matrix inner stage name.",
+                tok.line,
+                tok.col,
+                "Use stage('Name') { ... }.",
+            )
+            self._skip_statement()
+            return None
+        self._skip_newlines()
+        if self._peek().kind != LBRACE:
+            tok = self._peek()
+            self._add(
+                PB_SYNTAX,
+                "matrix inner stage",
+                "Expected '{' to open matrix inner stage body.",
+                tok.line,
+                tok.col,
+                "Use stage('Name') { steps { ... } }.",
+            )
+            self._skip_statement()
+            return None
+
+        inner_stage = Stage(
+            name=stage_name or f"<unnamed@{header.line}>",
+            span=Span(header.line, header.col),
+            dollar_spans=decoded.dollar_spans if decoded is not None else (),
+            blocked=name_blocked,
+            parent_stage_name=parent_stage.name,
+        )
+        prev_stage = self._current_stage
+        self._current_stage = inner_stage
+        try:
+            self._parse_matrix_inner_stage_body(parent_stage, inner_stage)
+        finally:
+            self._current_stage = prev_stage
+        return inner_stage
+
+    def _parse_matrix_inner_stage_body(self, parent_stage: Stage, inner: Stage) -> None:
+        self._advance()  # '{'
+        saw_env = False
+        saw_steps = False
+        while True:
+            self._skip_newlines()
+            tok = self._peek()
+            if tok.kind == RBRACE:
+                inner.end_line = tok.line
+                self._advance()
+                return
+            if tok.kind == EOF:
+                self._add(
+                    PB_SYNTAX,
+                    "matrix inner stage",
+                    "Unterminated matrix inner stage block.",
+                    tok.line,
+                    tok.col,
+                    "Add the missing '}'.",
+                )
+                self._mark_stage_blocked(inner)
+                return
+            if tok.kind != IDENT:
+                self._add(
+                    PB_SYNTAX,
+                    "matrix inner stage",
+                    f"Unexpected '{tok.value or tok.kind}' in matrix inner stage body.",
+                    tok.line,
+                    tok.col,
+                    "Use supported inner stage sections only (environment, steps).",
+                )
+                self._mark_stage_blocked(inner)
+                self._skip_rest_of_block()
+                return
+
+            name = tok.value
+            if name == "agent":
+                self._add(
+                    PB_AGENT,
+                    "matrix inner agent",
+                    f"Matrix inner stage '{inner.name}' declares an agent; inner matrix stages "
+                    "cannot select runners independently.",
+                    tok.line,
+                    tok.col,
+                    "Move the agent directive to the enclosing matrix stage or pipeline level.",
+                )
+                self._mark_stage_blocked(inner)
+                self._advance()
+                self._skip_opaque_body()
+            elif name == "environment":
+                if saw_env:
+                    self._add(
+                        PB_SYNTAX,
+                        "environment section",
+                        f"Duplicate 'environment' section in matrix inner stage '{inner.name}'.",
+                        tok.line,
+                        tok.col,
+                        "Keep at most one environment section per inner stage.",
+                    )
+                    self._mark_stage_blocked(inner)
+                    self._advance()
+                    self._skip_opaque_body()
+                else:
+                    saw_env = True
+                    self._advance()
+                    self._parse_env_block(
+                        inner.env,
+                        context=f"matrix inner stage '{inner.name}' environment",
+                        scope=inner,
+                    )
+            elif name == "steps":
+                if saw_steps:
+                    self._add(
+                        PB_SYNTAX,
+                        "steps section",
+                        f"Duplicate 'steps' section in matrix inner stage '{inner.name}'.",
+                        tok.line,
+                        tok.col,
+                        "Keep a single steps section per inner stage.",
+                    )
+                    self._mark_stage_blocked(inner)
+                    self._advance()
+                    self._skip_opaque_body()
+                else:
+                    saw_steps = True
+                    self._advance()
+                    self._parse_steps(inner)
+            elif name == "parallel":
+                self._advance()
+                self._add(
+                    PB_PARALLEL,
+                    "nested parallel execution",
+                    f"Matrix inner stage '{inner.name}' in stage '{parent_stage.name}' "
+                    "contains nested parallel branches, which are not supported.",
+                    tok.line,
+                    tok.col,
+                    "Move parallel execution to a top-level stage.",
+                )
+                self._mark_stage_blocked(inner)
+                self._diagnose_parallel_block()
+                self._diagnose_stage_sections(inner.name)
+                return
+            elif name == "matrix":
+                self._advance()
+                self._add(
+                    PB_MATRIX,
+                    "nested matrix execution",
+                    f"Matrix inner stage '{inner.name}' in stage '{parent_stage.name}' "
+                    "contains a nested matrix, which is not supported.",
+                    tok.line,
+                    tok.col,
+                    "Move matrix execution to a top-level stage.",
+                )
+                self._mark_stage_blocked(inner)
+                self._diagnose_matrix_block()
+                self._diagnose_stage_sections(inner.name)
+                return
+            elif name == "stages":
+                self._advance()
+                self._add(
+                    PB_SYNTAX,
+                    "nested stages",
+                    f"Matrix inner stage '{inner.name}' in stage '{parent_stage.name}' "
+                    "contains nested stages, which are not supported.",
+                    tok.line,
+                    tok.col,
+                    "Flatten nested stages into sequential steps.",
+                )
+                self._mark_stage_blocked(inner)
+                self._diagnose_stages_block()
+                self._diagnose_stage_sections(inner.name)
+                return
+            elif name in ("when", "input", "post", "options", "tools", "failFast"):
+                code_map = {
+                    "when": PB_WHEN,
+                    "input": PB_INPUT,
+                    "post": PB_POST,
+                    "options": PB_SYNTAX,
+                    "tools": PB_TOOLS,
+                    "failFast": PB_SYNTAX,
+                }
+                self._add(
+                    code_map[name],
+                    f"matrix inner {name}",
+                    f"Matrix inner stage '{inner.name}' contains unsupported '{name}' directive.",
+                    tok.line,
+                    tok.col,
+                    "Migrate this directive manually or move failFast to the enclosing matrix stage.",
+                )
+                self._mark_stage_blocked(inner)
+                self._advance()
+                self._skip_step_tail()
+            else:
+                self._add(
+                    PB_SYNTAX,
+                    "matrix inner stage section",
+                    f"Unknown section '{name}' in matrix inner stage '{inner.name}'.",
+                    tok.line,
+                    tok.col,
+                    "Use only environment and steps inside matrix inner stages.",
+                )
+                self._mark_stage_blocked(inner)
+                self._advance()
+                self._skip_step_tail()
+
+            if inner.blocked:
+                self._scope.append(f"stage '{parent_stage.name}'")
+                self._scope.append(f"matrix inner stage '{inner.name}'")
+                try:
+                    self._diagnose_stage_sections(inner.name)
                 finally:
                     self._scope.pop()
                     self._scope.pop()
