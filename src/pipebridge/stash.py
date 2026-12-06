@@ -272,6 +272,19 @@ def validate_graph_stashes(pipeline: Pipeline | None, job_graph: JobGraph) -> li
                         in_stage.add(step.text)
                     elif step.kind == "unstash":
                         producer = active.get(step.text)
+                        if (
+                            producer is not None
+                            and producer[0].kind == "matrix"
+                            and producer[0].id != job.id
+                        ):
+                            finding(
+                                PB_STASH_AMBIGUOUS,
+                                f"stash '{step.text}' is produced inside matrix stage '{producer[0].name}' across multiple cells and cannot be unambiguously unstashed by downstream job '{job.id}'.",
+                                stage,
+                                step,
+                            )
+                            changed = True
+                            break
                         valid = step.text in earlier or step.text in in_stage
                         valid = valid or (producer is not None and producer[0].id in ancestors[job.id])
                         if not valid:

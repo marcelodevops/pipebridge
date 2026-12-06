@@ -198,7 +198,9 @@ def models_implicit_checkout(pipeline: Pipeline) -> bool:
     if pipeline.blocked or not pipeline.stages:
         return False
     return any(
-        stage.steps or any(branch.steps for branch in stage.branches)
+        stage.steps
+        or any(branch.steps for branch in stage.branches)
+        or (stage.matrix is not None and any(st.steps for st in stage.matrix.stages))
         for stage in pipeline.stages
     )
 
@@ -291,34 +293,38 @@ def _standard_assumptions(pipeline: Pipeline, job_graph: JobGraph | None = None)
             )
         )
     for stage in pipeline.stages:
-        for branch in stage.branches:
-            if branch.has_agent_any:
-                span = branch.agent_span or branch.span
+        sub_agents: list[tuple[Stage, str]] = [
+            (branch, f"Parallel branch '{branch.name}' in stage '{stage.name}'")
+            for branch in stage.branches
+        ]
+        if stage.is_matrix and (stage.has_agent_any or stage.agent_label is not None):
+            sub_agents.append((stage, f"Matrix stage '{stage.name}'"))
+        for target, desc in sub_agents:
+            if target.has_agent_any:
+                span = target.agent_span or target.span
                 out.append(
                     Finding(
                         code=PB_ASSUME_RUNNER,
                         severity="info",
                         construct="agent any",
                         message=(
-                            f"Parallel branch '{branch.name}' in stage '{stage.name}' "
-                            "uses 'agent any', which assumes the 'ubuntu-latest' runner."
+                            f"{desc} uses 'agent any', which assumes the 'ubuntu-latest' runner."
                         ),
                         line=span.line,
                         col=span.col,
-                        suggestion="Verify the runner image provides every tool the branch commands need.",
+                        suggestion="Verify the runner image provides every tool the commands need.",
                     )
                 )
-            if branch.agent_label is not None:
-                span = branch.agent_label_span or branch.span
-                label = branch.agent_label
+            if target.agent_label is not None:
+                span = target.agent_label_span or target.span
+                label = target.agent_label
                 out.append(
                     Finding(
                         code=PB_ASSUME_RUNNER_LABEL,
                         severity="info",
                         construct="agent label",
                         message=(
-                            f"Jenkins agent label '{label}' on parallel branch "
-                            f"'{branch.name}' in stage '{stage.name}' was mapped to "
+                            f"Jenkins agent label '{label}' on {desc[0].lower()}{desc[1:]} was mapped to "
                             f"runs-on: [self-hosted, {label}]. This assumes a "
                             f"self-hosted GitHub Actions runner with label '{label}' "
                             "exists and provides the required OS, tools, and workspace behavior."
@@ -340,6 +346,9 @@ def _iter_stages_for_scan(pipeline: Pipeline) -> list[tuple[Stage, str]]:
         items.append((stage, f"stage '{stage.name}' environment"))
         for branch in stage.branches:
             items.append((branch, f"parallel branch '{branch.name}' environment"))
+        if stage.matrix is not None:
+            for inner in stage.matrix.stages:
+                items.append((inner, f"matrix inner stage '{inner.name}' environment"))
     return items
 
 
