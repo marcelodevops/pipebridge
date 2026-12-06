@@ -553,7 +553,9 @@ def _generate_steps(
 
 def _parent_stage_for_branch(pipeline: Pipeline, branch: Stage) -> Stage | None:
     for stage in pipeline.stages:
-        if branch in stage.branches:
+        if branch in stage.branches or (
+            stage.matrix is not None and branch in stage.matrix.stages
+        ):
             return stage
     return None
 
@@ -565,6 +567,14 @@ def _next_stage_in_pipeline(pipeline: Pipeline, stage: Stage) -> Stage | None:
         for b_idx, branch in enumerate(cand.branches):
             if branch is stage:
                 return cand.branches[b_idx + 1] if b_idx + 1 < len(cand.branches) else None
+        if cand.matrix is not None:
+            for m_idx, inner in enumerate(cand.matrix.stages):
+                if inner is stage:
+                    return (
+                        cand.matrix.stages[m_idx + 1]
+                        if m_idx + 1 < len(cand.matrix.stages)
+                        else None
+                    )
     return None
 
 

@@ -40,9 +40,11 @@ from .model import (
     STATUS_PENDING,
     STATUS_RESOLVED,
     STATUS_UNSUPPORTED,
+    CredentialBinding,
     CredentialInventory,
     Pipeline,
     Span,
+    find_stage_for_binding,
 )
 
 _VARIABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
@@ -293,7 +295,7 @@ def resolve_credentials(
     }
     colliding = _colliding_ids(credential_map)
     resolved: list = []
-    stages_to_block: list[str] = []
+    unresolved_entries: list[CredentialBinding] = []
 
     for entry in list(inventory.entries):
         if entry.status != STATUS_PENDING:
@@ -302,21 +304,16 @@ def resolve_credentials(
         if finding is not None:
             findings.append(finding)
         if updated.status != STATUS_RESOLVED:
-            stages_to_block.append(updated.stage_name)
+            unresolved_entries.append(updated)
         else:
             resolved.append(updated)
 
-    if pipeline is not None and stages_to_block:
-        blocked_names = set(stages_to_block)
-        for stage in pipeline.stages:
-            if stage.name in blocked_names:
-                stage.blocked = True
-                stage.steps.clear()
-            for branch in stage.branches:
-                branch_key = f"{stage.name} / {branch.name}"
-                if branch.name in blocked_names or branch_key in blocked_names:
-                    branch.blocked = True
-                    branch.steps.clear()
+    if pipeline is not None and unresolved_entries:
+        for entry in unresolved_entries:
+            target = find_stage_for_binding(pipeline, entry)
+            if target is not None:
+                target.blocked = True
+                target.steps.clear()
 
     if resolved:
         anchor = resolved[0]

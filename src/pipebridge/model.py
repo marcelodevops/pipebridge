@@ -194,6 +194,7 @@ class Stage:
     # (offset_in_name, line, col) of literal '$' characters in the name.
     dollar_spans: tuple[tuple[int, int, int], ...] = ()
     end_line: int | None = None
+    end_col: int | None = None
     is_parallel: bool = False
     branches: list[Stage] = field(default_factory=list)
     is_matrix: bool = False
@@ -270,6 +271,57 @@ def _allocate_job_id(base_slug: str, used_ids: set[str]) -> str:
             used_ids.add(candidate)
             return candidate
         counter += 1
+
+
+def find_stage_for_binding(
+    pipeline: Pipeline | None,
+    entry: CredentialBinding,
+) -> Stage | None:
+    """Resolve the exact Stage owning ``entry`` using full (line, col) span containment."""
+    if pipeline is None:
+        return None
+    entry_line = entry.span.line
+    entry_col = entry.span.col
+    if entry.call_chain:
+        root = entry.call_chain[0]
+        at_idx = root.rfind("@")
+        if at_idx != -1:
+            loc = root[at_idx + 1 :]
+            if ":" in loc:
+                line_str, col_str = loc.split(":", 1)
+                if line_str.isdigit():
+                    entry_line = int(line_str)
+                if col_str.isdigit():
+                    entry_col = int(col_str)
+            elif loc.isdigit():
+                entry_line = int(loc)
+                entry_col = 0
+    entry_pos = (entry_line, entry_col)
+    chosen: Stage | None = None
+    for stage in pipeline.stages:
+        matrix_stages = stage.matrix.stages if stage.matrix is not None else ()
+        candidates = [stage, *stage.branches, *matrix_stages]
+        for cand in candidates:
+            qualified = (
+                f"{cand.parent_stage_name} / {cand.name}"
+                if cand.parent_stage_name is not None
+                else cand.name
+            )
+            if cand.name != entry.stage_name and qualified != entry.stage_name:
+                continue
+            start_pos = (cand.span.line, cand.span.col)
+            if start_pos > entry_pos:
+                continue
+            if cand.end_line is not None:
+                end_pos = (
+                    cand.end_line,
+                    cand.end_col if cand.end_col is not None else 10**9,
+                )
+                if entry_pos > end_pos:
+                    continue
+            if chosen is None or start_pos > (chosen.span.line, chosen.span.col):
+                chosen = cand
+    return chosen
 
 
 def _pipeline_runs_on(pipeline: Pipeline | None) -> str | list[str]:
@@ -385,6 +437,29 @@ def build_job_graph(pipeline: Pipeline | None) -> JobGraph:
                 jobs.append(node)
                 branch_ids.append(job_id)
             frontier = branch_ids
+        elif stage.is_matrix:
+            flush_sequential()
+            job_id = _allocate_job_id(slugify_job_id(stage.name), used_ids)
+            inner_stages = list(stage.matrix.stages) if stage.matrix is not None else []
+            matrix_blocked = (
+                pipeline.blocked
+                or stage.blocked
+                or stage.matrix is None
+                or any(s.blocked for s in inner_stages)
+            )
+            node = JobNode(
+                id=job_id,
+                name=stage.name,
+                kind="matrix",
+                needs=list(frontier),
+                runs_on=_branch_runs_on(stage, pipeline),
+                env=_merge_env_vars(pipeline.env, stage.env),
+                stages=inner_stages,
+                matrix=stage.matrix,
+                blocked=matrix_blocked,
+            )
+            jobs.append(node)
+            frontier = [job_id]
         else:
             seq_buffer.append(stage)
 
