@@ -396,3 +396,54 @@ class TestNegativeFixturesContractsAndOverwrite:
         )
         assert "strategy:" not in par_wf
         assert "strategy.job-index" not in par_wf
+
+    def test_validator_lint_workflow_rejects_nonzero_exit_with_empty_stdout(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import importlib.util
+
+        script_path = REPO_ROOT / "scripts" / "validate-parallel-matrix-examples.py"
+        spec = importlib.util.spec_from_file_location("validate_matrix_examples", script_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        wf = tmp_path / "workflow.yml"
+        wf.write_text("jobs: {}\n", encoding="utf-8")
+        monkeypatch.setattr(mod.shutil, "which", lambda _name: "/usr/bin/actionlint")
+
+        # Nonzero exit with empty stdout and stderr error must fail
+        monkeypatch.setattr(
+            mod.subprocess,
+            "run",
+            lambda *a, **kw: subprocess.CompletedProcess(
+                args=a[0], returncode=1, stdout="", stderr="operational error"
+            ),
+        )
+        with pytest.raises(SystemExit, match="FAILED"):
+            mod._lint_workflow("neg", wf, allow_if_false=True)
+
+        # Unexpected operational exit code (e.g. 2) must fail even with diagnostic JSON
+        monkeypatch.setattr(
+            mod.subprocess,
+            "run",
+            lambda *a, **kw: subprocess.CompletedProcess(
+                args=a[0],
+                returncode=2,
+                stdout='[{"kind": "if-cond", "message": "constant expression \\"false\\" in condition"}]',
+                stderr="",
+            ),
+        )
+        with pytest.raises(SystemExit, match="FAILED"):
+            mod._lint_workflow("neg", wf, allow_if_false=True)
+
+        # Empty JSON list on exit 1 must also fail
+        monkeypatch.setattr(
+            mod.subprocess,
+            "run",
+            lambda *a, **kw: subprocess.CompletedProcess(
+                args=a[0], returncode=1, stdout="[]", stderr=""
+            ),
+        )
+        with pytest.raises(SystemExit, match="FAILED"):
+            mod._lint_workflow("neg", wf, allow_if_false=True)

@@ -108,16 +108,27 @@ def _lint_workflow(name: str, wf_path: Path, *, allow_if_false: bool = False) ->
     )
     if proc.returncode == 0:
         return
+    if proc.returncode != 1 or not proc.stdout.strip():
+        raise SystemExit(
+            f"FAILED (actionlint {name}): exit code {proc.returncode}: "
+            f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
+        )
     try:
-        items = json.loads(proc.stdout or "[]")
+        items = json.loads(proc.stdout)
     except json.JSONDecodeError as exc:
-        raise SystemExit(f"FAILED (actionlint {name}): {proc.stdout}\n{proc.stderr}") from exc
+        raise SystemExit(
+            f"FAILED (actionlint {name}): invalid JSON output: {proc.stdout!r}\n{proc.stderr}"
+        ) from exc
+    if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
+        raise SystemExit(
+            f"FAILED (actionlint {name}): expected non-empty diagnostic list, got {items!r}"
+        )
     disallowed = [
         item
         for item in items
         if not (
             item.get("kind") == "if-cond"
-            and 'constant expression "false" in condition' in item.get("message", "")
+            and 'constant expression "false" in condition' in str(item.get("message", ""))
         )
         and item.get("kind") != "shellcheck"
     ]
