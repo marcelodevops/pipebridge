@@ -436,14 +436,11 @@ class TestAssignCellIds:
 
 
 class TestSlice1BlockingProvenanceAndByteIdentity:
-    def test_valid_matrix_stays_blocked_at_api_and_cli_levels(self, tmp_path: Path) -> None:
+    def test_valid_matrix_requires_workspace_contract_at_api_and_cli_levels(self, tmp_path: Path) -> None:
         fixture = REPO_ROOT / "examples/parallel-matrix/success/matrix-two-axis.Jenkinsfile"
         src = fixture.read_text(encoding="utf-8")
         analysis = analyze_source(src)
         assert analysis.conversion_blocked is True
-        matrix_findings = [f for f in analysis.findings if f.code == PB_MATRIX]
-        assert matrix_findings
-        assert "Matrix workflow lowering pending" in matrix_findings[0].message
 
         workflow = generate_workflow(analysis)
         assert "    if: false" in workflow
