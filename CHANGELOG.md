@@ -12,9 +12,12 @@ postlude helpers, declarative `parallel` execution graph with
 `--workspace-contract`, cross-job `stash`/`unstash` artifact archives, and
 read-only Jenkins credential discovery.**
 
-Not yet published: no `v0.6.0` tag, GitHub release, or release asset exists.
-Published `v0.1.0`, `v0.2.0`, `v0.2.1`, and `v0.3.0` assets remain unchanged
-(and `v0.4.0` / `v0.5.0` were unpublished preparation versions). Live
+Published as a GitHub alpha prerelease at
+<https://github.com/marcelodevops/pipebridge/releases/tag/v0.6.0>;
+post-publication verification is recorded in
+[`docs/release-verification-v0.6.0.md`](docs/release-verification-v0.6.0.md).
+Older `v0.1.0`, `v0.2.0`, `v0.2.1`, and `v0.3.0` assets remain unchanged
+(and `v0.4.0` / `v0.5.0` were unpublished preparation milestones). Live
 disposable Jenkins `2.541.3-lts-jdk17` credential discovery validation is
 recorded in
 [`docs/jenkins-credential-discovery-live-validation.md`](docs/jenkins-credential-discovery-live-validation.md).

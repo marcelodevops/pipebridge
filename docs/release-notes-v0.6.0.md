@@ -1,12 +1,11 @@
 # Release notes — pipebridge v0.6.0 (ALPHA)
 
-> **Status: release preparation, not published.** These notes describe a
-> prepared alpha release candidate. No `v0.6.0` tag, GitHub release, or
-> release asset exists yet; the published `v0.3.0` release, tag, and assets
-> remain the latest published release. Final publication SHA-256 hashes will be
-> recorded only after building from the eventual tagged commit.
+> **Status: published alpha prerelease.** Published at
+> <https://github.com/marcelodevops/pipebridge/releases/tag/v0.6.0>
+> (`v0.6.0` tag on `6c52160e1e2b801e1a1774321997f0f835dac899`,
+> verification in [`release-verification-v0.6.0.md`](release-verification-v0.6.0.md)).
 >
-> **Version choice:** The latest published GitHub release is `v0.3.0`.
+> **Version choice:** At version selection, the latest published GitHub release was `v0.3.0`.
 > Versions `0.4.0` and `0.5.0` were prepared on `main` (PRs #24 and #30) but
 > were never tagged or published. `0.6.0` is chosen as the next monotonic
 > minor version so it does not collide with or downgrade past existing `0.4.0`
