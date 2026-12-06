@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 
 from . import __version__
 from .model import (
@@ -132,26 +133,51 @@ def _jobs_section(analysis, conversion_blocked: bool) -> list[dict]:
     )
     out: list[dict] = []
     for job in job_graph.jobs:
-        out.append(
-            {
-                "id": job.id,
-                "name": job.name,
-                "kind": job.kind,
-                "needs": list(job.needs),
-                "runs_on": list(job.runs_on)
-                if isinstance(job.runs_on, list)
-                else job.runs_on,
-                "blocked": bool(job.blocked or conversion_blocked),
-                "stages": [stage.name for stage in job.stages],
-                "stashes_produced": list(job.stashes_produced),
-                "stashes_consumed": list(job.stashes_consumed),
-                "artifact_stashes": [
-                    {"name": step.text, "kind": step.kind, "artifact_name": step.artifact_name}
-                    for stage in job.stages if not stage.blocked
-                    for step in stage.steps if step.artifact_name is not None
-                ],
-            }
-        )
+        entry = {
+            "id": job.id,
+            "name": job.name,
+            "kind": job.kind,
+            "needs": list(job.needs),
+            "runs_on": list(job.runs_on)
+            if isinstance(job.runs_on, list)
+            else job.runs_on,
+            "blocked": bool(job.blocked or conversion_blocked),
+            "stages": [stage.name for stage in job.stages],
+            "stashes_produced": list(job.stashes_produced),
+            "stashes_consumed": list(job.stashes_consumed),
+            "artifact_stashes": [
+                {"name": step.text, "kind": step.kind, "artifact_name": step.artifact_name}
+                for stage in job.stages if not stage.blocked
+                for step in stage.steps if step.artifact_name is not None
+            ],
+        }
+        if job.kind == "matrix":
+            if job.matrix is not None:
+                entry["cell_count"] = len(job.matrix.cells)
+                entry["matrix_cells"] = [
+                    {
+                        "cell_id": cell.cell_id,
+                        "coordinates": dict(cell.coordinates),
+                    }
+                    for cell in job.matrix.cells
+                ]
+                entry["matrix_summary"] = {
+                    "axes": [
+                        {"name": axis.name, "values": list(axis.values)}
+                        for axis in job.matrix.axes
+                    ],
+                    "excludes": [
+                        {axis_name: list(vals) for axis_name, vals in exc.clauses}
+                        for exc in job.matrix.excludes
+                    ],
+                    "fail_fast": bool(job.matrix.fail_fast),
+                    "raw_cell_count": job.matrix.raw_cell_count,
+                }
+            else:
+                entry["cell_count"] = None
+                entry["matrix_cells"] = []
+                entry["matrix_summary"] = None
+        out.append(entry)
     return out
 
 
@@ -368,16 +394,99 @@ def _markdown_workspace_contract(workspace_contract: dict, jobs: list[dict]) -> 
     return lines
 
 
+def _markdown_matrix_jobs(jobs: list[dict]) -> list[str]:
+    matrix_jobs = [job for job in jobs if job.get("kind") == "matrix"]
+    if not matrix_jobs:
+        return []
+    lines: list[str] = ["## Matrix strategy", ""]
+    for job in matrix_jobs:
+        jid = _md_cell(job.get("id"))
+        jname = _md_cell(job.get("name"))
+        summary = job.get("matrix_summary")
+        if summary is None:
+            lines.append(
+                f"### {jid} ({jname}) — expansion unavailable"
+            )
+            lines.append("")
+            lines.append(
+                "Matrix expansion is unavailable because matrix parsing or expansion limits failed (see Blockers)."
+            )
+            lines.append("")
+            continue
+
+        cell_count = job.get("cell_count")
+        raw_count = summary.get("raw_cell_count")
+        fail_fast_str = "true" if summary.get("fail_fast") else "false"
+        status_note = (
+            f"valid expansion ({cell_count} cell(s) from {raw_count} raw), execution blocked by findings"
+            if job.get("blocked")
+            else f"enabled ({cell_count} cell(s) from {raw_count} raw)"
+        )
+        axes_parts = []
+        for axis in summary.get("axes") or []:
+            vals_str = ", ".join(_md_cell(v) for v in axis.get("values") or [])
+            axes_parts.append(f"{_md_cell(axis.get('name'))}: [{vals_str}]")
+        excludes = summary.get("excludes") or []
+        if excludes:
+            excl_parts = []
+            for exc in excludes:
+                clause_str = " & ".join(
+                    f"{_md_cell(k)} in [{', '.join(_md_cell(v) for v in vs)}]"
+                    for k, vs in exc.items()
+                )
+                excl_parts.append(f"({clause_str})")
+            excl_str = "; ".join(excl_parts)
+        else:
+            excl_str = "None"
+
+        lines.extend(
+            [
+                f"### {jid} ({jname})",
+                "",
+                "| Property | Value |",
+                "| --- | --- |",
+                f"| Status | {status_note} |",
+                f"| Fail-fast (`strategy.fail-fast`) | `{fail_fast_str}` |",
+                f"| Surviving cells | `{cell_count}` (of `{raw_count}` raw) |",
+                f"| Axes | {'; '.join(axes_parts) if axes_parts else '—'} |",
+                f"| Exclusions | {excl_str} |",
+                "",
+            ]
+        )
+        cells = job.get("matrix_cells") or []
+        if cells:
+            lines.extend(
+                [
+                    "| Cell ID | Coordinates |",
+                    "| --- | --- |",
+                ]
+            )
+            for cell in cells:
+                coord_str = ", ".join(
+                    f"{_md_cell(k)}={_md_cell(v)}"
+                    for k, v in (cell.get("coordinates") or {}).items()
+                )
+                lines.append(f"| {_md_cell(cell.get('cell_id'))} | {coord_str} |")
+            lines.append("")
+    return lines
+
+
 def _md_cell(value: str | None, quote: bool = True) -> str:
     if not value:
         return "—"
-    text = (
-        value.replace("\\", "\\\\")
+    cleaned = value.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    if quote:
+        safe = cleaned.replace("|", "\\|")
+        max_ticks = max((len(r) for r in re.findall(r"`+", safe)), default=0)
+        fence = "`" * (max_ticks + 1)
+        if safe.startswith("`") or safe.endswith("`"):
+            return f"{fence} {safe} {fence}"
+        return f"{fence}{safe}{fence}"
+    return (
+        cleaned.replace("\\", "\\\\")
         .replace("|", "\\|")
         .replace("`", "\\`")
-        .replace("\n", " ")
     )
-    return f"`{text}`" if quote else text
 
 
 def _finding_dict(f) -> dict:
@@ -476,6 +585,10 @@ def render_markdown_report(report: dict) -> str:
     )
     if ws_lines:
         lines.extend(ws_lines)
+
+    matrix_lines = _markdown_matrix_jobs(report.get("jobs") or [])
+    if matrix_lines:
+        lines.extend(matrix_lines)
 
     findings = report["findings"]
     for title, severity in (("Blockers", "blocker"), ("Warnings", "warning"), ("Assumptions", "info")):
