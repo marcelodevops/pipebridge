@@ -4,6 +4,50 @@ All notable changes to pipebridge are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] — Alpha (2026-12-06)
+
+**Bounded declarative `matrix` translation, expansion limits, explicit
+`failFast` support, per-cell stash isolation, upstream artifact fan-out, and
+live GitHub Actions validation.**
+
+Preparation milestone on `main` (not yet tagged or published; release notes in
+[`docs/release-notes-v0.7.0.md`](docs/release-notes-v0.7.0.md), live GitHub
+Actions runtime validation in
+[`docs/matrix-live-validation-results.md`](docs/matrix-live-validation-results.md)).
+Published [`v0.6.0`](https://github.com/marcelodevops/pipebridge/releases/tag/v0.6.0)
+and older assets remain unchanged.
+
+### Added
+
+- Bounded declarative `matrix { axes { ... } excludes { ... } stages { ... } }`
+  parsing, validation, and GitHub Actions `strategy.matrix` lowering (PRs
+  [#49](https://github.com/marcelodevops/pipebridge/pull/49)–[#53](https://github.com/marcelodevops/pipebridge/pull/53)).
+- Literal `axis { name '...'; values ... }` and `excludes { exclude { axis { name '...'; values ... } } }`
+  with quoted string axis names/values (preserving `"true"`, `"null"`, `"3.10"`
+  as strings), deterministic expansion limits (`4096` raw / `1–256` surviving
+  cells via `PB-MATRIX-LIMIT`), and case-insensitive axis/env/credential
+  collision checks (`PB-MATRIX`).
+- Explicit `strategy.fail-fast` (`false` by default or `true` when `failFast true`
+  is set on the matrix stage; `failFast true` on `parallel` stages remains
+  blocked with `PB-PARALLEL-FAILFAST`), with `max-parallel` omitted.
+- Strict `--workspace-contract` gating (`PB-WORKSPACE-TRANSFER` /
+  `PB-ASSUME-WORKSPACE-ISOLATION`), per-cell `strategy.job-index`
+  `PIPEBRIDGE_STASH_ROOT` isolation, upstream non-matrix `stash` -> `matrix`
+  `unstash` artifact fan-out, and same-cell local `stash`/`unstash`.
+- Matrix reporting in `migration-report.md` and `migration-report.json`
+  (`cell_count`, expanded `matrix_cells`, and matrix failure details).
+- Promoted matrix examples (`examples/parallel-matrix/`), repeatable validator
+  (`scripts/validate-parallel-matrix-examples.py`), and manual-dispatch live
+  validation workflows (`.github/workflows/matrix-live-*.yml`) executed on
+  PR #54's merge commit (`85498fc3bfdc31a03c1daadf8e10821d0f0599e2`).
+
+### Explicit Limitations Retained
+
+- Dynamic/interpolated axes, `notValues`, nested `parallel`/`matrix`,
+  inner-stage `agent`s, non-string credential bindings (`PB-CRED`),
+  matrix-produced cross-job stash consumers (`PB-STASH-AMBIGUOUS`), and
+  omitted `max-parallel` remain unsupported/blocked as documented.
+
 ## [0.6.0] — Alpha (2026-12-05)
 
 **Includes all changes since the published `v0.3.0` release: literal `string`

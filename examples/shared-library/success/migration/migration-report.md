@@ -1,8 +1,8 @@
 # Migration report
 
 - **Source:** `examples/shared-library/success/Jenkinsfile` (sha256 `623adc9f56a9df89076ea261ace58d088ed3fcdeb2c04795bdd097a6328dc85a`)
-- **Tool:** pipebridge 0.6.0
-- **Generated:** 2026-12-05T23:15:22Z
+- **Tool:** pipebridge 0.7.0
+- **Generated:** 2026-12-06T23:24:58Z
 - **Result:** converted without blockers (review assumptions below)
 - **Exit code:** 0
 
@@ -99,7 +99,7 @@ None.
 - The generated workflow triggers on workflow_dispatch only.
 - **Next action:** Add push/pull_request/schedule triggers deliberately after review.
 
-### PB-ASSUME-CREDENTIALS — credential setup acknowledgement (/Users/mac/ops/repos/pipebridge/.worktrees/release-v0.6.0/examples/shared-library/success/build-lib/vars/publish.groovy, line 3, col 5)
+### PB-ASSUME-CREDENTIALS — credential setup acknowledgement (/Users/mac/ops/repos/pipebridge/.worktrees/release-v0.7.0/examples/shared-library/success/build-lib/vars/publish.groovy, line 3, col 5)
 
 - The user acknowledged that every secret named in the credential checklist exists in the target repository. pipebridge did not verify that and never reads secret values.
 - **Call chain:** `examples/shared-library/success/Jenkinsfile:publish@7:17`
