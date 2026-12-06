@@ -130,6 +130,64 @@ class TestMatrixYamlLoweringAndExclusions:
             "OS": "${{ matrix.OS }}",
         }
 
+    def test_scalar_looking_axis_names_quoted_in_matrix_excludes_and_env(
+        self, tmp_path: Path
+    ) -> None:
+        src = """pipeline {
+    agent any
+    stages {
+        stage('ScalarKeys') {
+            matrix {
+                axes {
+                    axis { name 'null'; values 'a', 'b' }
+                    axis { name 'true'; values 'x', 'y' }
+                    axis { name 'on'; values '1', '2' }
+                }
+                excludes {
+                    exclude {
+                        axis { name 'null'; values 'b' }
+                        axis { name 'on'; values '2' }
+                    }
+                }
+                stages {
+                    stage('Run') {
+                        steps { sh 'echo ok' }
+                    }
+                }
+            }
+        }
+    }
+}
+"""
+        contract = WorkspaceContract(
+            schema_version=1,
+            isolated_jobs_acknowledged=True,
+            jobs={"scalarkeys": JobStashContract()},
+        )
+        analysis = analyze_source(src, workspace_contract=contract)
+        assert analysis.conversion_ready is True
+        wf = generate_workflow(analysis, output_dir=tmp_path)
+        _assert_actionlint(wf, tmp_path)
+
+        parsed = yaml.safe_load(wf)
+        job = parsed["jobs"]["scalarkeys"]
+        mat = job["strategy"]["matrix"]
+        assert all(isinstance(k, str) for k in mat.keys())
+        assert mat["null"] == ["a", "b"]
+        assert mat["true"] == ["x", "y"]
+        assert mat["on"] == ["1", "2"]
+        assert mat["exclude"] == [{"null": "b", "on": "2"}]
+        assert all(isinstance(k, str) for ex in mat["exclude"] for k in ex.keys())
+        assert job["env"] == {
+            "null": "${{ matrix.null }}",
+            "true": "${{ matrix.true }}",
+            "on": "${{ matrix.on }}",
+        }
+        assert all(isinstance(k, str) for k in job["env"].keys())
+        assert _expand_github_matrix(mat) == [
+            c.coordinates for c in analysis.job_graph.jobs[0].matrix.cells
+        ]
+
     @pytest.mark.parametrize(
         ("ff_before", "ff_after", "expected_ff"),
         [

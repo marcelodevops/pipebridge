@@ -296,7 +296,7 @@ def _render_matrix_strategy(matrix) -> list[str]:
             json.dumps(escape_github_expressions(val), ensure_ascii=False)
             for val in axis.values
         )
-        lines.append(f"        {axis.name}: [{rendered_vals}]")
+        lines.append(f"        {json.dumps(axis.name, ensure_ascii=False)}: [{rendered_vals}]")
     expanded_excludes = _expand_matrix_excludes(matrix.excludes)
     if expanded_excludes:
         lines.append("        exclude:")
@@ -306,7 +306,7 @@ def _render_matrix_strategy(matrix) -> list[str]:
                 prefix = "          - " if first else "            "
                 first = False
                 lines.append(
-                    f"{prefix}{key}: {json.dumps(escape_github_expressions(val), ensure_ascii=False)}"
+                    f"{prefix}{json.dumps(key, ensure_ascii=False)}: {json.dumps(escape_github_expressions(val), ensure_ascii=False)}"
                 )
     return lines
 
@@ -354,7 +354,7 @@ def _render_graph_job(
 
     axis_env_lines = (
         [
-            f"      {axis.name}: {_yaml_scalar(f'${{{{ matrix.{axis.name} }}}}')}"
+            f"      {json.dumps(axis.name, ensure_ascii=False)}: {_yaml_scalar(f'${{{{ matrix.{axis.name} }}}}')}"
             for axis in job.matrix.axes
         ]
         if job.kind == "matrix" and job.matrix is not None
