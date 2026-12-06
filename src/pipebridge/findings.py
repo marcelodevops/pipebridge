@@ -22,6 +22,7 @@ PB_ASSUME_CREDENTIALS = "PB-ASSUME-CREDENTIALS"
 PB_PARALLEL = "PB-PARALLEL"
 PB_PARALLEL_FAILFAST = "PB-PARALLEL-FAILFAST"
 PB_MATRIX = "PB-MATRIX"
+PB_MATRIX_LIMIT = "PB-MATRIX-LIMIT"
 PB_AGENT = "PB-AGENT"
 PB_TOOLS = "PB-TOOLS"
 PB_WHEN = "PB-WHEN"
@@ -66,6 +67,7 @@ REGISTRY: dict[str, tuple[str, str]] = {
     PB_PARALLEL: (SEVERITY_BLOCKER, "Parallel execution"),
     PB_PARALLEL_FAILFAST: (SEVERITY_BLOCKER, "Parallel fail-fast policy"),
     PB_MATRIX: (SEVERITY_BLOCKER, "Matrix execution"),
+    PB_MATRIX_LIMIT: (SEVERITY_BLOCKER, "Matrix expansion exceeds limit or produces zero cells"),
     PB_AGENT: (SEVERITY_BLOCKER, "Unsupported agent declaration"),
     PB_TOOLS: (SEVERITY_BLOCKER, "Tools declaration"),
     PB_WHEN: (SEVERITY_BLOCKER, "Stage conditions (when)"),

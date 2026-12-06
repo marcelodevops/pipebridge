@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+import hashlib
+import json
 import re
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Callable, Literal, Sequence
 
 from .findings import Finding
 
@@ -104,6 +106,84 @@ class CredentialInventory:
         raise KeyError(binding_id)
 
 
+@dataclass(frozen=True)
+class MatrixAxis:
+    """One literal declarative matrix axis and its ordered values."""
+
+    name: str
+    values: tuple[str, ...]
+    span: Span
+
+
+@dataclass(frozen=True)
+class MatrixExclude:
+    """One declarative matrix exclude block (conjunction of axis clauses)."""
+
+    clauses: tuple[tuple[str, tuple[str, ...]], ...]
+    span: Span
+
+
+@dataclass(frozen=True)
+class MatrixCell:
+    """One surviving matrix coordinate tuple with a deterministic cell ID."""
+
+    cell_id: str
+    coordinates: dict[str, str]
+
+
+@dataclass
+class MatrixSpec:
+    """Parsed declarative matrix configuration and surviving cells."""
+
+    axes: tuple[MatrixAxis, ...]
+    excludes: tuple[MatrixExclude, ...] = ()
+    stages: list[Stage] = field(default_factory=list)
+    cells: tuple[MatrixCell, ...] = ()
+    raw_cell_count: int = 0
+    fail_fast: bool = False
+    span: Span | None = None
+
+
+def assign_cell_ids(
+    coordinates_list: Sequence[dict[str, str]],
+    digest: Callable[[bytes], str] | None = None,
+) -> tuple[MatrixCell, ...]:
+    """Assign deterministic, collision-checked cell IDs to surviving coordinates.
+
+    Starts with a 12-hex-character SHA-256 prefix (``cell-<hex>``), extends in
+    4-hex-character steps up to 64 on prefix collisions, and falls back to
+    ``-2``, ``-3``, ... ordinal suffixes if a full 64-character collision occurs.
+    """
+    if not coordinates_list:
+        return ()
+    hasher = digest or (lambda data: hashlib.sha256(data).hexdigest())
+    digests: list[str] = []
+    for coords in coordinates_list:
+        canonical = json.dumps(coords, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        digests.append(hasher(canonical.encode("utf-8")))
+
+    prefix_len = 12
+    while prefix_len < 64:
+        prefixes = [h[:prefix_len] for h in digests]
+        if len(set(prefixes)) == len(prefixes):
+            break
+        prefix_len += 4
+
+    used: set[str] = set()
+    cells: list[MatrixCell] = []
+    for coords, full_digest in zip(coordinates_list, digests):
+        base = f"cell-{full_digest[:prefix_len]}"
+        candidate = base
+        if candidate in used:
+            counter = 2
+            while f"{base}-{counter}" in used:
+                counter += 1
+            candidate = f"{base}-{counter}"
+        used.add(candidate)
+        cells.append(MatrixCell(cell_id=candidate, coordinates=dict(coords)))
+    return tuple(cells)
+
+
 @dataclass
 class Stage:
     name: str
@@ -116,6 +196,8 @@ class Stage:
     end_line: int | None = None
     is_parallel: bool = False
     branches: list[Stage] = field(default_factory=list)
+    is_matrix: bool = False
+    matrix: MatrixSpec | None = None
     parent_stage_name: str | None = None
     parent_env: list[EnvVar] = field(default_factory=list)
     has_agent_any: bool = False
@@ -149,7 +231,7 @@ class JobNode:
     runs_on: str | list[str] = "ubuntu-latest"
     env: list[EnvVar] = field(default_factory=list)
     stages: list[Stage] = field(default_factory=list)
-    matrix: object | None = None
+    matrix: MatrixSpec | None = None
     blocked: bool = False
     stashes_produced: list[str] = field(default_factory=list)
     stashes_consumed: list[str] = field(default_factory=list)

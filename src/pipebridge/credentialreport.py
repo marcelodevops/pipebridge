@@ -32,6 +32,7 @@ from .findings import (
     PB_LIB,
     PB_LIB_CALL,
     PB_MATRIX,
+    PB_MATRIX_LIMIT,
     PB_PARALLEL,
     PB_POST,
     PB_SCRIPT,
@@ -50,6 +51,7 @@ SOURCE_INCOMPLETE_FINDING_CODES = frozenset(
         PB_POST,
         PB_PARALLEL,
         PB_MATRIX,
+        PB_MATRIX_LIMIT,
     }
 )
 
