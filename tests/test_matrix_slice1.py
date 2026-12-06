@@ -175,6 +175,46 @@ class TestMatrixLiteralParsingAndExclusions:
         assert res.pipeline.stages[0].matrix is not None
         assert res.pipeline.stages[0].matrix.fail_fast is False
 
+    @pytest.mark.parametrize(
+        ("fail_fast_before", "fail_fast_after", "expected"),
+        [
+            ("", "", False),
+            ("failFast false", "", False),
+            ("failFast true", "", True),
+            ("", "failFast false", False),
+            ("", "failFast true", True),
+        ],
+    )
+    def test_failfast_omitted_false_true_before_and_after_matrix(
+        self,
+        fail_fast_before: str,
+        fail_fast_after: str,
+        expected: bool,
+    ) -> None:
+        src = f"""pipeline {{
+    agent any
+    stages {{
+        stage('MatrixStage') {{
+            {fail_fast_before}
+            matrix {{
+                axes {{ axis {{ name 'A'; values '1', '2' }} }}
+                stages {{
+                    stage('Run') {{
+                        steps {{ sh 'echo "run"' }}
+                    }}
+                }}
+            }}
+            {fail_fast_after}
+        }}
+    }}
+}}
+"""
+        res = parse(src)
+        assert not [f for f in res.findings if f.is_blocker]
+        stage = res.pipeline.stages[0]
+        assert stage.matrix is not None
+        assert stage.matrix.fail_fast is expected
+
 
 class TestMatrixExpansionBoundaries:
     def test_raw_4096_pruned_to_256_surviving_succeeds(self) -> None:

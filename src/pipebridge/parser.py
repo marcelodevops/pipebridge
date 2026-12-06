@@ -2145,6 +2145,8 @@ class _Parser:
                         "Use failFast only on a stage containing a parallel or matrix block.",
                     )
                     self._mark_stage_blocked(stage)
+                if stage.is_matrix and stage.matrix is not None:
+                    stage.matrix.fail_fast = bool(stage.fail_fast)
                 return
             if tok.kind == EOF:
                 self._add(
@@ -2409,10 +2411,14 @@ class _Parser:
         if val_tok.kind == IDENT and val_tok.value == "false":
             self._advance()
             stage.fail_fast = False
+            if stage.matrix is not None:
+                stage.matrix.fail_fast = False
             return None
         if val_tok.kind == IDENT and val_tok.value == "true":
             self._advance()
             stage.fail_fast = True
+            if stage.matrix is not None:
+                stage.matrix.fail_fast = True
             if stage.is_parallel:
                 self._emit_parallel_failfast(stage, tok)
                 self._mark_stage_blocked(stage)
