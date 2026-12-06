@@ -1323,25 +1323,27 @@ class _Parser:
                 pipeline.span.col,
             )
         for stage in pipeline.stages:
-            if stage.is_parallel:
-                for branch in stage.branches:
-                    if branch.blocked or stage.blocked:
+            if stage.is_parallel or (stage.is_matrix and stage.matrix is not None):
+                sub_stages = stage.branches if stage.is_parallel else stage.matrix.stages
+                sub_kind = "parallel branch" if stage.is_parallel else "matrix inner stage"
+                for sub in sub_stages:
+                    if sub.blocked or stage.blocked:
                         continue
-                    if id(branch) not in self._stages_with_steps_section:
+                    if id(sub) not in self._stages_with_steps_section:
                         raise MalformedPipelineError(
-                            f"parallel branch '{branch.name}' in stage '{stage.name}' "
-                            "has no 'steps' section; every branch requires one "
+                            f"{sub_kind} '{sub.name}' in stage '{stage.name}' "
+                            "has no 'steps' section; every inner stage requires one "
                             "(with at least one step)",
-                            branch.span.line,
-                            branch.span.col,
+                            sub.span.line,
+                            sub.span.col,
                         )
-                    if id(branch) not in self._stages_with_nonempty_steps:
+                    if id(sub) not in self._stages_with_nonempty_steps:
                         raise MalformedPipelineError(
-                            f"the 'steps' section of parallel branch '{branch.name}' "
+                            f"the 'steps' section of {sub_kind} '{sub.name}' "
                             f"in stage '{stage.name}' is empty; it must contain one "
                             "or more steps",
-                            branch.span.line,
-                            branch.span.col,
+                            sub.span.line,
+                            sub.span.col,
                         )
                 continue
             if stage.blocked:
@@ -2914,6 +2916,16 @@ class _Parser:
                 self._advance()
                 self._skip_step_tail()
 
+            if branch.blocked:
+                self._scope.append(f"stage '{parent_stage.name}'")
+                self._scope.append(f"parallel branch '{branch.name}'")
+                try:
+                    self._diagnose_stage_sections(branch.name)
+                finally:
+                    self._scope.pop()
+                    self._scope.pop()
+                return
+
     def _parse_matrix(self, parent_stage: Stage, matrix_tok) -> None:
         """Parse a bounded declarative ``matrix { axes { ... } excludes { ... } stages { ... } }`` block."""
         self._advance()  # 'matrix'
@@ -4084,11 +4096,11 @@ class _Parser:
                 self._advance()
                 self._skip_step_tail()
 
-            if branch.blocked:
+            if inner.blocked:
                 self._scope.append(f"stage '{parent_stage.name}'")
-                self._scope.append(f"parallel branch '{branch.name}'")
+                self._scope.append(f"matrix inner stage '{inner.name}'")
                 try:
-                    self._diagnose_stage_sections(branch.name)
+                    self._diagnose_stage_sections(inner.name)
                 finally:
                     self._scope.pop()
                     self._scope.pop()
