@@ -2149,6 +2149,21 @@ class _Parser:
                     self._mark_stage_blocked(stage)
                 if stage.is_matrix and stage.matrix is not None:
                     stage.matrix.fail_fast = bool(stage.fail_fast)
+                elif not stage.is_matrix and not stage.is_parallel:
+                    if stage.agent_label is not None and not stage.blocked:
+                        span = stage.agent_label_span or saw_agent_tok
+                        self._add(
+                            PB_AGENT,
+                            "agent declaration",
+                            "Custom agents (label, node, docker, dockerfile, kubernetes) are "
+                            "not supported by the MVP; the agent configuration was not analyzed.",
+                            span.line,
+                            span.col,
+                            "Choose the runner deliberately (runs-on) and document tool/network needs.",
+                        )
+                        self._mark_stage_blocked(stage)
+                    stage.agent_label = None
+                    stage.has_agent_any = False
                 return
             if tok.kind == EOF:
                 self._add(
@@ -2189,7 +2204,7 @@ class _Parser:
                     self._mark_stage_blocked(stage)
                     self._skip_opaque_body()
                 else:
-                    self._parse_agent(pipeline_level=False)
+                    self._parse_agent(pipeline_level=False, branch_level=True)
             elif name == "environment":
                 self._advance()
                 self._parse_env_block(stage.env, context=f"stage '{stage.name}' environment", scope=stage)
