@@ -673,7 +673,7 @@ def test_report_escapes_table_delimiters_and_never_prints_a_sentinel(tmp_path, m
     blob = md + json.dumps(report) + generate_workflow(analysis, "Jenkinsfile")
     assert "do-not-leak" not in blob
     assert "--body" not in md
-    assert "id\\|with\\`pipe" in md
+    assert "``id\\|with`pipe``" in md
     assert report["credentials"]["bindings"][0]["credential_id"] == "id|with`pipe"
 
 

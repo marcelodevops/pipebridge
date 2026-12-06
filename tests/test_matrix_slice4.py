@@ -119,7 +119,7 @@ class TestMatrixReportingMetadata:
         stage('M|pipe`tick') {
             matrix {
                 axes {
-                    axis { name 'VAL'; values 'a|b', 'c`d', 'e\\f' }
+                    axis { name 'VAL'; values 'a|b', 'c`d`', '``lead', 'e\\f' }
                 }
                 stages { stage('Run') { steps { sh 'echo ok' } } }
             }
@@ -135,12 +135,17 @@ class TestMatrixReportingMetadata:
         analysis = analyze_source(src, workspace_contract=contract)
         report = build_report(analysis, "Jenkinsfile", validation=None)
         md = render_markdown_report(report)
-        assert "\\|" in md
-        assert "\\`" in md
-        assert "\\\\" in md
-        # Table rows inside Matrix strategy must stay well-formed (escaped pipes only)
+        # Code spans use a backtick fence longer than any embedded run, with space padding
+        # when the content starts or ends with a backtick, and literal backslashes preserved.
+        assert "``a\\|b``" not in md
+        assert "`a\\|b`" in md
+        assert "`` c`d` ``" in md
+        assert "``` ``lead ```" in md
+        assert "`e\\f`" in md
+        assert "`e\\\\f`" not in md
+        # Table rows inside Matrix strategy must stay well-formed
         cell_rows = [ln for ln in md.splitlines() if ln.startswith("| `cell-")]
-        assert len(cell_rows) == 3
+        assert len(cell_rows) == 4
 
     def test_api_and_cli_report_consistency_and_unchanged_workflow(self, tmp_path: Path) -> None:
         fixture = REPO_ROOT / "examples/parallel-matrix/success/matrix-two-axis.Jenkinsfile"

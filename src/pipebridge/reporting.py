@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 
 from . import __version__
 from .model import (
@@ -473,14 +474,19 @@ def _markdown_matrix_jobs(jobs: list[dict]) -> list[str]:
 def _md_cell(value: str | None, quote: bool = True) -> str:
     if not value:
         return "—"
-    text = (
-        value.replace("\\", "\\\\")
+    cleaned = value.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    if quote:
+        safe = cleaned.replace("|", "\\|")
+        max_ticks = max((len(r) for r in re.findall(r"`+", safe)), default=0)
+        fence = "`" * (max_ticks + 1)
+        if safe.startswith("`") or safe.endswith("`"):
+            return f"{fence} {safe} {fence}"
+        return f"{fence}{safe}{fence}"
+    return (
+        cleaned.replace("\\", "\\\\")
         .replace("|", "\\|")
         .replace("`", "\\`")
-        .replace("\r", " ")
-        .replace("\n", " ")
     )
-    return f"`{text}`" if quote else text
 
 
 def _finding_dict(f) -> dict:
