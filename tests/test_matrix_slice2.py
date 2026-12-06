@@ -578,18 +578,18 @@ class TestMatrixStashesAndWorkspaceContracts:
         assert PB_WORKSPACE_TRANSFER in codes_m
         assert PB_WORKSPACE_CONTRACT_UNUSED in codes_m
 
-        # Satisfied contract -> no workspace blocker, still temporary PB-MATRIX gate (exit 2, all disabled, actionlint clean)
+        # Satisfied contract -> conversion ready, strategy.matrix emitted, actionlint clean
         ws_path = REPO_ROOT / "examples/parallel-matrix/success/matrix-two-axis.workspace-contract.json"
         contract = load_workspace_contract(ws_path)
         a_sat = analyze_source(src, workspace_contract=contract)
         assert not any(f.code == PB_WORKSPACE_TRANSFER for f in a_sat.findings)
         assert any(f.code == PB_ASSUME_WORKSPACE_ISOLATION for f in a_sat.findings)
-        assert any(f.code == PB_MATRIX and "Matrix workflow lowering pending" in f.message for f in a_sat.findings)
+        assert a_sat.conversion_ready is True
 
         wf = generate_workflow(a_sat)
-        assert "strategy:" not in wf
-        assert "    if: false" in wf
-        _run_actionlint(wf, tmp_path, allow_if_false=True)
+        assert "strategy:" in wf
+        assert "if: false" not in wf
+        _run_actionlint(wf, tmp_path)
 
         out_dir = tmp_path / "cli-out"
         rc = cli_main(
@@ -602,8 +602,8 @@ class TestMatrixStashesAndWorkspaceContracts:
                 str(out_dir),
             ]
         )
-        assert rc == 2
-        assert "    if: false" in (out_dir / "workflow.yml").read_text(encoding="utf-8")
+        assert rc == 0
+        assert "strategy:" in (out_dir / "workflow.yml").read_text(encoding="utf-8")
 
     def test_unaffected_sequential_and_parallel_byte_identical(self, tmp_path: Path) -> None:
         seq_src = (REPO_ROOT / "examples/python-build/Jenkinsfile").read_text(encoding="utf-8")

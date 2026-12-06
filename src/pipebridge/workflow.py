@@ -252,6 +252,63 @@ DOWNLOAD_ARTIFACT = "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbd
 _MULTI_JOB_STASH_ROOT_EXPR = (
     "${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}"
 )
+_MATRIX_JOB_STASH_ROOT_EXPR = (
+    "${{ runner.temp }}/pipebridge-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}"
+)
+
+
+def _stash_root_expr(job: JobNode) -> str:
+    if job.kind == "matrix":
+        return _MATRIX_JOB_STASH_ROOT_EXPR
+    return _MULTI_JOB_STASH_ROOT_EXPR
+
+
+def _expand_matrix_excludes(excludes) -> list[dict[str, str]]:
+    """Expand partial and multi-value matrix excludes into flat scalar mappings."""
+    expanded: list[dict[str, str]] = []
+    seen: set[frozenset[tuple[str, str]]] = set()
+    for exc in excludes:
+        entries: list[dict[str, str]] = [{}]
+        for axis_name, values in exc.clauses:
+            next_entries: list[dict[str, str]] = []
+            for base in entries:
+                for val in values:
+                    item = dict(base)
+                    item[axis_name] = val
+                    next_entries.append(item)
+            entries = next_entries
+        for item in entries:
+            key = frozenset(item.items())
+            if key not in seen:
+                seen.add(key)
+                expanded.append(item)
+    return expanded
+
+
+def _render_matrix_strategy(matrix) -> list[str]:
+    lines = [
+        "    strategy:",
+        f"      fail-fast: {'true' if matrix.fail_fast else 'false'}",
+        "      matrix:",
+    ]
+    for axis in matrix.axes:
+        rendered_vals = ", ".join(
+            json.dumps(escape_github_expressions(val), ensure_ascii=False)
+            for val in axis.values
+        )
+        lines.append(f"        {json.dumps(axis.name, ensure_ascii=False)}: [{rendered_vals}]")
+    expanded_excludes = _expand_matrix_excludes(matrix.excludes)
+    if expanded_excludes:
+        lines.append("        exclude:")
+        for entry in expanded_excludes:
+            first = True
+            for key, val in entry.items():
+                prefix = "          - " if first else "            "
+                first = False
+                lines.append(
+                    f"{prefix}{json.dumps(key, ensure_ascii=False)}: {json.dumps(escape_github_expressions(val), ensure_ascii=False)}"
+                )
+    return lines
 
 
 def _render_graph_job(
@@ -292,12 +349,24 @@ def _render_graph_job(
     else:
         lines.append(f"    runs-on: {_yaml_scalar(job.runs_on)}")
 
-    if job.env:
+    if job.kind == "matrix" and job.matrix is not None:
+        lines.extend(_render_matrix_strategy(job.matrix))
+
+    axis_env_lines = (
+        [
+            f"      {json.dumps(axis.name, ensure_ascii=False)}: {_yaml_scalar(f'${{{{ matrix.{axis.name} }}}}')}"
+            for axis in job.matrix.axes
+        ]
+        if job.kind == "matrix" and job.matrix is not None
+        else []
+    )
+    if job.env or axis_env_lines:
         lines.append("    env:")
         for var in job.env:
             lines.append(
                 f"      {var.name}: {_yaml_scalar(escape_github_expressions(var.value))}"
             )
+        lines.extend(axis_env_lines)
 
     steps = _generate_job_steps(
         job=job,
@@ -586,6 +655,7 @@ def _generate_job_steps(
     inventory: CredentialInventory | None = None,
     output_dir: Path | None = None,
 ) -> list[str]:
+    stash_root_expr = _stash_root_expr(job)
     steps: list[str] = []
     if not pipeline.blocked and any(not stage.blocked and stage.steps for stage in job.stages):
         steps.extend(_checkout_step_lines("Checkout source (implicit)"))
@@ -618,7 +688,7 @@ def _generate_job_steps(
                     f"        uses: {DOWNLOAD_ARTIFACT} # v4.3.0 (pinned to full commit SHA)",
                     "        with:",
                     f"          name: {step.artifact_name}",
-                    f"          path: {_MULTI_JOB_STASH_ROOT_EXPR}/unstash-archive/{step.text}",
+                    f"          path: {stash_root_expr}/unstash-archive/{step.text}",
                 ])
             steps.append(f"      - name: {_yaml_scalar(escape_github_expressions(name))}")
             cred_lines = _credential_env_lines(step, inventory or CredentialInventory(), stage)
@@ -632,7 +702,7 @@ def _generate_job_steps(
                 steps.extend(cred_lines)
                 if is_stash_step:
                     steps.append(
-                        f"          PIPEBRIDGE_STASH_ROOT: {_yaml_scalar(_MULTI_JOB_STASH_ROOT_EXPR)}"
+                        f"          PIPEBRIDGE_STASH_ROOT: {_yaml_scalar(stash_root_expr)}"
                     )
             if step.kind == "checkout":
                 steps.append(
@@ -699,7 +769,7 @@ def _generate_job_steps(
                     f"        uses: {UPLOAD_ARTIFACT} # v4.6.2 (pinned to full commit SHA)",
                     "        with:",
                     f"          name: {step.artifact_name}",
-                    f"          path: {_MULTI_JOB_STASH_ROOT_EXPR}/stash-archive/{step.text}/stash.tar.gz",
+                    f"          path: {stash_root_expr}/stash-archive/{step.text}/stash.tar.gz",
                     "          retention-days: 1",
                     "          if-no-files-found: error",
                 ])
@@ -714,7 +784,7 @@ def _generate_job_steps(
                 "        if: always()",
                 "        continue-on-error: true",
                 "        env:",
-                f"          PIPEBRIDGE_STASH_ROOT: {_yaml_scalar(_MULTI_JOB_STASH_ROOT_EXPR)}",
+                f"          PIPEBRIDGE_STASH_ROOT: {_yaml_scalar(stash_root_expr)}",
                 "        run: python3 -c 'import os, shutil; root=os.environ.get(\"PIPEBRIDGE_STASH_ROOT\") or os.path.join(os.environ[\"RUNNER_TEMP\"], \"pipebridge-stash\"); shutil.rmtree(root, ignore_errors=True)'",
             ]
         )

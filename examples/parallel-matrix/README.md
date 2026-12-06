@@ -1,9 +1,10 @@
 # Declarative Parallel and Matrix Migration Fixtures
 
-> **Status: Increments 1 and 2 implemented; matrix translation (Increment 3) remains planned.**
-> Declarative parallel uses a job graph with workspace-contract gating. Same-job stash/unstash
-> retains local Python copies; cross-job transfers now use validated archives and pinned
-> artifact actions. Missing or ambiguous producers remain blockers. Matrix remains `PB-MATRIX`.
+> **Status: Increments 1, 2, and Increment 3 Slices 1–3 (bounded declarative `matrix` lowering) implemented; Slice 4 reporting metadata and Slice 5 fixture promotion remain planned.**
+> Declarative `parallel` and bounded `matrix` use a job graph with `--workspace-contract` gating.
+> Same-job/same-cell `stash`/`unstash` retains local Python copies; cross-job transfers use validated
+> archives and pinned artifact actions with per-cell `strategy.job-index` temp isolation. Missing or
+> ambiguous producers (including matrix-produced cross-job stashes) remain blockers.
 
 ## Fixture Catalog
 
@@ -30,9 +31,9 @@
 
    Validation in tests executes emitted commands in separate workspaces and copies only the archive between them. This is controlled local validation, not a live GitHub Actions or Jenkins equivalence claim.
 
-3. [`success/matrix-two-axis.Jenkinsfile`](success/matrix-two-axis.Jenkinsfile) and [`success/matrix-two-axis.workspace-contract.json`](success/matrix-two-axis.workspace-contract.json) (**Increment 3 design fixture — planned in [`docs/matrix-implementation-plan.md`](../../docs/matrix-implementation-plan.md)**):
+3. [`success/matrix-two-axis.Jenkinsfile`](success/matrix-two-axis.Jenkinsfile) and [`success/matrix-two-axis.workspace-contract.json`](success/matrix-two-axis.workspace-contract.json) (**Increment 3 Slice 3 — bounded lowering implemented; full fixture promotion in Slice 5**):
    - **Structure**: Top-level `Cross-Matrix` stage containing a declarative `matrix` block with two literal string axes (`OS` and `NODE_VERSION`) and one `exclude` block.
-   - **Current Status**: Remains blocked with `PB-MATRIX` (exit `2`, disabled draft) until Increment 3 is implemented.
+   - **Current Status**: Converts with `--workspace-contract` to a `strategy.matrix` job with explicit `strategy.fail-fast: false`; full reporting metadata (`matrix_cells`) and fixture promotion remain in Slices 4–5.
 
 ### Negative Diagnostic Fixtures
 
