@@ -94,6 +94,7 @@ from .model import (
     Stage,
     Step,
     assign_cell_ids,
+    find_stage_for_binding,
 )
 
 STRING_KINDS = (STRING_SQ, STRING_DQ, STRING_TS, STRING_TD)
@@ -479,6 +480,7 @@ class _Parser:
         # Source order keeps reports and diffs reviewable. The sort is stable,
         # so findings emitted at the same position keep their emission order.
         self._apply_env_collisions()
+        self._check_matrix_env_and_credential_collisions()
         self._findings.sort(key=lambda f: (f.line, f.col, f.code))
         return ParseResult(
             pipeline=self.pipeline,
@@ -2194,6 +2196,9 @@ class _Parser:
                 if stage.is_parallel:
                     for b in stage.branches:
                         b.parent_env = list(stage.env)
+                elif stage.is_matrix and stage.matrix is not None:
+                    for inner in stage.matrix.stages:
+                        inner.parent_env = list(stage.env)
             elif name == "failFast":
                 if saw_failfast_tok is not None:
                     self._add(
@@ -3928,6 +3933,7 @@ class _Parser:
             dollar_spans=decoded.dollar_spans if decoded is not None else (),
             blocked=name_blocked,
             parent_stage_name=parent_stage.name,
+            parent_env=list(parent_stage.env),
         )
         prev_stage = self._current_stage
         self._current_stage = inner_stage
@@ -4901,25 +4907,93 @@ class _Parser:
         return variable in names
 
     def _stage_for_binding(self, entry: CredentialBinding) -> Stage | None:
+        return find_stage_for_binding(self.pipeline, entry)
+
+    def _check_matrix_env_and_credential_collisions(self) -> None:
+        """Reject case-insensitive collisions between matrix axes and env/credential vars."""
         if self.pipeline is None:
-            return None
-        entry_line = entry.span.line
-        if entry.call_chain:
-            root = entry.call_chain[0]
-            at_idx = root.rfind("@")
-            if at_idx != -1:
-                line_str = root[at_idx + 1 :].split(":", 1)[0]
-                if line_str.isdigit():
-                    entry_line = int(line_str)
-        chosen: Stage | None = None
+            return
         for stage in self.pipeline.stages:
-            candidates = [stage, *stage.branches]
-            for cand in candidates:
-                if cand.name != entry.stage_name or cand.span.line > entry_line:
+            if not (stage.is_matrix and stage.matrix is not None):
+                continue
+            axis_by_cf = {axis.name.casefold(): axis for axis in stage.matrix.axes}
+            if not axis_by_cf:
+                continue
+            for scope_label, env_list, target in [
+                ("pipeline environment", self.pipeline.env, stage),
+                (f"stage '{stage.name}' environment", stage.env, stage),
+            ]:
+                for var in env_list:
+                    axis = axis_by_cf.get(var.name.casefold())
+                    if axis is not None:
+                        self._add(
+                            PB_MATRIX,
+                            "matrix axis environment collision",
+                            f"Environment variable '{var.name}' in {scope_label} collides "
+                            f"with matrix axis '{axis.name}' in stage '{stage.name}'.",
+                            var.span.line,
+                            var.span.col,
+                            "Rename the environment variable or the matrix axis so they do not collide.",
+                        )
+                        self._mark_stage_blocked(target)
+            for inner in stage.matrix.stages:
+                for var in inner.env:
+                    axis = axis_by_cf.get(var.name.casefold())
+                    if axis is not None:
+                        self._add(
+                            PB_MATRIX,
+                            "matrix axis environment collision",
+                            f"Environment variable '{var.name}' in matrix inner stage '{inner.name}' "
+                            f"collides with matrix axis '{axis.name}'.",
+                            var.span.line,
+                            var.span.col,
+                            "Rename the environment variable or the matrix axis so they do not collide.",
+                        )
+                        self._mark_stage_blocked(inner)
+            inner_ids = {id(inner): inner for inner in stage.matrix.stages}
+            for entry in list(self.inventory.entries):
+                target_stage = self._stage_for_binding(entry)
+                if target_stage is None or id(target_stage) not in inner_ids:
                     continue
-                if chosen is None or cand.span.line > chosen.span.line:
-                    chosen = cand
-        return chosen
+                cand_vars = (
+                    [entry.variable]
+                    if entry.variable
+                    else list(entry.variables)
+                )
+                for var_name in cand_vars:
+                    axis = axis_by_cf.get(var_name.casefold())
+                    if axis is None:
+                        continue
+                    reason = (
+                        f"variable '{var_name}' collides with matrix axis '{axis.name}'"
+                    )
+                    if entry.status == STATUS_PENDING:
+                        self.inventory.replace(
+                            entry.binding_id,
+                            status=STATUS_UNSUPPORTED,
+                            secret_name=None,
+                            reason=reason,
+                        )
+                    self._findings.append(
+                        Finding(
+                            code=PB_MATRIX,
+                            severity="blocker",
+                            construct="matrix axis credential collision",
+                            message=(
+                                f"Stage '{target_stage.name}' binds credentials; {reason}."
+                            ),
+                            line=entry.span.line,
+                            col=entry.span.col,
+                            suggestion=(
+                                "Rename the credential binding variable or the matrix axis "
+                                "so they do not collide."
+                            ),
+                            source_path=entry.source_path,
+                            call_chain=entry.call_chain,
+                        )
+                    )
+                    self._mark_stage_blocked(target_stage)
+                    break
 
     def _apply_env_collisions(self) -> None:
         """Catch environment sections that appear after a committed binding."""

@@ -272,6 +272,42 @@ def _allocate_job_id(base_slug: str, used_ids: set[str]) -> str:
         counter += 1
 
 
+def find_stage_for_binding(
+    pipeline: Pipeline | None,
+    entry: CredentialBinding,
+) -> Stage | None:
+    """Resolve the exact Stage owning ``entry`` using source-line containment."""
+    if pipeline is None:
+        return None
+    entry_line = entry.span.line
+    if entry.call_chain:
+        root = entry.call_chain[0]
+        at_idx = root.rfind("@")
+        if at_idx != -1:
+            line_str = root[at_idx + 1 :].split(":", 1)[0]
+            if line_str.isdigit():
+                entry_line = int(line_str)
+    chosen: Stage | None = None
+    for stage in pipeline.stages:
+        matrix_stages = stage.matrix.stages if stage.matrix is not None else ()
+        candidates = [stage, *stage.branches, *matrix_stages]
+        for cand in candidates:
+            qualified = (
+                f"{cand.parent_stage_name} / {cand.name}"
+                if cand.parent_stage_name is not None
+                else cand.name
+            )
+            if cand.name != entry.stage_name and qualified != entry.stage_name:
+                continue
+            if cand.span.line > entry_line:
+                continue
+            if cand.end_line is not None and entry_line > cand.end_line:
+                continue
+            if chosen is None or cand.span.line > chosen.span.line:
+                chosen = cand
+    return chosen
+
+
 def _pipeline_runs_on(pipeline: Pipeline | None) -> str | list[str]:
     if pipeline is not None and pipeline.agent_label is not None:
         return ["self-hosted", pipeline.agent_label]
@@ -385,6 +421,29 @@ def build_job_graph(pipeline: Pipeline | None) -> JobGraph:
                 jobs.append(node)
                 branch_ids.append(job_id)
             frontier = branch_ids
+        elif stage.is_matrix:
+            flush_sequential()
+            job_id = _allocate_job_id(slugify_job_id(stage.name), used_ids)
+            inner_stages = list(stage.matrix.stages) if stage.matrix is not None else []
+            matrix_blocked = (
+                pipeline.blocked
+                or stage.blocked
+                or stage.matrix is None
+                or any(s.blocked for s in inner_stages)
+            )
+            node = JobNode(
+                id=job_id,
+                name=stage.name,
+                kind="matrix",
+                needs=list(frontier),
+                runs_on=_branch_runs_on(stage, pipeline),
+                env=_merge_env_vars(pipeline.env, stage.env),
+                stages=inner_stages,
+                matrix=stage.matrix,
+                blocked=matrix_blocked,
+            )
+            jobs.append(node)
+            frontier = [job_id]
         else:
             seq_buffer.append(stage)
 
