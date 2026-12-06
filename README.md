@@ -28,9 +28,9 @@ pip install https://github.com/marcelodevops/pipebridge/releases/download/v0.6.0
 pipx install https://github.com/marcelodevops/pipebridge/releases/download/v0.6.0/pipebridge-0.6.0-py3-none-any.whl
 ```
 
-The attached `SHA256SUMS` file lets you verify the download. pipebridge is not published to PyPI.
+The attached `SHA256SUMS` file lets you verify the download. pipebridge is not published to PyPI. Note that published `v0.6.0` does **not** include declarative `matrix` translation; use a current source checkout below for bounded `matrix` support.
 
-### From source
+### From source (includes bounded declarative `matrix`)
 
 ```sh
 git clone https://github.com/marcelodevops/pipebridge.git
@@ -118,7 +118,7 @@ Malformed input and valid-but-unsupported input are deliberately distinguished: 
 | `stash` / `unstash` (literal names, bounded globs) | ⚠️ Local or cross-job | Same-job transfers retain Python copy helpers. Cross-job transfers use validated archives with pinned artifact actions, exact relative paths, and sanitized executable modes. An acknowledged `--workspace-contract` is required. Missing/non-upstream producers emit `PB-STASH-MISSING`; duplicate producers emit `PB-STASH-AMBIGUOUS`. Matrix transfer and `allowEmpty` remain unsupported |
 | Literal `withCredentials([string(credentialsId: '…', variable: 'NAME')])` in `steps` | ⚠️ With acknowledgement | One `string` binding whose body is only `sh` / `echo` / `checkout scm`. `NAME` becomes a step `env` key whose value is `${{ secrets.MAPPED }}` from an explicit `--credential-map`. pipebridge never reads secret values. Without `--secrets-ready` the job stays disabled (`PB-CRED-SETUP`). See [`docs/v0.4.0-credential-bindings-design.md`](docs/v0.4.0-credential-bindings-design.md) |
 | `credentials()`, other `withCredentials` forms, nested bindings, dynamic IDs | ❌ Blocked | `PB-CRED` — not migrated; unsupported bodies stay opaque |
-| `matrix` | ❌ Blocked | `PB-MATRIX` |
+| Declarative `matrix { axes { ... } excludes { ... } stages { ... } }` *(source checkout)* | ⚠️ With `--workspace-contract` | Lowered to one `strategy.matrix` job with explicit `strategy.fail-fast` (`false` by default or `true` when `failFast true`), quoted string axis names/values, expanded partial/multi-value `exclude:` entries, `4096` raw / `1–256` surviving caps (`PB-MATRIX-LIMIT`), runner selection independent of axis names/values, per-cell `strategy.job-index` temp roots, upstream non-matrix artifact fan-out, and same-cell local `stash`/`unstash`. Dynamic axes, `notValues`, inner `agent`, nested `parallel`/`matrix`, axis/env/credential collisions, and matrix-produced cross-job stashes remain blocked (`PB-MATRIX`, `PB-AGENT`, `PB-STASH-AMBIGUOUS`). See [`docs/matrix-implementation-plan.md`](docs/matrix-implementation-plan.md) |
 | `failFast true` / `options { parallelsAlwaysFailFast() }` | ❌ Blocked | `PB-PARALLEL-FAILFAST` |
 | `tools` | ❌ Blocked | `PB-TOOLS` |
 | `when`, `parameters`, `triggers`, `input`, `post`, `options` | ❌ Blocked | `PB-WHEN`, `PB-PARAM`, `PB-TRIGGER`, `PB-INPUT`, `PB-POST`, `PB-SYNTAX` |
@@ -188,7 +188,8 @@ Every report contains:
 | `PB-ASSUME-CREDENTIALS` | info | User acknowledged mapped secrets; values were not verified |
 | `PB-PARALLEL` | blocker | Unsupported `parallel` execution (nested `parallel`, empty `parallel`, or empty/duplicate branch names) |
 | `PB-PARALLEL-FAILFAST` | blocker | `failFast true` on a `parallel` stage or pipeline-level `options { parallelsAlwaysFailFast() }` |
-| `PB-MATRIX` | blocker | `matrix` execution |
+| `PB-MATRIX` | blocker | Unsupported `matrix` construct, dynamic/invalid/reserved/duplicate axis, invalid exclusion, nested `matrix`, or axis/env/credential collision |
+| `PB-MATRIX-LIMIT` | blocker | Matrix raw expansion exceeds `4096` combinations or surviving cells are outside `1–256` |
 | `PB-WORKSPACE-TRANSFER` | blocker | Missing, unacknowledged, or mismatched `--workspace-contract` on a parallel/matrix pipeline |
 | `PB-ASSUME-WORKSPACE-ISOLATION` | info | Multi-job workspace isolation acknowledged via `--workspace-contract` |
 | `PB-WORKSPACE-CONTRACT-UNUSED` | info | `--workspace-contract` job entry does not match any generated job ID |
@@ -361,7 +362,9 @@ The bounded matcher accepts `*` and `**` as whole path segments, not partial seg
 such as `*.tmp`; this example excludes `dist/tmp/**`. Dotfiles are matched unless explicitly
 excluded. Archives reject symlinks and non-regular files; mode bits are preserved except
 setuid/setgid/sticky bits. Missing/corrupt archives fail nonzero. No remote artifact API or
-live workflow is invoked by conversion. Matrix translation remains deferred.
+live workflow is invoked by conversion. Matrix jobs support upstream non-matrix fan-out and
+same-cell local stashes with `strategy.job-index` temp isolation; matrix-produced cross-job
+stashes remain blocked (`PB-STASH-AMBIGUOUS`). See [`examples/parallel-matrix/README.md`](examples/parallel-matrix/README.md).
 
 ## Example migration
 
@@ -525,7 +528,7 @@ in the same pass (`PB-INTERP`) rather than hidden behind `PB-INPUT`.
 - Surrounding Groovy is recognized only within a deliberately limited grammar (ordinary imports, annotations, variable declarations, function definitions) and is **never evaluated**. Supported `@Library('name') _` / `@Library('name@rev') _` prelude declarations mapped via `--library-map` and reached top-level postlude `def <helper>(...) { ... }` definitions in the supported subset are resolved statically, and ordinary imports are recorded as `PB-GROOVY-IMPORT`, whereas executable surrounding Groovy (variable declarations, prelude functions, annotations other than `@Library`, unsupported imports, unreached postlude helpers, and other postlude statements) is never translated and blocks the pipeline (`PB-GROOVY-PRELUDE` / `PB-GROOVY-POSTLUDE`). This is not complete Groovy parsing: an unrecognized statement before the block still classifies the whole file as `PB-SCRIPT`, and multiple or ambiguous `pipeline` occurrences are rejected rather than resolved.
 - Findings inside a blocked scope are diagnostics, not translated behavior. pipebridge reports the triggering construct and the declarative siblings it can see, but it does not emit steps or nested stages from that scope, and the draft stays disabled. Opaque bodies (`script`, shared libraries, postlude helpers, agent internals, `when` expressions, `post`, unsupported `withCredentials`, and unknown closures) are boundaries, not traversed code; traversal also stops at nesting depth 20 and reports the truncation. A `withCredentials` seen only through that diagnostic walk is recorded as unsupported and is not translated. See [`docs/d2-nested-diagnostics-design.md`](docs/d2-nested-diagnostics-design.md).
 - No Jenkins runtime equivalence is claimed or tested: values computed by surrounding Groovy at Jenkins runtime are not carried into any generated workflow.
-- One workflow with `workflow_dispatch` only. Sequential pipelines retain one job; supported declarative parallel uses multiple jobs. Matrix remains blocked. No push/PR triggers are generated.
+- One workflow with `workflow_dispatch` only. Sequential pipelines retain one job; supported declarative `parallel` uses multiple jobs; supported declarative `matrix` (in current source checkout) uses one `strategy.matrix` job. No push/PR triggers are generated.
 - Groovy is supported only as far as literal string forms (plus bare in-scope parameter references `$param` / `${param}` in mapped shared-library `vars/*.groovy` and reached Jenkinsfile postlude-helper `sh`/`echo` strings, which are lowered to positional script parameters passed via `argv`); any other Groovy interpolation or dynamic expression is a blocker (`PB-INTERP`).
 - Parameters, triggers, conditions, approvals, and post actions are never migrated — they require human decisions. Credential bindings are migrated only in the bounded literal `string` form below; every other credential form stays blocked.
 - `echo` becomes `printf '%s\n'` to preserve semantics; output is identical but the command differs.

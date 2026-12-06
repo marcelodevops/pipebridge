@@ -1,10 +1,15 @@
 # Declarative Parallel and Matrix Migration Fixtures
 
-> **Status: Increments 1, 2, and Increment 3 Slices 1–3 (bounded declarative `matrix` lowering) implemented; Slice 4 reporting metadata and Slice 5 fixture promotion remain planned.**
+> **Status: Increments 1, 2, and 3 (bounded declarative `matrix`) implemented in source checkout.**
 > Declarative `parallel` and bounded `matrix` use a job graph with `--workspace-contract` gating.
 > Same-job/same-cell `stash`/`unstash` retains local Python copies; cross-job transfers use validated
 > archives and pinned artifact actions with per-cell `strategy.job-index` temp isolation. Missing or
 > ambiguous producers (including matrix-produced cross-job stashes) remain blockers.
+>
+> Validate all promoted matrix examples and negative fixtures locally with:
+> `python3 scripts/validate-parallel-matrix-examples.py`
+> (Local helper execution tests emitted stash/unstash scripts across simulated cell workspaces;
+> it does **not** invoke live GitHub Actions schedulers, sibling `fail-fast` cancellation, or Actions artifact APIs.)
 
 ## Fixture Catalog
 
@@ -31,9 +36,13 @@
 
    Validation in tests executes emitted commands in separate workspaces and copies only the archive between them. This is controlled local validation, not a live GitHub Actions or Jenkins equivalence claim.
 
-3. [`success/matrix-two-axis.Jenkinsfile`](success/matrix-two-axis.Jenkinsfile) and [`success/matrix-two-axis.workspace-contract.json`](success/matrix-two-axis.workspace-contract.json) (**Increment 3 Slice 3 — bounded lowering implemented; full fixture promotion in Slice 5**):
-   - **Structure**: Top-level `Cross-Matrix` stage containing a declarative `matrix` block with two literal string axes (`OS` and `NODE_VERSION`) and one `exclude` block.
-   - **Current Status**: Converts with `--workspace-contract` to a `strategy.matrix` job with explicit `strategy.fail-fast: false`; full reporting metadata (`matrix_cells`) and fixture promotion remain in Slices 4–5.
+3. [`success/matrix-two-axis.Jenkinsfile`](success/matrix-two-axis.Jenkinsfile), [`success/matrix-two-axis.workspace-contract.json`](success/matrix-two-axis.workspace-contract.json), and [`success/matrix-two-axis-migration/`](success/matrix-two-axis-migration/) (**Increment 3 — runnable**):
+   - **Structure**: Top-level `Cross-Matrix` stage containing a declarative `matrix` block with two literal string axes (`OS` and `NODE_VERSION`) and one `exclude` block (`3` surviving cells).
+   - **Target Lowering**: Converts at exit `0` with `--workspace-contract` to a single `strategy.matrix` job (`cross-matrix`) with explicit `strategy.fail-fast: false`, quoted string scalars, and `matrix_cells` / `cell_count` metadata in `migration-report.json`.
+
+4. [`success/matrix-fanout-local-stash.Jenkinsfile`](success/matrix-fanout-local-stash.Jenkinsfile), [`success/matrix-fanout-local-stash.workspace-contract.json`](success/matrix-fanout-local-stash.workspace-contract.json), and [`success/matrix-fanout-local-stash-migration/`](success/matrix-fanout-local-stash-migration/) (**Increment 3 — runnable**):
+   - **Structure**: Upstream `Build` stage produces `stash 'dist-bin'`, followed by `Cross-Matrix` (`failFast false`, axes `PY` with `'3.10'`, `'true'`, `'null'` and `OS` with `'ubuntu-latest'`, `'macos-latest'`, excluding `null`/`macos-latest`) which restores `dist-bin` and executes a same-cell local `stash`/`unstash` (`cell-local`).
+   - **Target Lowering**: Converts at exit `0` with `--workspace-contract` to `build` -> `cross-matrix` (`needs: build`), emitting `strategy.job-index`-scoped `PIPEBRIDGE_STASH_ROOT` and `scripts/pipebridge_stash.py` / `scripts/pipebridge_unstash.py`.
 
 ### Negative Diagnostic Fixtures
 
@@ -56,18 +65,38 @@ All negative fixtures exit with code `2` and disable **every** generated job in 
    - Pipebridge never inspects shell command strings to guess file dependencies; it blocks deterministically because multi-job conversion requires an explicit `--workspace-contract` acknowledging isolated runner workspaces.
    - **Diagnostic**: `PB-WORKSPACE-TRANSFER` (blocker); every generated job is disabled with `if: false`.
 
-5. [`negative/matrix-dynamic-groovy.Jenkinsfile`](negative/matrix-dynamic-groovy.Jenkinsfile) (**Increment 1 — active**):
+5. [`negative/matrix-dynamic-groovy.Jenkinsfile`](negative/matrix-dynamic-groovy.Jenkinsfile) (**active**):
    - A matrix axis definition uses Groovy string interpolation (`"${BUILD_TYPE}-env"`).
    - **Diagnostic**: `PB-MATRIX` and `PB-INTERP` (blockers); generated workflow is disabled with `if: false`.
 
-6. [`negative/matrix-empty-excludes.Jenkinsfile`](negative/matrix-empty-excludes.Jenkinsfile) (**Increment 3 design fixture**):
+6. [`negative/matrix-empty-excludes.Jenkinsfile`](negative/matrix-empty-excludes.Jenkinsfile) (**active**):
    - Excludes all combinations (`0` surviving cells).
-   - **Diagnostic**: `PB-MATRIX` today; `PB-MATRIX-LIMIT` once Increment 3 Slice 1 lands.
+   - **Diagnostic**: `PB-MATRIX-LIMIT` (blocker); generated workflow is disabled with `if: false`.
 
-7. [`negative/matrix-reserved-axis.Jenkinsfile`](negative/matrix-reserved-axis.Jenkinsfile) (**Increment 3 design fixture**):
+7. [`negative/matrix-reserved-axis.Jenkinsfile`](negative/matrix-reserved-axis.Jenkinsfile) (**active**):
    - Uses reserved axis name `GITHUB_TOKEN`.
    - **Diagnostic**: `PB-MATRIX` (blocker); generated workflow is disabled with `if: false`.
 
-8. [`negative/matrix-downstream-stash.Jenkinsfile`](negative/matrix-downstream-stash.Jenkinsfile) (**Increment 3 design fixture**):
+8. [`negative/matrix-downstream-stash.Jenkinsfile`](negative/matrix-downstream-stash.Jenkinsfile) (**active**):
    - Produces `stash 'matrix-out'` inside a `matrix` stage and consumes it in a downstream `Package` stage outside the matrix.
-   - **Diagnostic**: `PB-MATRIX` today; `PB-STASH-AMBIGUOUS` once Increment 3 Slice 2 lands.
+   - **Diagnostic**: `PB-STASH-AMBIGUOUS` (blocker); every generated job is disabled with `if: false`.
+
+9. [`negative/matrix-duplicate-axis.Jenkinsfile`](negative/matrix-duplicate-axis.Jenkinsfile) (**active**):
+   - Declares case-insensitive duplicate axes (`OS` and `os`).
+   - **Diagnostic**: `PB-MATRIX` (blocker); generated workflow is disabled with `if: false`.
+
+10. [`negative/matrix-invalid-exclude.Jenkinsfile`](negative/matrix-invalid-exclude.Jenkinsfile) (**active**):
+    - References an undeclared axis (`MISSING_AXIS`) in `excludes`.
+    - **Diagnostic**: `PB-MATRIX` (blocker); generated workflow is disabled with `if: false`.
+
+11. [`negative/matrix-oversized.Jenkinsfile`](negative/matrix-oversized.Jenkinsfile) (**active**):
+    - Raw Cartesian product `16 x 16 x 17 = 4352` exceeds the `4096` raw expansion limit.
+    - **Diagnostic**: `PB-MATRIX-LIMIT` (blocker); generated workflow is disabled with `if: false`.
+
+12. [`negative/matrix-nested-unsupported.Jenkinsfile`](negative/matrix-nested-unsupported.Jenkinsfile) (**active**):
+    - Declares `agent any` inside an inner matrix stage.
+    - **Diagnostic**: `PB-AGENT` (blocker); generated workflow is disabled with `if: false`.
+
+13. [`negative/matrix-credential-collision.Jenkinsfile`](negative/matrix-credential-collision.Jenkinsfile) (**active**):
+    - Binds `withCredentials` variable `api_token` colliding case-insensitively with matrix axis `API_TOKEN`.
+    - **Diagnostic**: `PB-MATRIX` (blocker); generated workflow is disabled with `if: false`.
