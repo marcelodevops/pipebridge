@@ -208,36 +208,37 @@ Each slice below is scoped to a single reviewable PR/commit unit and preserves a
 - **Runnable**: Sequential and parallel pipelines; workspace-contract generation for matrix pipelines (`pipebridge convert` produces expected contract structure in report).
 - **Blocked**: Matrix workflow execution remains disabled until Slice 3 removes the temporary Slice-1 `PB-MATRIX` gate and emits `strategy.matrix`.
 
-### Slice 3: Workflow YAML Lowering & Per-Cell Temporary Storage Isolation
-- **Files**: `src/pipebridge/workflow.py`, `src/pipebridge/analysis.py` (remove temporary Slice-1 gate), `tests/`
+### Slice 3: Workflow YAML Lowering, Per-Cell Isolation, and Execution Gate Removal
+- **Files**: `src/pipebridge/workflow.py`, `src/pipebridge/analysis.py` (remove temporary Slice-1 gate only after all Slice 3 tests below are in place), `tests/`
 - **Changes**:
   - Render `strategy:` (`fail-fast: true|false`, `matrix:` with string-preserving scalars and expanded/deduplicated `exclude:` for partial and multi-value exclusions) on `job.kind == "matrix"`.
   - Emit `A: ${{ matrix.A }}` in `jobs.<job_id>.env:` after Scope 1/2 `env` vars.
   - Introduce `_stash_root_expr(job: JobNode)` appending `-${{ strategy.job-index }}` when `job.kind == "matrix"` across `PIPEBRIDGE_STASH_ROOT`, `download-artifact` `path:`, and the `always()` cleanup step.
   - Ensure graph-wide `if: false` applies to all jobs (including `matrix`) whenever any blocker exists.
-- **Required tests (in Slice 3)**:
-  - YAML rendering: `strategy.fail-fast: false` (default & explicit) and `true`, quoted string scalars (`"3.10"`, `"true"`, `"null"`), partial and multi-value `exclude:` expansion & deduplication, `runs-on` independence, 5-tier `env:` precedence, and `PIPEBRIDGE_STASH_ROOT` `-${{ strategy.job-index }}` isolation.
-  - Graph-wide `if: false` when any blocker exists anywhere in the pipeline/contract, and byte-identical output tests for existing sequential and `parallel` goldens.
+- **Required tests (in Slice 3, required before removing the `PB-MATRIX` gate)**:
+  - **YAML lowering & failure-propagation**: `strategy.fail-fast: false` (default & explicit `failFast false`) and `strategy.fail-fast: true` (`failFast true`), non-boolean/interpolated `failFast` blocker, quoted string scalars (`"3.10"`, `"true"`, `"null"`), partial and multi-value `exclude:` expansion & deduplication, `runs-on` independence, 5-tier `env:` precedence, and graph-wide `if: false` on every job when any blocker exists anywhere in the pipeline or workspace contract.
+  - **Artifact-isolation & stash execution**: Controlled local execution of emitted `pipebridge_stash.py` / `pipebridge_unstash.py` commands across separate cell temp roots (`-${{ strategy.job-index }}` simulated with distinct `strategy.job-index` values), verifying upstream archive fan-out into matrix cells, same-cell local `stash`/`unstash` isolation between concurrent cells, and `always()` cleanup scoping.
+  - **Helper & credential integration**: Supported `string` `withCredentials` bindings (with `--credential-map` and `--secrets-ready`), blocked non-string bindings (`PB-CRED`), credential-variable vs. matrix-axis collision (`PB-MATRIX`), and mapped local shared-library helper calls inside inner matrix stages.
+  - **Full `actionlint` & byte-identity**: `actionlint` validation on every generated enabled and disabled matrix workflow in Slice 3, plus byte-identical output checks for existing sequential and `parallel` goldens.
 - **Runnable**: Valid declarative `matrix` pipelines (with matching `--workspace-contract`) now convert at exit `0` to `actionlint`-clean GitHub Actions workflows, including `excludes`, `failFast true/false`, upstream artifact fan-out, same-cell local stashes, and supported `string` `withCredentials` / shared-library helper calls inside inner matrix stages.
 - **Blocked**: Dynamic/interpolated axes, `notValues`, inner-stage `agent`, nested `parallel`/`matrix`/`stages`, `>4096` raw / `0` or `>256` surviving cells, axis/env/credential collisions, non-string credential bindings, matrix-produced cross-job stashes, and missing workspace contracts.
 
-### Slice 4: Reporting Metadata & Helper/Credential Integration Verification
+### Slice 4: Reporting Metadata (`report.json` & `migration-report.md`)
 - **Files**: `src/pipebridge/reporting.py`, `tests/`
 - **Changes**:
   - Add `matrix_cells` (`cell_id`, `coordinates`) and `cell_count` for `kind == "matrix"` jobs in `report.json`, and summarize matrix dimensions/cell count in `migration-report.md`.
 - **Required tests (in Slice 4)**:
-  - `report.json` / `migration-report.md` assertions for `matrix_cells`, `cell_id`, and `cell_count`.
-  - Integration tests exercising supported `string` `withCredentials` bindings (with `--credential-map` and `--secrets-ready`), blocked non-string bindings (`PB-CRED`), and mapped local shared-library calls inside inner matrix stages.
-- **Runnable**: Full reporting + supported `string` credential/helper matrix support.
+  - `report.json` / `migration-report.md` assertions for `matrix_cells`, `cell_id`, and `cell_count` across multi-axis and excluded matrices.
+- **Runnable**: Full reporting + matrix conversion support.
 - **Blocked**: Same explicit non-goals as Slice 3.
 
-### Slice 5: Fixture Promotion, Acceptance Suite, and `actionlint` Verification
+### Slice 5: Fixture Promotion & End-to-End Regression Suite
 - **Files**: `examples/parallel-matrix/`, `tests/`
 - **Changes**:
   - Promote `examples/parallel-matrix/success/matrix-two-axis.Jenkinsfile` + `matrix-two-axis.workspace-contract.json` and update `examples/parallel-matrix/README.md`.
   - Add any remaining end-to-end negative/success matrix fixtures.
 - **Required tests (in Slice 5)**:
-  - End-to-end CLI conversion tests for all success and negative matrix fixtures, `actionlint` validation of all generated matrix workflows, and full regression (`pytest`, `scripts/validate-python-build-example.py`).
+  - End-to-end CLI conversion tests for all promoted success and negative matrix fixtures, `actionlint` validation of all fixture outputs, and full regression (`pytest`, `scripts/validate-python-build-example.py`).
 
 ---
 
@@ -268,7 +269,7 @@ Added in this planning PR as **currently blocked (`PB-MATRIX`) design fixtures**
 
 ---
 
-## 5. Unresolved Decisions
+## 5. Agreed Scope & Explicit Non-Goals
 
-1. **Nested `matrix` inside `parallel` or `parallel` inside `matrix`**: Currently explicitly out of scope (`PB-MATRIX` / `PB-PARALLEL` blocker). Confirm this remains deferred beyond Increment 3.
-2. **`strategy.max-parallel`**: Currently omitted (unthrottled within GitHub plan limits). Confirm no Jenkins `matrix` option maps to `max-parallel` in Increment 3.
+1. **Nested `parallel` / `matrix` deferred**: `matrix` inside `parallel`, `parallel` inside `matrix`, and nested `matrix` inside `matrix` remain deferred beyond Increment 3 and are rejected with `PB-MATRIX` / `PB-PARALLEL` (`severity: blocker`).
+2. **`strategy.max-parallel` omitted**: `strategy.max-parallel` is omitted in Increment 3 (matrix concurrency runs unthrottled within GitHub plan limits).
