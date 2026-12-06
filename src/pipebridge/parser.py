@@ -2136,6 +2136,7 @@ class _Parser:
             tok = self._peek()
             if tok.kind == RBRACE:
                 stage.end_line = tok.line
+                stage.end_col = tok.col
                 self._advance()
                 if saw_failfast_tok is not None and not stage.is_parallel and not stage.is_matrix and not stage.blocked:
                     self._add(
@@ -2715,6 +2716,7 @@ class _Parser:
             tok = self._peek()
             if tok.kind == RBRACE:
                 branch.end_line = tok.line
+                branch.end_col = tok.col
                 self._advance()
                 return
             if tok.kind == EOF:
@@ -3967,6 +3969,7 @@ class _Parser:
             tok = self._peek()
             if tok.kind == RBRACE:
                 inner.end_line = tok.line
+                inner.end_col = tok.col
                 self._advance()
                 return
             if tok.kind == EOF:

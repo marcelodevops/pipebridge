@@ -407,6 +407,42 @@ def helperCall() {
         assert bad_map_analysis.job_graph.jobs[1].stages[0].blocked is True
         assert bad_map_analysis.job_graph.jobs[2].stages[0].blocked is False
 
+    def test_single_line_repeated_inner_stage_names_clears_only_second_owner(self) -> None:
+        # Both matrix parents and their inner 'Run' stages are on line 1.
+        src = (
+            "pipeline { agent any; stages { "
+            "stage('M1') { matrix { axes { axis { name 'OS'; values 'linux' } } "
+            "stages { stage('Run') { steps { sh 'echo m1' } } } } }; "
+            "stage('M2') { matrix { axes { axis { name 'OS'; values 'macos' } } "
+            "stages { stage('Run') { steps { withCredentials([string(credentialsId: 'missing-id', variable: 'TOK')]) { sh 'echo m2' } } } } } } "
+            "} }"
+        )
+        analysis = analyze_source(src)
+        assert any(f.code == PB_CRED_MAP for f in analysis.findings)
+        m1_job, m2_job = analysis.job_graph.jobs
+        assert m1_job.stages[0].blocked is False
+        assert len(m1_job.stages[0].steps) == 1
+        assert m2_job.stages[0].blocked is True
+        assert m2_job.stages[0].steps == []
+
+        # Helper-origin binding on the same single line inside M2's inner 'Run'
+        src_helper = (
+            "pipeline { agent any; stages { "
+            "stage('M1') { matrix { axes { axis { name 'OS'; values 'linux' } } "
+            "stages { stage('Run') { steps { sh 'echo m1' } } } } }; "
+            "stage('M2') { matrix { axes { axis { name 'OS'; values 'macos' } } "
+            "stages { stage('Run') { steps { useMissingCred() } } } } } "
+            "} }\n"
+            "def useMissingCred() { withCredentials([string(credentialsId: 'missing-id', variable: 'TOK')]) { sh 'echo h' } }\n"
+        )
+        a_helper = analyze_source(src_helper)
+        assert any(f.code == PB_CRED_MAP for f in a_helper.findings)
+        h_m1, h_m2 = a_helper.job_graph.jobs
+        assert h_m1.stages[0].blocked is False
+        assert len(h_m1.stages[0].steps) == 1
+        assert h_m2.stages[0].blocked is True
+        assert h_m2.stages[0].steps == []
+
 
 class TestMatrixStashesAndWorkspaceContracts:
     def test_upstream_fanout_and_same_cell_local_stash_allowed(self) -> None:

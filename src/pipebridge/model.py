@@ -194,6 +194,7 @@ class Stage:
     # (offset_in_name, line, col) of literal '$' characters in the name.
     dollar_spans: tuple[tuple[int, int, int], ...] = ()
     end_line: int | None = None
+    end_col: int | None = None
     is_parallel: bool = False
     branches: list[Stage] = field(default_factory=list)
     is_matrix: bool = False
@@ -276,17 +277,26 @@ def find_stage_for_binding(
     pipeline: Pipeline | None,
     entry: CredentialBinding,
 ) -> Stage | None:
-    """Resolve the exact Stage owning ``entry`` using source-line containment."""
+    """Resolve the exact Stage owning ``entry`` using full (line, col) span containment."""
     if pipeline is None:
         return None
     entry_line = entry.span.line
+    entry_col = entry.span.col
     if entry.call_chain:
         root = entry.call_chain[0]
         at_idx = root.rfind("@")
         if at_idx != -1:
-            line_str = root[at_idx + 1 :].split(":", 1)[0]
-            if line_str.isdigit():
-                entry_line = int(line_str)
+            loc = root[at_idx + 1 :]
+            if ":" in loc:
+                line_str, col_str = loc.split(":", 1)
+                if line_str.isdigit():
+                    entry_line = int(line_str)
+                if col_str.isdigit():
+                    entry_col = int(col_str)
+            elif loc.isdigit():
+                entry_line = int(loc)
+                entry_col = 0
+    entry_pos = (entry_line, entry_col)
     chosen: Stage | None = None
     for stage in pipeline.stages:
         matrix_stages = stage.matrix.stages if stage.matrix is not None else ()
@@ -299,11 +309,17 @@ def find_stage_for_binding(
             )
             if cand.name != entry.stage_name and qualified != entry.stage_name:
                 continue
-            if cand.span.line > entry_line:
+            start_pos = (cand.span.line, cand.span.col)
+            if start_pos > entry_pos:
                 continue
-            if cand.end_line is not None and entry_line > cand.end_line:
-                continue
-            if chosen is None or cand.span.line > chosen.span.line:
+            if cand.end_line is not None:
+                end_pos = (
+                    cand.end_line,
+                    cand.end_col if cand.end_col is not None else 10**9,
+                )
+                if entry_pos > end_pos:
+                    continue
+            if chosen is None or start_pos > (chosen.span.line, chosen.span.col):
                 chosen = cand
     return chosen
 
