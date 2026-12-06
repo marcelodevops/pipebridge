@@ -554,6 +554,9 @@ def _collect_library_scripts(analysis, output_dir: Path) -> list[tuple[Path, str
         if stage.is_parallel and stage.branches:
             if not stage.blocked:
                 stages_to_scan.extend(stage.branches)
+        elif stage.is_matrix and stage.matrix is not None:
+            if not stage.blocked:
+                stages_to_scan.extend(stage.matrix.stages)
         else:
             stages_to_scan.append(stage)
     for stage in stages_to_scan:

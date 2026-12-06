@@ -149,23 +149,6 @@ def analyze_source(
     findings.extend(ws_findings)
 
     if pipeline is not None:
-        for stage in pipeline.stages:
-            if stage.is_matrix and stage.matrix is not None:
-                span = stage.matrix.span or stage.span
-                findings.append(
-                    Finding(
-                        code=PB_MATRIX,
-                        severity=SEVERITY_BLOCKER,
-                        construct="matrix execution",
-                        message=(
-                            f"Stage '{stage.name}' uses matrix execution "
-                            "(Matrix workflow lowering pending)."
-                        ),
-                        line=span.line,
-                        col=span.col,
-                        suggestion="Matrix workflow lowering will be enabled in Slice 3.",
-                    )
-                )
         findings.extend(_standard_assumptions(pipeline, job_graph))
         findings.extend(_scan_translated(pipeline))
 
