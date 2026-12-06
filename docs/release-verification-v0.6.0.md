@@ -44,6 +44,7 @@ Records the publication and independent post-publication verification of
 - Confirmed `v0.6.0^{commit}` resolves to `6c52160e1e2b801e1a1774321997f0f835dac899`
   and `gh release view v0.6.0` reports `isDraft: false, isPrerelease: true`.
 - Installed the downloaded wheel and sdist into separate fresh virtual
-  environments outside the checkout (`PYTHONPATH` unset) and passed
-  `pipebridge --version` (`pipebridge 0.6.0`) and
-  `scripts/validate-python-build-example.py` on both.
+  environments outside the checkout (`PYTHONPATH` unset) and verified on both:
+  - `pipebridge --version` (`pipebridge 0.6.0`) and `scripts/validate-python-build-example.py` (`ALL EXAMPLE VALIDATION STEPS PASSED`).
+  - Parallel + cross-job stash `convert` (`examples/parallel-matrix/success/build-parallel-package.Jenkinsfile` + `--workspace-contract`) and `actionlint` (`exit 0`).
+  - `discover-credentials` against a local mock HTTP server covering exit `0`/`1`/`2`, JSON `stdout`, all three generated files (`credential-discovery.json`, `credential-discovery.md`, `proposed-credential-map.json`), overwrite refusal/`--force`, and `--secrets-ready` gating on `convert`.

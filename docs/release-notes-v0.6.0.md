@@ -5,7 +5,7 @@
 > (`v0.6.0` tag on `6c52160e1e2b801e1a1774321997f0f835dac899`,
 > verification in [`release-verification-v0.6.0.md`](release-verification-v0.6.0.md)).
 >
-> **Version choice:** The latest published GitHub release is `v0.3.0`.
+> **Version choice:** At version selection, the latest published GitHub release was `v0.3.0`.
 > Versions `0.4.0` and `0.5.0` were prepared on `main` (PRs #24 and #30) but
 > were never tagged or published. `0.6.0` is chosen as the next monotonic
 > minor version so it does not collide with or downgrade past existing `0.4.0`
