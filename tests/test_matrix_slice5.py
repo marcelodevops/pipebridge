@@ -170,16 +170,112 @@ class TestPromotedSuccessFixturesE2E:
             assert (ws / "dist" / "app.txt").read_text(encoding="utf-8") == "artifact-payload\n"
             assert (ws / "cell-local.txt").read_text(encoding="utf-8") == marker
 
-        # Simulate step failure in cell 0 + always() cleanup -> cell 1 temp root untouched
-        assert subprocess.run(["bash", "-c", "exit 1"], check=False).returncode == 1
-        subprocess.run(
-            ["bash", "-eo", "pipefail", "-c", cleanup["run"]],
-            cwd=c0_ws,
-            env={**os.environ, "RUNNER_TEMP": str(runner_temp), "PIPEBRIDGE_STASH_ROOT": str(roots["0"])},
-            check=True,
+        # Verify generated-step failure propagation: a failing generated inner step prevents
+        # subsequent non-always() generated steps from running, while always() cleanup still runs
+        # and leaves sibling cell temp roots untouched.
+        fail_jf = tmp_path / "FailProp.Jenkinsfile"
+        fail_jf.write_text(
+            """pipeline {
+    agent any
+    stages {
+        stage('Cross-Matrix') {
+            matrix {
+                axes { axis { name 'CELL'; values 'c0', 'c1' } }
+                stages {
+                    stage('StepOne') {
+                        steps {
+                            sh 'echo "ok" > local.txt'
+                            stash name: 'cell-tmp', includes: 'local.txt'
+                            sh 'false'
+                        }
+                    }
+                    stage('SentinelStage') {
+                        steps {
+                            sh 'echo "SENTINEL_RAN" > sentinel.txt'
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+""",
+            encoding="utf-8",
         )
-        assert not roots["0"].exists()
-        assert roots["1"].exists()
+        fail_ws = tmp_path / "fail-ws.json"
+        fail_ws.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "isolated_jobs_acknowledged": True,
+                    "jobs": {"cross-matrix": {"produces_stashes": [], "consumes_stashes": []}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        assert (
+            cli_main(
+                [
+                    "convert",
+                    str(fail_jf),
+                    "--workspace-contract",
+                    str(fail_ws),
+                    "--output",
+                    "fail-out",
+                ]
+            )
+            == 0
+        )
+        fail_out = tmp_path / "fail-out"
+        _assert_actionlint(fail_out / "workflow.yml")
+        fail_wf = yaml.safe_load((fail_out / "workflow.yml").read_text(encoding="utf-8"))
+        fail_steps = fail_wf["jobs"]["cross-matrix"]["steps"]
+        fail_cleanup = next(s for s in fail_steps if s.get("name") == "Remove pipebridge stash")
+        f_c0_ws = tmp_path / "fail-c0-ws"
+        f_c1_ws = tmp_path / "fail-c1-ws"
+        for ws in (f_c0_ws, f_c1_ws):
+            ws.mkdir()
+            shutil.copytree(fail_out / "scripts", ws / "fail-out" / "scripts")
+        f_c0_root = Path(sub(fail_cleanup["env"]["PIPEBRIDGE_STASH_ROOT"], "cross-matrix", "0"))
+        f_c1_root = Path(sub(fail_cleanup["env"]["PIPEBRIDGE_STASH_ROOT"], "cross-matrix", "1"))
+        (f_c1_root / "local" / "cell-tmp").mkdir(parents=True)
+        (f_c1_root / "local" / "cell-tmp" / "local.txt").write_text("sibling\n", encoding="utf-8")
+
+        # Execute generated steps for Cell 0 following GitHub Actions step-failure semantics:
+        # stop normal steps on first non-zero exit, then execute steps with if == "always()".
+        step_failed = False
+        ran_steps: list[str] = []
+        for step in fail_steps:
+            cond = step.get("if")
+            if "run" not in step:
+                continue
+            if step_failed and cond != "always()":
+                continue
+            ran_steps.append(step["name"])
+            step_env = {
+                **os.environ,
+                "GITHUB_WORKSPACE": str(f_c0_ws),
+                "RUNNER_TEMP": str(runner_temp),
+                **{
+                    k: (str(f_c0_root) if k == "PIPEBRIDGE_STASH_ROOT" else str(v))
+                    for k, v in (step.get("env") or {}).items()
+                },
+            }
+            proc = subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", step["run"]],
+                cwd=f_c0_ws,
+                env=step_env,
+                check=False,
+            )
+            if proc.returncode != 0 and not step.get("continue-on-error"):
+                step_failed = True
+
+        assert step_failed is True
+        assert "SentinelStage" not in ran_steps
+        assert "Remove pipebridge stash" in ran_steps
+        assert not (f_c0_ws / "sentinel.txt").exists()
+        assert not f_c0_root.exists()
+        assert (f_c1_root / "local" / "cell-tmp" / "local.txt").read_text(encoding="utf-8") == "sibling\n"
 
 
 class TestNegativeFixturesContractsAndOverwrite:

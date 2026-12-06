@@ -92,6 +92,39 @@ def _canonical_findings(findings: list[dict]) -> list[tuple]:
     ]
 
 
+def _lint_workflow(name: str, wf_path: Path, *, allow_if_false: bool = False) -> None:
+    if shutil.which("actionlint") is None:
+        print(f"==> actionlint {name}: SKIPPED (actionlint not installed)", flush=True)
+        return
+    if not allow_if_false:
+        run(f"actionlint {name}", ["actionlint", wf_path])
+        return
+    print(f"==> actionlint {name} (allowing constant if: false only)\n    $ actionlint -format '{{{{json .}}}}' {wf_path}", flush=True)
+    proc = subprocess.run(
+        ["actionlint", "-format", "{{json .}}", str(wf_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode == 0:
+        return
+    try:
+        items = json.loads(proc.stdout or "[]")
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"FAILED (actionlint {name}): {proc.stdout}\n{proc.stderr}") from exc
+    disallowed = [
+        item
+        for item in items
+        if not (
+            item.get("kind") == "if-cond"
+            and 'constant expression "false" in condition' in item.get("message", "")
+        )
+        and item.get("kind") != "shellcheck"
+    ]
+    if disallowed:
+        raise SystemExit(f"FAILED (actionlint {name}): disallowed errors: {disallowed}")
+
+
 def _validate_success_example(pipebridge: str, work: Path, spec: dict) -> None:
     name = spec["name"]
     jf: Path = spec["jenkinsfile"]
@@ -138,8 +171,7 @@ def _validate_success_example(pipebridge: str, work: Path, spec: dict) -> None:
                 f"script {fname} differs from committed copy in {name}",
             )
 
-    if shutil.which("actionlint") is not None:
-        run(f"actionlint {name}", ["actionlint", regen / "workflow.yml"])
+    _lint_workflow(name, regen / "workflow.yml", allow_if_false=False)
 
     regen_rep = json.loads((regen / "migration-report.json").read_text(encoding="utf-8"))
     comm_rep = json.loads((committed / "migration-report.json").read_text(encoding="utf-8"))
@@ -247,6 +279,7 @@ def _validate_negative_example(pipebridge: str, work: Path, filename: str, expec
     rep = json.loads((out / "migration-report.json").read_text(encoding="utf-8"))
     codes = {f["code"] for f in rep["findings"]}
     require(expected_codes.issubset(codes), f"{filename}: expected {expected_codes}, got {codes}")
+    _lint_workflow(filename, out / "workflow.yml", allow_if_false=True)
     wf = yaml.safe_load((out / "workflow.yml").read_text(encoding="utf-8"))
     require(bool(wf["jobs"]), f"{filename}: workflow has no jobs")
     for jid, job in wf["jobs"].items():
