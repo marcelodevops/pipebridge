@@ -1,8 +1,8 @@
 # Migration report
 
 - **Source:** `examples/parallel-matrix/success/matrix-fanout-local-stash.Jenkinsfile` (sha256 `976c1b7edb69752a39bacb5fe4c2efa2b1f5eaadb51db67c5a54eba1ead2ac08`)
-- **Tool:** pipebridge 0.6.0
-- **Generated:** 2026-12-06T20:44:10Z
+- **Tool:** pipebridge 0.7.0
+- **Generated:** 2026-12-06T23:24:58Z
 - **Result:** converted without blockers (review assumptions below)
 - **Exit code:** 0
 
