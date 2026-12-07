@@ -4,9 +4,10 @@ Status: **translation remains planned and blocked**. `tools` remains `PB-TOOLS`.
 Slice 1 implements only the standalone [local tool-map loader](../src/pipebridge/toolmap.py)
 and [no-tools compatibility baselines](../tests/baselines/tools-slice1/README.md).
 Slice 2 adds bounded tools-section parsing and persistent **internal, blocked**
-source inventory. There is no CLI tool-map flag, map resolution, inventory report
-field, setup emission or tool enablement. Later-slice behavior and runtime gates
-below remain proposed and unverified.
+source inventory. Slice 3 adds the standalone [static resolver](../src/pipebridge/toolresolver.py)
+for exact mapping and conservative M1 eligibility checks. There is no CLI tool-map
+flag, report expansion, setup emission or tool enablement. Later-slice behavior
+and runtime gates below remain proposed and unverified.
 Reviewed 2026-12-07 against `origin/main` at
 `a938daec5a6e41ab5e23ce3fd5ce15bfc0934a32` (v0.7.0 source).
 This design specializes the [remaining blocker roadmap](remaining-blocker-roadmap.md#4-tools-resolve-installation-intent-explicitly).
@@ -244,6 +245,85 @@ finding. Unsupported argument details otherwise remain internal; no new finding
 codes or report fields are introduced. Recoverable tools errors remain blocked
 analysis (exit 2); existing lexer/required-structure errors still exit 1. Every
 generated job stays disabled. Slice 1 no-tools output baselines are unchanged.
+
+### Slice 3 static resolver contract (implemented, Python API only)
+
+`resolve_tools(analysis, tool_map)` consumes the existing `AnalysisResult` and
+already loaded `ToolMap` (or `None`). It does not read source/map files, reparse
+Groovy, inspect shell text, modify findings/inventories or run any subprocess,
+network request, version probe or installation. Source declarations remain
+immutable and `status="blocked"`; separate frozen result records carry mapping
+and eligibility evidence. No caller in analyze/convert is wired to this API.
+
+- `ToolResolution.entries` preserves declaration order. Each `ResolvedTool`
+  retains the original declaration with spans/qualified owners, the exact
+  matched `requested: ToolEntry` or `None`, original array `entry_pointer`,
+  primary `status`, all `issues`, and `runtime_verification="not_performed"`.
+  Requested version/distribution/package/architecture/adapter and the Maven
+  acknowledgement come directly from the validated entry; no aliases are
+  normalized and no values are substituted. The M1 version syntax check is
+  shared with the loader. Unavailable but structurally valid exact versions
+  remain requests, with availability explicitly unverified.
+- Statuses distinguish `mapped`, `missing_mapping`, `unsupported_declaration`,
+  `unsupported_scope`, `unsupported_runner`, `unacknowledged_contract`, and
+  `environment_collision`. They and the associated reason strings are internal
+  API classifications, **not new finding codes**. Local declaration/scope or
+  missing-map issues precede shared eligibility issues in an entry's primary
+  status; the complete issue tuple retains every observed rejection reason.
+  A non-null request records an exact lookup even if later eligibility fails.
+- Static eligibility requires exactly one valid literal pipeline JDK section
+  and declaration, the fixed Temurin/JDK adapter and complete patch/build,
+  acknowledged Linux x64 `ubuntu-latest` download contract and accepted Maven
+  side effects. The source and graph must use the legacy sequential path with
+  one sequential job and no dependencies. A one-job parallel graph, diagnostic
+  parallel/matrix source, stage agents/overrides, self-hosted/container/none
+  agents and tools/when combinations remain ineligible. A job count alone
+  cannot establish eligibility. All mappings, including unused Python-created
+  target entries, are checked for the fixed target/acknowledgement contract.
+- `collisions` contains only retained environment/credential/axis names and
+  provenance, never environment/secret values. Reserved-name matching is
+  case-insensitive, including `JAVA_HOME_*`. Pipeline/stage environments,
+  retained matrix stages, and every persistent credential variable
+  are inspected regardless of clearing/resolution status. Credential records
+  retain binding ID, helper/library call chain, source span/path, raw stage
+  label and qualified owner path where the existing model can identify it.
+  Empty credential owners mean unknown ownership, not pipeline scope.
+- `unused_mappings` lists valid unreferenced entries in exact identity order,
+  with their original JSON array pointers; it is informational. A literal
+  reference counts as referenced even if its contract is unacknowledged or its
+  source scope is unsupported. This does not mean it was translated or run.
+- The loader now retains the supplied map path, SHA-256 of the bounded **raw
+  file bytes**, and pointers before sorting entries. These are internal
+  `ToolMap` fields, not extra accepted JSON members. `map_metadata` copies this
+  provenance, schema and runner contract without rereading the file. Paths,
+  hashes and pointers can be `None` for Python-created maps; no provenance is
+  fabricated. Callers must supply the original validated map, not represent
+  mutable caller changes as verified file contents.
+- `source_sha256` and the ordered `source_blockers` preserve source provenance
+  and **all** original blockers, including PB-TOOLS and unrelated credentials,
+  helpers, workspace and conditions. A valid tool mapping plus an unrelated
+  source blocker may pass tools-only eligibility; it still cannot convert.
+  `static_eligible` is only a tools-specific decision, and `conversion_enabled`
+  is invariant `False`. Reports and workflow emission remain unchanged.
+
+**Shared-analysis dependency, deliberately not patched in this slice:**
+Diagnostic stage traversal currently discards environment variables and does
+not expand helper bodies. Some rejected credential headers also discard their
+variable names. Their absence is not collision-free evidence. The resolver
+returns `incomplete_analysis` when retained stages lack normal closing spans,
+library calls/operations are unresolved, credential variables are unknown, or
+existing unsupported credential/environment-value findings signal missing
+scope evidence. Known collisions are still returned alongside this gate.
+
+For example, a root tools section encountered after normally parsed stages can
+have complete retained analysis, while early pipeline tools can trigger
+incomplete diagnostic-only stage records. This is an analysis persistence
+limitation, not a Jenkins source-order rule; no source rewriting or reordering
+is performed or recommended. A later shared slice must retain stage environment
+scopes, rejected credential variable provenance and bounded helper analysis
+through clearing before those cases can qualify. This slice does not alter
+parser.py, workflow.py, stash.py, credentials.py, wheneval.py or when tests to
+fill that gap. Opaque source stays opaque and existing blockers stay active.
 
 ## 4. Proposed adapter and activation order
 

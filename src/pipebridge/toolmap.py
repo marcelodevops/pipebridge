@@ -1,17 +1,18 @@
 """Strict local tool-installation mappings, independent of translation.
 
 Installation names are opaque, exact keys. Loading never resolves versions,
-contacts Jenkins/vendors, executes commands, or installs anything. CLI wiring,
-source declaration resolution and runner eligibility belong to later slices.
+contacts Jenkins/vendors, executes commands, or installs anything. This module
+does not perform CLI wiring, declaration resolution or runner eligibility.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -66,6 +67,9 @@ class ToolMap:
     schema_version: Literal[1]
     runner_contract: ToolRunnerContract
     entries: dict[tuple[str, str], ToolEntry]
+    source_path: str | None = None
+    source_sha256: str | None = None
+    entry_pointers: dict[tuple[str, str], str] = field(default_factory=dict)
 
 
 def _check_depth(text: str) -> None:
@@ -129,6 +133,18 @@ def _fixed_values(data: dict, expected: dict[str, str], context: str) -> None:
             raise ToolMapError(f"tool map {context}.{key} has an unsupported value or type")
 
 
+def valid_tool_installation(value: object) -> bool:
+    """Exact decoded installation label, with no normalization or inference."""
+    return (isinstance(value, str) and 1 <= len(value) <= 128
+            and not any(unicodedata.category(char) == "Cc" for char in value)
+            and "${{" not in value)
+
+
+def valid_jdk_version(value: object) -> bool:
+    """M1 exact patch/build syntax; not a runtime availability check."""
+    return isinstance(value, str) and len(value) <= 32 and _VERSION_RE.fullmatch(value) is not None
+
+
 def load_tool_map(path: Path) -> ToolMap:
     """Read at most 65537 bytes and validate the complete schema, including unused entries.
 
@@ -171,25 +187,28 @@ def load_tool_map(path: Path) -> ToolMap:
     if not isinstance(tools, list) or not 1 <= len(tools) <= 32:
         raise ToolMapError("tool map tools must be an array of 1..32 entries")
     entries: dict[tuple[str, str], ToolEntry] = {}
+    pointers: dict[tuple[str, str], str] = {}
     for index, raw_entry in enumerate(tools):
         context = f"tools[{index}]"
         entry = _object(raw_entry, set(_TOOL_VALUES) | {"installation", "version"}, context)
         _fixed_values(entry, _TOOL_VALUES, context)
         name = entry["installation"]
-        if (not isinstance(name, str) or not 1 <= len(name) <= 128
-                or any(unicodedata.category(char) == "Cc" for char in name)
-                or "${{" in name):
+        if not valid_tool_installation(name):
             raise ToolMapError(f"tool map {context}.installation must be 1..128 characters without controls or expressions")
         version = entry["version"]
-        if (not isinstance(version, str) or len(version) > 32
-                or _VERSION_RE.fullmatch(version) is None):
+        if not valid_jdk_version(version):
             raise ToolMapError(f"tool map {context}.version must be an exact 17/21 patch+build version")
         identity = (entry["type"], name)
         if identity in entries:
             raise ToolMapError("tool map contains a duplicate tool identity")
+        pointers[identity] = f"/tools/{index}"
         entries[identity] = ToolEntry(
             tool_type=entry["type"], installation=name, adapter=entry["adapter"],
             version=version, distribution=entry["distribution"], package=entry["package"],
             architecture=entry["architecture"], maven_configuration=entry["maven_configuration"],
         )
-    return ToolMap(1, ToolRunnerContract(**runner), dict(sorted(entries.items())))
+    return ToolMap(
+        1, ToolRunnerContract(**runner), dict(sorted(entries.items())),
+        source_path=str(path), source_sha256=hashlib.sha256(raw).hexdigest(),
+        entry_pointers=pointers,
+    )
