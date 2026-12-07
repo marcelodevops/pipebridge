@@ -37,6 +37,7 @@ from .findings import (
     PB_POST,
     PB_SCRIPT,
     PB_SYNTAX,
+    PB_WHEN,
 )
 
 # Findings that leave pipeline regions opaque/unparsed for withCredentials extraction.
@@ -52,6 +53,7 @@ SOURCE_INCOMPLETE_FINDING_CODES = frozenset(
         PB_PARALLEL,
         PB_MATRIX,
         PB_MATRIX_LIMIT,
+        PB_WHEN,
     }
 )
 
