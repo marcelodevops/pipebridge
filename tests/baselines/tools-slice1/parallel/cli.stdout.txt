@@ -1,0 +1,2 @@
+Wrote migration/workflow.yml, migration/migration-report.md, migration/migration-report.json
+Result: 0 blocker(s), 0 warning(s), 5 info finding(s); exit code 0

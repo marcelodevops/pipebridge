@@ -1,0 +1,214 @@
+{
+  "tool": {
+    "name": "pipebridge",
+    "version": "0.7.0"
+  },
+  "generated_at": "2026-12-07T00:00:00Z",
+  "source": {
+    "path": "Jenkinsfile",
+    "sha256": "2c986ed778bd75556627f6f8623edf2c4a8371e9c545f81ba5f87009f0924ae5"
+  },
+  "exit_code": 2,
+  "summary": {
+    "blockers": 2,
+    "warnings": 1,
+    "info": 6,
+    "translated_stages": 3,
+    "translated_steps": 4
+  },
+  "findings": [
+    {
+      "code": "PB-ASSUME-SHELL",
+      "severity": "info",
+      "construct": "shell execution environment",
+      "message": "Steps run under 'bash --noprofile --norc -eo pipefail' on GitHub Actions; Jenkins 'sh' uses '/bin/sh -xe'. Shell differences (pipefail, tracing, tool availability) may change behavior.",
+      "line": 1,
+      "col": 1,
+      "suggestion": "Review each command under 'set -eo pipefail' bash semantics."
+    },
+    {
+      "code": "PB-SINGLE-JOB",
+      "severity": "info",
+      "construct": "sequential stages",
+      "message": "All sequential stages are kept in a single GitHub Actions job so filesystem state (the Jenkins executor workspace) is preserved between stages.",
+      "line": 1,
+      "col": 1,
+      "suggestion": "Split into multiple jobs only with explicit needs/ and artifact passing."
+    },
+    {
+      "code": "PB-TRIGGER-MANUAL",
+      "severity": "info",
+      "construct": "workflow trigger",
+      "message": "The generated workflow triggers on workflow_dispatch only.",
+      "line": 1,
+      "col": 1,
+      "suggestion": "Add push/pull_request/schedule triggers deliberately after review."
+    },
+    {
+      "code": "PB-ASSUME-RUNNER",
+      "severity": "info",
+      "construct": "agent any",
+      "message": "'agent any' does not establish the required OS, installed tools, or network access; the generated workflow assumes the 'ubuntu-latest' runner.",
+      "line": 2,
+      "col": 5,
+      "suggestion": "Verify the runner image provides every tool the commands need."
+    },
+    {
+      "code": "PB-ASSUME-CHECKOUT",
+      "severity": "info",
+      "construct": "default SCM checkout (implicit)",
+      "message": "Jenkins checks out source from SCM before the first stage (default checkout). An implicit 'Checkout source (implicit)' step was inserted before the first translated step, in addition to any explicit 'checkout scm' steps (Jenkins performs both; checkouts are not deduplicated). This assumes the workflow runs in the migrated source repository.",
+      "line": 7,
+      "col": 9,
+      "suggestion": "If the Jenkins job did not check out source (e.g. it only used artifacts), remove the implicit checkout step."
+    },
+    {
+      "code": "PB-ASSUME-CHECKOUT",
+      "severity": "info",
+      "construct": "checkout scm",
+      "message": "'checkout scm' is translated to the pinned actions/checkout step; the workflow is assumed to run in the migrated source repository.",
+      "line": 9,
+      "col": 17,
+      "suggestion": "Confirm the workflow's repository matches the Jenkins SCM."
+    },
+    {
+      "code": "PB-JENV",
+      "severity": "warning",
+      "construct": "sh command",
+      "message": "Jenkins-specific variable 'BUILD_NUMBER' is referenced in shell text.",
+      "line": 16,
+      "col": 42,
+      "suggestion": "Map it to a GitHub Actions equivalent (e.g. github.run_number) or remove it, deliberately."
+    },
+    {
+      "code": "PB-INPUT",
+      "severity": "blocker",
+      "construct": "input approval gate",
+      "message": "Stage 'Deploy' waits for interactive approval; no workflow_dispatch equivalent exists.",
+      "line": 20,
+      "col": 13,
+      "suggestion": "Use a GitHub environment with required reviewers and attach the deploy steps to a deployment job."
+    },
+    {
+      "code": "PB-INTERP",
+      "severity": "blocker",
+      "construct": "Groovy interpolated string in echo",
+      "message": "In stage 'Deploy': Groovy would substitute '${BUILD_NUMBER}' at pipeline runtime; pipebridge only translates string forms whose meaning can be preserved.",
+      "line": 24,
+      "col": 39,
+      "suggestion": "Compute the value in a workflow step (e.g. from the github context) and pass it as a shell variable, deliberately chosen by a human."
+    }
+  ],
+  "blockers": [
+    "PB-INPUT",
+    "PB-INTERP"
+  ],
+  "assumptions": [
+    "PB-ASSUME-SHELL",
+    "PB-SINGLE-JOB",
+    "PB-TRIGGER-MANUAL",
+    "PB-ASSUME-RUNNER",
+    "PB-ASSUME-CHECKOUT",
+    "PB-ASSUME-CHECKOUT"
+  ],
+  "translated": [
+    {
+      "stage": "Init",
+      "source_line": 7,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "checkout",
+          "source_line": 9,
+          "detail": "checkout scm"
+        },
+        {
+          "kind": "sh",
+          "source_line": 10,
+          "detail": "terraform init -input=false"
+        }
+      ]
+    },
+    {
+      "stage": "Plan",
+      "source_line": 13,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "sh",
+          "source_line": 15,
+          "detail": "terraform plan -out=tfplan"
+        },
+        {
+          "kind": "sh",
+          "source_line": 16,
+          "detail": "echo \"Plan for build $BUILD_NUMBER ready\""
+        }
+      ]
+    },
+    {
+      "stage": "Deploy",
+      "source_line": 19,
+      "blocked": true,
+      "steps": []
+    }
+  ],
+  "jobs": [
+    {
+      "id": "migrated-pipeline",
+      "name": "migrated-pipeline",
+      "kind": "sequential",
+      "needs": [],
+      "runs_on": "ubuntu-latest",
+      "blocked": true,
+      "stages": [
+        "Init",
+        "Plan",
+        "Deploy"
+      ],
+      "stashes_produced": [],
+      "stashes_consumed": [],
+      "artifact_stashes": []
+    }
+  ],
+  "workspace_contract": {
+    "required": false,
+    "supplied": false,
+    "status": "not_required",
+    "expected_contract": {
+      "schema_version": 1,
+      "isolated_jobs_acknowledged": true,
+      "jobs": {}
+    }
+  },
+  "credentials": {
+    "map_supplied": false,
+    "setup_acknowledged": false,
+    "bindings": [],
+    "required_secrets": [],
+    "checklist": []
+  },
+  "libraries": {
+    "map_supplied": false,
+    "conversion_deferred": false,
+    "loaded": [],
+    "calls": []
+  },
+  "validation": {
+    "yaml_parse": {
+      "ok": true,
+      "error": null,
+      "note": "yaml.safe_load"
+    },
+    "actionlint": {
+      "available": false,
+      "ok": null,
+      "exit_code": null,
+      "output": "actionlint is not installed; workflow linting was skipped."
+    },
+    "runtime": {
+      "performed": false,
+      "note": "Not performed: pipebridge does not execute generated workflows. YAML parsing and actionlint are static checks only; validate at runtime by dispatching the workflow manually."
+    }
+  }
+}
