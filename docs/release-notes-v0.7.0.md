@@ -1,9 +1,9 @@
 # Release notes — pipebridge v0.7.0 (ALPHA)
 
-> **Status: release preparation (not yet tagged or published).**
-> Installation links in [`README.md`](../README.md) continue to point to the
-> published [`v0.6.0`](https://github.com/marcelodevops/pipebridge/releases/tag/v0.6.0)
-> prerelease until `v0.7.0` is tagged and published.
+> **Status: published alpha prerelease.** Published at
+> <https://github.com/marcelodevops/pipebridge/releases/tag/v0.7.0>
+> (`v0.7.0` tag on `2848ccd0aa89533bbce007b9356ccb293ab4fa08`,
+> verification in [`release-verification-v0.7.0.md`](release-verification-v0.7.0.md)).
 
 ## What v0.7.0 covers
 
