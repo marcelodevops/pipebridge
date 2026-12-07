@@ -755,3 +755,184 @@ def test_tools_plus_when_stays_blocked_and_discovery_coverage_honest(
         source_findings=res_bad.findings,
     )
     assert artifacts.report_json["source_inventory_coverage"] == "incomplete"
+
+
+def _nested_not_body(not_levels: int, leaf: str = "environment name: 'A', value: '1'") -> str:
+    body = leaf
+    for _ in range(not_levels):
+        body = f"not {{ {body} }}"
+    return body
+
+
+def test_implicit_conjunction_depth_alignment_and_actual_command_execution(
+    tmp_path: Path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+
+    # 1) Implicit conjunction with a depth-19 child -> total serialized AST depth 20 -> allowed & runs
+    inner_19 = _nested_not_body(18)  # 18 nots + 1 env = depth 19
+    jf_ok = tmp_path / "ok.Jenkinsfile"
+    jf_ok.write_text(
+        f"""pipeline {{
+    agent any
+    stages {{
+        stage('Depth20Implicit') {{
+            when {{
+                {inner_19}
+                environment name: 'EXTRA', value: 'yes'
+            }}
+            steps {{ sh 'echo ok' }}
+        }}
+    }}
+}}
+""",
+        encoding="utf-8",
+    )
+    out_ok = Path("out_ok")
+    assert main(["convert", str(jf_ok), "--output", str(out_ok)]) == 0
+    wf_ok = yaml.safe_load((out_ok / "workflow.yml").read_text(encoding="utf-8"))
+    eval_step = next(
+        s for s in wf_ok["jobs"]["migrated-pipeline"]["steps"]
+        if s["name"] == "Evaluate when (Depth20Implicit)"
+    )
+    # Execute the actual emitted bash command directly
+    gh_out = tmp_path / "gh_out_depth20.txt"
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", eval_step["run"]],
+        cwd=tmp_path,
+        env={
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "GITHUB_OUTPUT": str(gh_out),
+            "A": "1",
+            "EXTRA": "yes",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert gh_out.read_text(encoding="utf-8") == "run=true\n"
+
+    # 2) Implicit conjunction with a depth-20 child -> total serialized AST depth 21 -> PB-WHEN blocker
+    inner_20 = _nested_not_body(19)  # 19 nots + 1 env = depth 20
+    jf_bad = tmp_path / "bad.Jenkinsfile"
+    jf_bad.write_text(
+        f"""pipeline {{
+    agent any
+    stages {{
+        stage('Depth21Implicit') {{
+            when {{
+                {inner_20}
+                environment name: 'EXTRA', value: 'yes'
+            }}
+            steps {{ sh 'echo nope' }}
+        }}
+    }}
+}}
+""",
+        encoding="utf-8",
+    )
+    out_bad = Path("out_bad")
+    assert main(["convert", str(jf_bad), "--output", str(out_bad)]) == 2
+    rep_bad = json.loads((out_bad / "migration-report.json").read_text(encoding="utf-8"))
+    assert PB_WHEN in rep_bad["blockers"]
+    assert "if: false" in (out_bad / "workflow.yml").read_text(encoding="utf-8")
+    assert not (out_bad / "scripts" / "pipebridge_when.py").exists()
+
+
+def test_when_ast_node_and_byte_boundaries_blocked_before_enablement(
+    tmp_path: Path, monkeypatch
+):
+    from pipebridge.model import Span, WhenAllOf, WhenEnv
+    from pipebridge.wheneval import (
+        MAX_WHEN_AST_BYTES,
+        MAX_WHEN_AST_NODES,
+        WHEN_HELPER_SOURCE,
+        validate_when_execution_bounds,
+    )
+
+    monkeypatch.chdir(tmp_path)
+
+    # 1) Byte boundary: exact MAX_WHEN_AST_BYTES (65,536) succeeds and executes emitted command
+    # {"op":"env","name":"K","value":""} is 33 bytes
+    prefix_len = len('{"op":"env","name":"K","value":""}')
+    exact_val = "x" * (MAX_WHEN_AST_BYTES - prefix_len)
+    jf_exact = tmp_path / "exact.Jenkinsfile"
+    jf_exact.write_text(
+        f"""pipeline {{
+    agent any
+    stages {{
+        stage('ExactBytes') {{
+            when {{ environment name: 'K', value: '{exact_val}' }}
+            steps {{ sh 'echo ok' }}
+        }}
+    }}
+}}
+""",
+        encoding="utf-8",
+    )
+    out_exact = Path("out_exact")
+    assert main(["convert", str(jf_exact), "--output", str(out_exact)]) == 0
+    wf_exact = yaml.safe_load((out_exact / "workflow.yml").read_text(encoding="utf-8"))
+    eval_step = next(
+        s for s in wf_exact["jobs"]["migrated-pipeline"]["steps"]
+        if s["name"] == "Evaluate when (ExactBytes)"
+    )
+    gh_out = tmp_path / "gh_out_exact.txt"
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", eval_step["run"]],
+        cwd=tmp_path,
+        env={
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "GITHUB_OUTPUT": str(gh_out),
+            "K": exact_val,
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert gh_out.read_text(encoding="utf-8") == "run=true\n"
+
+    # 2) Byte boundary + 1 (65,537 bytes): conversion produces PB-WHEN blocker and disabled workflow
+    over_val = "x" * (MAX_WHEN_AST_BYTES - prefix_len + 1)
+    jf_over = tmp_path / "over.Jenkinsfile"
+    jf_over.write_text(
+        f"""pipeline {{
+    agent any
+    stages {{
+        stage('OverBytes') {{
+            when {{ environment name: 'K', value: '{over_val}' }}
+            steps {{ sh 'echo nope' }}
+        }}
+    }}
+}}
+""",
+        encoding="utf-8",
+    )
+    out_over = Path("out_over")
+    assert main(["convert", str(jf_over), "--output", str(out_over)]) == 2
+    rep_over = json.loads((out_over / "migration-report.json").read_text(encoding="utf-8"))
+    assert PB_WHEN in rep_over["blockers"]
+    assert "if: false" in (out_over / "workflow.yml").read_text(encoding="utf-8")
+    assert not (out_over / "scripts" / "pipebridge_when.py").exists()
+
+    # 3) Node boundary: 10,000 nodes vs 10,001 nodes in validate_when_execution_bounds and evaluator
+    leaf = WhenEnv(name="A", value="1", span=Span(1, 1))
+    ast_10k = WhenAllOf(conditions=(leaf,) * (MAX_WHEN_AST_NODES - 1), span=Span(1, 1))
+    ast_10k_1 = WhenAllOf(conditions=(leaf,) * MAX_WHEN_AST_NODES, span=Span(1, 1))
+    # Node count check triggers on 10,001 nodes even before byte check
+    err_10k_1 = validate_when_execution_bounds(ast_10k_1)
+    assert err_10k_1 is not None and str(MAX_WHEN_AST_NODES) in err_10k_1
+    # 10,000 nodes passes node check (fails byte check only because 10k env nodes > 64 KiB)
+    err_10k = validate_when_execution_bounds(ast_10k)
+    assert err_10k is not None and str(MAX_WHEN_AST_BYTES) in err_10k
+
+    # Evaluator rejects > MAX_WHEN_AST_NODES directly
+    eval_script = tmp_path / "pipebridge_when.py"
+    eval_script.write_text(WHEN_HELPER_SOURCE, encoding="utf-8")
+    oversized_nodes_json = json.dumps(
+        {"op": "allOf", "conditions": [{"op": "env", "name": "A", "value": "1"}] * MAX_WHEN_AST_NODES}
+    )
+    gh_nodes = tmp_path / "gh_out_nodes.txt"
+    proc_nodes = _run_evaluator(eval_script, oversized_nodes_json, {"A": "1"}, gh_nodes)
+    assert proc_nodes.returncode != 0
+    assert not gh_nodes.exists()
