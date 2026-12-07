@@ -1,0 +1,61 @@
+pipeline {
+    agent any
+    environment {
+        RUN_BRANCH = 'no'
+        SKIP_INNER = '0'
+    }
+    stages {
+        stage('Seed') {
+            steps {
+                sh 'mkdir -p dist && echo "seed-payload" > dist/seed.txt'
+                stash name: 'seed', includes: 'dist/seed.txt'
+            }
+        }
+        stage('Fanout') {
+            parallel {
+                stage('BranchSkipped') {
+                    when { environment name: 'RUN_BRANCH', value: 'yes' }
+                    steps {
+                        sh 'echo "branch_skipped_should_not_run" > branch_skipped.txt'
+                    }
+                }
+                stage('BranchActive') {
+                    when { environment name: 'RUN_BRANCH', value: 'no' }
+                    steps {
+                        sh 'echo "branch_active_ok" > branch_active.txt'
+                    }
+                }
+            }
+        }
+        stage('MatrixBuild') {
+            matrix {
+                axes {
+                    axis {
+                        name 'TARGET'
+                        values 'linux', 'mac', 'true', 'null'
+                    }
+                }
+                stages {
+                    stage('OnlyLinux') {
+                        when { environment name: 'TARGET', value: 'linux' }
+                        steps {
+                            unstash 'seed'
+                            sh 'cat dist/seed.txt > linux_only.txt'
+                        }
+                    }
+                    stage('AlwaysInner') {
+                        when { not { environment name: 'SKIP_INNER', value: '1' } }
+                        steps {
+                            sh 'echo "${TARGET}" > cell_marker.txt'
+                        }
+                    }
+                }
+            }
+        }
+        stage('AfterFanout') {
+            steps {
+                sh 'echo "after_fanout_ok" > after_fanout.txt'
+            }
+        }
+    }
+}

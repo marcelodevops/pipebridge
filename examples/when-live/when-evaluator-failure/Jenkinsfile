@@ -1,0 +1,28 @@
+pipeline {
+    agent any
+    environment {
+        CONFLICT_VAR = 'alpha_synthetic'
+    }
+    stages {
+        stage('PopulateStash') {
+            steps {
+                sh 'echo "stash-payload" > pre_fail.txt'
+                stash name: 'pre-fail', includes: 'pre_fail.txt'
+            }
+        }
+        stage('ConflictStage') {
+            when { environment name: 'CONFLICT_VAR', value: 'alpha_synthetic' }
+            environment {
+                conflict_var = 'beta_synthetic'
+            }
+            steps {
+                sh 'echo "should_not_run_after_conflict" > conflict_ran.txt'
+            }
+        }
+        stage('AfterConflict') {
+            steps {
+                sh 'echo "should_not_run_after_failure" > after_conflict.txt'
+            }
+        }
+    }
+}

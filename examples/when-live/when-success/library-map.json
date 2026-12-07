@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "libraries": {
+    "when-live-lib": {
+      "path": "when-live-lib"
+    }
+  }
+}
