@@ -10,12 +10,14 @@ the project adheres to [Semantic Versioning](https://semver.org/).
 `failFast` support, per-cell stash isolation, upstream artifact fan-out, and
 live GitHub Actions validation.**
 
-Preparation milestone on `main` (not yet tagged or published; release notes in
-[`docs/release-notes-v0.7.0.md`](docs/release-notes-v0.7.0.md), live GitHub
-Actions runtime validation in
-[`docs/matrix-live-validation-results.md`](docs/matrix-live-validation-results.md)).
-Published [`v0.6.0`](https://github.com/marcelodevops/pipebridge/releases/tag/v0.6.0)
-and older assets remain unchanged.
+Published as a GitHub alpha prerelease at
+<https://github.com/marcelodevops/pipebridge/releases/tag/v0.7.0>;
+post-publication verification is recorded in
+[`docs/release-verification-v0.7.0.md`](docs/release-verification-v0.7.0.md),
+and live GitHub Actions runtime validation is in
+[`docs/matrix-live-validation-results.md`](docs/matrix-live-validation-results.md).
+Older `v0.1.0`, `v0.2.0`, `v0.2.1`, `v0.3.0`, and `v0.6.0` assets remain
+unchanged.
 
 ### Added
 

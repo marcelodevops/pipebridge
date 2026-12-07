@@ -20,17 +20,17 @@ Requires Python 3.10+ (CI tests 3.10 and 3.13).
 
 ### From a GitHub release wheel
 
-The [v0.6.0 alpha release](https://github.com/marcelodevops/pipebridge/releases/tag/v0.6.0) is the newest published release (prerelease):
+The [v0.7.0 alpha release](https://github.com/marcelodevops/pipebridge/releases/tag/v0.7.0) is the newest published release (prerelease):
 
 ```sh
-pip install https://github.com/marcelodevops/pipebridge/releases/download/v0.6.0/pipebridge-0.6.0-py3-none-any.whl
+pip install https://github.com/marcelodevops/pipebridge/releases/download/v0.7.0/pipebridge-0.7.0-py3-none-any.whl
 # or, for an isolated CLI:
-pipx install https://github.com/marcelodevops/pipebridge/releases/download/v0.6.0/pipebridge-0.6.0-py3-none-any.whl
+pipx install https://github.com/marcelodevops/pipebridge/releases/download/v0.7.0/pipebridge-0.7.0-py3-none-any.whl
 ```
 
-The attached `SHA256SUMS` file lets you verify the download. pipebridge is not published to PyPI. Note that published `v0.6.0` does **not** include declarative `matrix` translation; `v0.7.0` is being prepared on `main` (use a source checkout below for bounded `matrix` support until `v0.7.0` is published).
+The attached `SHA256SUMS` file lets you verify the download. pipebridge is not published to PyPI. Bounded declarative `matrix` support is now available in the published `v0.7.0` alpha prerelease.
 
-### From source (includes bounded declarative `matrix` in `0.7.0`)
+### From source
 
 ```sh
 git clone https://github.com/marcelodevops/pipebridge.git
@@ -44,7 +44,7 @@ Verify:
 
 ```sh
 pipebridge --version
-# pipebridge 0.7.0 from a source checkout (or pipebridge 0.6.0 from the published v0.6.0 wheel)
+# pipebridge 0.7.0 from the published v0.7.0 wheel or current source checkout
 ```
 
 ## CLI
@@ -557,7 +557,7 @@ The live workflow has been dispatched for real: a successful run and an intentio
 
 ## Changelog and releases
 
-Notable changes are documented in [`CHANGELOG.md`](CHANGELOG.md). The **v0.1.0 alpha** release is published at <https://github.com/marcelodevops/pipebridge/releases/tag/v0.1.0>; its release notes are in [`docs/release-notes-v0.1.0.md`](docs/release-notes-v0.1.0.md). The **v0.2.0 alpha** release (a bounded analysis improvement for surrounding Groovy) is published as a prerelease at <https://github.com/marcelodevops/pipebridge/releases/tag/v0.2.0>; its notes are in [`docs/release-notes-v0.2.0.md`](docs/release-notes-v0.2.0.md), and independent verification of the published artifacts is in [`docs/release-verification-v0.2.0.md`](docs/release-verification-v0.2.0.md). The **v0.2.1 alpha** release (diagnostics inside blocked scopes) is published as a prerelease at <https://github.com/marcelodevops/pipebridge/releases/tag/v0.2.1>; its notes are in [`docs/release-notes-v0.2.1.md`](docs/release-notes-v0.2.1.md), and independent verification of the published artifacts is in [`docs/release-verification-v0.2.1.md`](docs/release-verification-v0.2.1.md). The **v0.3.0 alpha** release (pipeline-level literal agent labels) is published as a prerelease at <https://github.com/marcelodevops/pipebridge/releases/tag/v0.3.0>; its notes are in [`docs/release-notes-v0.3.0.md`](docs/release-notes-v0.3.0.md), and independent verification of the published artifacts is in [`docs/release-verification-v0.3.0.md`](docs/release-verification-v0.3.0.md). **v0.4.0** (bounded literal `string` credential bindings) is documented in [`docs/release-notes-v0.4.0.md`](docs/release-notes-v0.4.0.md). **v0.5.0** (bounded local shared-library migration, script emission, library `withCredentials`, and bounded local/cross-job `stash`/`unstash`) is documented in [`docs/release-notes-v0.5.0.md`](docs/release-notes-v0.5.0.md) and [`docs/shared-library-live-validation.md`](docs/shared-library-live-validation.md). **v0.6.0** (Jenkinsfile postlude helpers, declarative `parallel` execution graph, cross-job `stash`/`unstash` archives, and read-only Jenkins credential discovery) is published as a prerelease at <https://github.com/marcelodevops/pipebridge/releases/tag/v0.6.0>; its notes are in [`docs/release-notes-v0.6.0.md`](docs/release-notes-v0.6.0.md), post-publication verification is in [`docs/release-verification-v0.6.0.md`](docs/release-verification-v0.6.0.md), and disposable Jenkins `2.541.3-lts-jdk17` live validation evidence is in [`docs/jenkins-credential-discovery-live-validation.md`](docs/jenkins-credential-discovery-live-validation.md). (`v0.4.0` and `v0.5.0` were unpublished preparation milestones superseded by `v0.6.0`.) **v0.7.0** (declarative `matrix` milestone — release preparation) is documented in [`docs/release-notes-v0.7.0.md`](docs/release-notes-v0.7.0.md), with live GitHub Actions runtime validation recorded in [`docs/matrix-live-validation-results.md`](docs/matrix-live-validation-results.md).
+Notable changes are documented in [`CHANGELOG.md`](CHANGELOG.md). The **v0.1.0 alpha** release is published at <https://github.com/marcelodevops/pipebridge/releases/tag/v0.1.0>; its release notes are in [`docs/release-notes-v0.1.0.md`](docs/release-notes-v0.1.0.md). The **v0.2.0 alpha** release (a bounded analysis improvement for surrounding Groovy) is published as a prerelease at <https://github.com/marcelodevops/pipebridge/releases/tag/v0.2.0>; its notes are in [`docs/release-notes-v0.2.0.md`](docs/release-notes-v0.2.0.md), and independent verification of the published artifacts is in [`docs/release-verification-v0.2.0.md`](docs/release-verification-v0.2.0.md). The **v0.2.1 alpha** release (diagnostics inside blocked scopes) is published as a prerelease at <https://github.com/marcelodevops/pipebridge/releases/tag/v0.2.1>; its notes are in [`docs/release-notes-v0.2.1.md`](docs/release-notes-v0.2.1.md), and independent verification of the published artifacts is in [`docs/release-verification-v0.2.1.md`](docs/release-verification-v0.2.1.md). The **v0.3.0 alpha** release (pipeline-level literal agent labels) is published as a prerelease at <https://github.com/marcelodevops/pipebridge/releases/tag/v0.3.0>; its notes are in [`docs/release-notes-v0.3.0.md`](docs/release-notes-v0.3.0.md), and independent verification of the published artifacts is in [`docs/release-verification-v0.3.0.md`](docs/release-verification-v0.3.0.md). **v0.4.0** (bounded literal `string` credential bindings) is documented in [`docs/release-notes-v0.4.0.md`](docs/release-notes-v0.4.0.md). **v0.5.0** (bounded local shared-library migration, script emission, library `withCredentials`, and bounded local/cross-job `stash`/`unstash`) is documented in [`docs/release-notes-v0.5.0.md`](docs/release-notes-v0.5.0.md) and [`docs/shared-library-live-validation.md`](docs/shared-library-live-validation.md). **v0.6.0** (Jenkinsfile postlude helpers, declarative `parallel` execution graph, cross-job `stash`/`unstash` archives, and read-only Jenkins credential discovery) is published as a prerelease at <https://github.com/marcelodevops/pipebridge/releases/tag/v0.6.0>; its notes are in [`docs/release-notes-v0.6.0.md`](docs/release-notes-v0.6.0.md), post-publication verification is in [`docs/release-verification-v0.6.0.md`](docs/release-verification-v0.6.0.md), and disposable Jenkins `2.541.3-lts-jdk17` live validation evidence is in [`docs/jenkins-credential-discovery-live-validation.md`](docs/jenkins-credential-discovery-live-validation.md). (`v0.4.0` and `v0.5.0` were unpublished preparation milestones superseded by `v0.6.0`.) **v0.7.0** (declarative `matrix` milestone) is published as a prerelease at <https://github.com/marcelodevops/pipebridge/releases/tag/v0.7.0>; its notes are in [`docs/release-notes-v0.7.0.md`](docs/release-notes-v0.7.0.md), post-publication verification is in [`docs/release-verification-v0.7.0.md`](docs/release-verification-v0.7.0.md), and live GitHub Actions runtime validation evidence is in [`docs/matrix-live-validation-results.md`](docs/matrix-live-validation-results.md).
 
 ## Development
 
