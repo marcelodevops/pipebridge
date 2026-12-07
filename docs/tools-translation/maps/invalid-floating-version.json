@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "runner_contract": {
+    "runs_on": "ubuntu-latest",
+    "os": "linux",
+    "architecture": "x64",
+    "installation": "setup-action-download",
+    "acknowledged": true
+  },
+  "tools": [
+    {
+      "type": "jdk",
+      "installation": "Corporate Java",
+      "adapter": "setup-java-temurin-jdk",
+      "version": "21",
+      "distribution": "temurin",
+      "package": "jdk",
+      "architecture": "x64",
+      "maven_configuration": "accept-generated-toolchain-and-isolated-settings"
+    }
+  ]
+}

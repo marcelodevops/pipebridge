@@ -1,0 +1,191 @@
+{
+  "status": "proposed-not-implemented",
+  "cases": [
+    {
+      "fixture": "fixtures/positive/pipeline-jdk.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "candidate",
+      "reason": "One pipeline JDK; exact opaque alias lookup."
+    },
+    {
+      "fixture": "fixtures/positive/literal-double-quoted.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "candidate",
+      "reason": "Noninterpolated double-quoted alias."
+    },
+    {
+      "fixture": "fixtures/positive/postlude-helper.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "candidate",
+      "reason": "Expanded postlude helper inherits caller tool environment."
+    },
+    {
+      "fixture": "fixtures/positive/credential-scope.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "candidate-with-existing-credential-contract",
+      "reason": "Requires existing explicit credential map and secrets acknowledgement; tool setup gets no TOKEN."
+    },
+    {
+      "fixture": "fixtures/positive/no-tools-control.Jenkinsfile",
+      "map": null,
+      "milestone_1": "unchanged",
+      "reason": "Compare all existing output bytes with fixed timestamp and source path."
+    },
+    {
+      "fixture": "fixtures/negative/missing-mapping.Jenkinsfile",
+      "map": "maps/missing-installation.json",
+      "milestone_1": "blocker",
+      "reason": "Missing pair never falls back to alias parsing."
+    },
+    {
+      "fixture": "fixtures/negative/numeric-looking-alias.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "blocker",
+      "reason": "A version-looking installation name is still an unmapped alias."
+    },
+    {
+      "fixture": "fixtures/negative/dynamic-name.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "blocker",
+      "reason": "Do not evaluate Groovy interpolation."
+    },
+    {
+      "fixture": "fixtures/negative/unsupported-maven-gradle.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "blocker",
+      "reason": "All declarations must resolve to enabled adapters; JDK success cannot hide Maven/Gradle blockers."
+    },
+    {
+      "fixture": "fixtures/negative/unsupported-type.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "blocker",
+      "reason": "Plugin-specific tool type is outside the allowlist."
+    },
+    {
+      "fixture": "fixtures/negative/duplicate-type.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "blocker",
+      "reason": "Duplicate declarations have no last-wins rule."
+    },
+    {
+      "fixture": "fixtures/negative/environment-collision.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "blocker",
+      "reason": "Reject source environment/tool collisions instead of choosing precedence."
+    },
+    {
+      "fixture": "fixtures/negative/credential-collision.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "blocker",
+      "reason": "Tool-owned variables cannot be secret-binding variables."
+    },
+    {
+      "fixture": "fixtures/negative/self-hosted.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "blocker",
+      "reason": "A matching label does not establish OS, architecture, runner version, or isolation."
+    },
+    {
+      "fixture": "fixtures/negative/agent-none.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "blocker",
+      "reason": "Do not silently activate an ignored Jenkins tools directive or invent an agent."
+    },
+    {
+      "fixture": "fixtures/negative/stage-leak.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "blocker",
+      "reason": "Stage setup must not leak into Unscoped in a coalesced job."
+    },
+    {
+      "fixture": "fixtures/negative/stage-override.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "blocker",
+      "reason": "Pipeline restoration and stage overrides are deferred."
+    },
+    {
+      "fixture": "fixtures/negative/parallel-inheritance.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "blocker",
+      "reason": "Later milestone repeats setup/verification in every job; workspace contract remains independently required."
+    },
+    {
+      "fixture": "fixtures/negative/matrix-inheritance.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "blocker",
+      "reason": "Each surviving cell needs setup; inner stages share cell environment; no axis interpolation into aliases."
+    },
+    {
+      "fixture": "fixtures/negative/empty-tools.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "blocker",
+      "reason": "Empty tools section is outside the proposed nonempty grammar."
+    },
+    {
+      "fixture": "fixtures/negative/malformed-missing-value.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "malformed",
+      "reason": "Proposed parser must reject a declaration missing its literal argument."
+    },
+    {
+      "fixture": "fixtures/negative/malformed-unterminated.Jenkinsfile",
+      "map": "maps/jdk.json",
+      "milestone_1": "malformed",
+      "reason": "Unbalanced source fails before output replacement."
+    },
+    {
+      "fixture": "fixtures/positive/pipeline-jdk.Jenkinsfile",
+      "map": "maps/invalid-floating-version.json",
+      "milestone_1": "map-error",
+      "reason": "Exact patch and build required; no major-only selectors."
+    },
+    {
+      "fixture": "fixtures/positive/pipeline-jdk.Jenkinsfile",
+      "map": "maps/invalid-executable-field.json",
+      "milestone_1": "map-error",
+      "reason": "Unknown executable field rejected before conversion."
+    },
+    {
+      "fixture": "fixtures/positive/pipeline-jdk.Jenkinsfile",
+      "map": "maps/invalid-action-override.json",
+      "milestone_1": "map-error",
+      "reason": "Operator cannot select arbitrary action or revision."
+    },
+    {
+      "fixture": "fixtures/positive/pipeline-jdk.Jenkinsfile",
+      "map": "maps/invalid-duplicate-entry.json",
+      "milestone_1": "map-error",
+      "reason": "Duplicate type/installation pairs rejected."
+    },
+    {
+      "fixture": "fixtures/positive/pipeline-jdk.Jenkinsfile",
+      "map": "maps/invalid-runner-ack.json",
+      "milestone_1": "blocker",
+      "reason": "False acknowledgement retains blocker; structurally valid contract."
+    },
+    {
+      "fixture": "fixtures/positive/pipeline-jdk.Jenkinsfile",
+      "map": "maps/invalid-settings-ack.json",
+      "milestone_1": "map-error",
+      "reason": "Unsupported installation behavior cannot be substituted."
+    },
+    {
+      "fixture": "fixtures/positive/pipeline-jdk.Jenkinsfile",
+      "map": "maps/invalid-expression.json",
+      "milestone_1": "map-error",
+      "reason": "Expressions cannot enter version/action inputs."
+    },
+    {
+      "fixture": "fixtures/positive/pipeline-jdk.Jenkinsfile",
+      "map": "maps/invalid-duplicate-member.json",
+      "milestone_1": "map-error",
+      "reason": "Duplicate JSON members rejected at every depth."
+    },
+    {
+      "fixture": "fixtures/positive/pipeline-jdk.Jenkinsfile",
+      "map": "maps/unavailable-version.json",
+      "milestone_1": "runtime-failure-if-unavailable",
+      "reason": "Valid exact shape; offline analysis cannot establish availability; fixed runtime verification and setup failure stop consumers."
+    }
+  ]
+}
