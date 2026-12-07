@@ -432,3 +432,13 @@ def test_in_memory_invalid_unused_mapping_cannot_hide_behind_an_exact_match(tmp_
     assert not result.static_eligible
     assert any(i.reason=='unsupported_mapping_target' for i in result.issues)
     assert not result.unused_mappings
+
+
+@pytest.mark.parametrize('alias',['bad\nname','x'*129,'${{ secrets.NAME }}'])
+def test_python_map_cannot_bypass_installation_name_bounds(tmp_path,alias):
+    tool_map=mapped(tmp_path)
+    entry=tool_map.entries.pop(('jdk','Corporate Java'))
+    tool_map.entries[('jdk',alias)]=dataclasses.replace(entry,installation=alias)
+    # A single-quoted expression-looking name is literal source data, not Groovy.
+    literal="'${{ secrets.NAME }}'" if alias.startswith('${{') else json.dumps(alias)
+    assert not resolve(analyze(source(literal)),tool_map).static_eligible

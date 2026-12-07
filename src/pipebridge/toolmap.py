@@ -133,6 +133,13 @@ def _fixed_values(data: dict, expected: dict[str, str], context: str) -> None:
             raise ToolMapError(f"tool map {context}.{key} has an unsupported value or type")
 
 
+def valid_tool_installation(value: object) -> bool:
+    """Exact decoded installation label, with no normalization or inference."""
+    return (isinstance(value, str) and 1 <= len(value) <= 128
+            and not any(unicodedata.category(char) == "Cc" for char in value)
+            and "${{" not in value)
+
+
 def valid_jdk_version(value: object) -> bool:
     """M1 exact patch/build syntax; not a runtime availability check."""
     return isinstance(value, str) and len(value) <= 32 and _VERSION_RE.fullmatch(value) is not None
@@ -186,9 +193,7 @@ def load_tool_map(path: Path) -> ToolMap:
         entry = _object(raw_entry, set(_TOOL_VALUES) | {"installation", "version"}, context)
         _fixed_values(entry, _TOOL_VALUES, context)
         name = entry["installation"]
-        if (not isinstance(name, str) or not 1 <= len(name) <= 128
-                or any(unicodedata.category(char) == "Cc" for char in name)
-                or "${{" in name):
+        if not valid_tool_installation(name):
             raise ToolMapError(f"tool map {context}.installation must be 1..128 characters without controls or expressions")
         version = entry["version"]
         if not valid_jdk_version(version):

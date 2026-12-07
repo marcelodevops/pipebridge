@@ -13,7 +13,7 @@ from .analysis import AnalysisResult
 from .findings import (Finding, PB_AGENT, PB_CRED, PB_ENVVAL, PB_MATRIX, PB_MATRIX_LIMIT,
                        PB_PARALLEL, PB_TOOLS, PB_WHEN)
 from .model import Pipeline, Span, Stage, ToolDeclaration, ToolOwner, find_stage_for_binding
-from .toolmap import ToolEntry, ToolMap, ToolRunnerContract, valid_jdk_version
+from .toolmap import ToolEntry, ToolMap, ToolRunnerContract, valid_jdk_version, valid_tool_installation
 
 ToolStatus = Literal[
     "mapped", "missing_mapping", "unsupported_declaration", "unsupported_scope",
@@ -170,7 +170,7 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None) -> ToolRes
             if (key != (entry.tool_type, entry.installation) or entry.tool_type != "jdk"
                     or entry.adapter != "setup-java-temurin-jdk" or entry.distribution != "temurin"
                     or entry.package != "jdk" or entry.architecture != "x64"
-                    or not valid_jdk_version(entry.version)):
+                    or not valid_jdk_version(entry.version) or not valid_tool_installation(entry.installation)):
                 invalid_mappings.add(key)
                 mapping_issues.append(ToolEligibilityIssue("unsupported_declaration", "unsupported_mapping_target"))
             if entry.maven_configuration != "accept-generated-toolchain-and-isolated-settings":
@@ -204,6 +204,8 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None) -> ToolRes
         if tool_map is not None:
             if type(tool_map.schema_version) is not int or tool_map.schema_version != 1:
                 gate("unsupported_declaration", "unsupported_mapping_schema")
+            if not 1 <= len(tool_map.entries) <= 32:
+                gate("unsupported_declaration", "unsupported_mapping_count")
             runner = tool_map.runner_contract
             if (runner.runs_on != "ubuntu-latest" or runner.os != "linux"
                     or runner.architecture != "x64" or runner.installation != "setup-action-download"):
