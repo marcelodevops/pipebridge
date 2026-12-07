@@ -1,0 +1,301 @@
+{
+  "tool": {
+    "name": "pipebridge",
+    "version": "0.7.0"
+  },
+  "generated_at": "2026-12-07T00:00:00Z",
+  "source": {
+    "path": "Jenkinsfile",
+    "sha256": "94e7cf8e1e7ca98dd0f51b4c042f081b9aac4d3f43a4a4d35eb646a36ff22794"
+  },
+  "exit_code": 0,
+  "summary": {
+    "blockers": 0,
+    "warnings": 0,
+    "info": 6,
+    "translated_stages": 4,
+    "translated_steps": 7
+  },
+  "findings": [
+    {
+      "code": "PB-ASSUME-SHELL",
+      "severity": "info",
+      "construct": "shell execution environment",
+      "message": "Steps run under 'bash --noprofile --norc -eo pipefail' on GitHub Actions; Jenkins 'sh' uses '/bin/sh -xe'. Shell differences (pipefail, tracing, tool availability) may change behavior.",
+      "line": 1,
+      "col": 1,
+      "suggestion": "Review each command under 'set -eo pipefail' bash semantics."
+    },
+    {
+      "code": "PB-ASSUME-WORKSPACE-ISOLATION",
+      "severity": "info",
+      "construct": "workspace isolation contract",
+      "message": "The operator acknowledged via --workspace-contract that the 4 generated jobs run in isolated GitHub Actions workspaces and do not rely on unacknowledged filesystem state from other jobs.",
+      "line": 1,
+      "col": 1,
+      "suggestion": "Confirm each job relies only on repository checkout or explicitly declared transfers before enabling the workflow."
+    },
+    {
+      "code": "PB-TRIGGER-MANUAL",
+      "severity": "info",
+      "construct": "workflow trigger",
+      "message": "The generated workflow triggers on workflow_dispatch only.",
+      "line": 1,
+      "col": 1,
+      "suggestion": "Add push/pull_request/schedule triggers deliberately after review."
+    },
+    {
+      "code": "PB-ASSUME-RUNNER",
+      "severity": "info",
+      "construct": "agent any",
+      "message": "'agent any' does not establish the required OS, installed tools, or network access; the generated workflow assumes the 'ubuntu-latest' runner.",
+      "line": 2,
+      "col": 5,
+      "suggestion": "Verify the runner image provides every tool the commands need."
+    },
+    {
+      "code": "PB-ASSUME-CHECKOUT",
+      "severity": "info",
+      "construct": "default SCM checkout (implicit)",
+      "message": "Jenkins checks out source from SCM before the first stage (default checkout). An implicit 'Checkout source (implicit)' step was inserted before the first translated step, in addition to any explicit 'checkout scm' steps (Jenkins performs both; checkouts are not deduplicated). This assumes the workflow runs in the migrated source repository.",
+      "line": 4,
+      "col": 9,
+      "suggestion": "If the Jenkins job did not check out source (e.g. it only used artifacts), remove the implicit checkout step."
+    },
+    {
+      "code": "PB-ASSUME-ARTIFACT-STASH",
+      "severity": "info",
+      "construct": "cross-job stash",
+      "message": "Stash 'dist-bin' is uploaded as artifact 'pb-stash-dist-bin-ad227f20cf42' with one-day retention; runner cleanup does not delete the GitHub artifact.",
+      "line": 7,
+      "col": 17,
+      "suggestion": "Review selected files before running; artifacts can be downloaded by users with repository access."
+    }
+  ],
+  "blockers": [],
+  "assumptions": [
+    "PB-ASSUME-SHELL",
+    "PB-ASSUME-WORKSPACE-ISOLATION",
+    "PB-TRIGGER-MANUAL",
+    "PB-ASSUME-RUNNER",
+    "PB-ASSUME-CHECKOUT",
+    "PB-ASSUME-ARTIFACT-STASH"
+  ],
+  "translated": [
+    {
+      "stage": "Build",
+      "source_line": 4,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "sh",
+          "source_line": 6,
+          "detail": "mkdir -p dist && printf \"%s\\n\" \"#!/usr/bin/env bash\" \"printf binary-payload\" > dist/app.bin && chmod +x dist/app.bin"
+        },
+        {
+          "kind": "stash",
+          "source_line": 7,
+          "detail": "dist-bin"
+        }
+      ]
+    },
+    {
+      "stage": "Verify / Unit Tests",
+      "source_line": 12,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "unstash",
+          "source_line": 17,
+          "detail": "dist-bin"
+        },
+        {
+          "kind": "sh",
+          "source_line": 18,
+          "detail": "test -x dist/app.bin && test \"$(./dist/app.bin)\" = \"binary-payload\" && echo \"${TEST_TYPE} tests succeeded\""
+        }
+      ]
+    },
+    {
+      "stage": "Verify / Lint",
+      "source_line": 21,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "sh",
+          "source_line": 26,
+          "detail": "echo \"${TEST_TYPE} checks succeeded\""
+        }
+      ]
+    },
+    {
+      "stage": "Package",
+      "source_line": 31,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "unstash",
+          "source_line": 33,
+          "detail": "dist-bin"
+        },
+        {
+          "kind": "sh",
+          "source_line": 34,
+          "detail": "test -x dist/app.bin && tar -czf dist/app.tar.gz dist/app.bin"
+        }
+      ]
+    }
+  ],
+  "jobs": [
+    {
+      "id": "build",
+      "name": "Build",
+      "kind": "sequential",
+      "needs": [],
+      "runs_on": "ubuntu-latest",
+      "blocked": false,
+      "stages": [
+        "Build"
+      ],
+      "stashes_produced": [
+        "dist-bin"
+      ],
+      "stashes_consumed": [],
+      "artifact_stashes": [
+        {
+          "name": "dist-bin",
+          "kind": "stash",
+          "artifact_name": "pb-stash-dist-bin-ad227f20cf42"
+        }
+      ]
+    },
+    {
+      "id": "verify-unit-tests",
+      "name": "Verify / Unit Tests",
+      "kind": "parallel-branch",
+      "needs": [
+        "build"
+      ],
+      "runs_on": "ubuntu-latest",
+      "blocked": false,
+      "stages": [
+        "Unit Tests"
+      ],
+      "stashes_produced": [],
+      "stashes_consumed": [
+        "dist-bin"
+      ],
+      "artifact_stashes": [
+        {
+          "name": "dist-bin",
+          "kind": "unstash",
+          "artifact_name": "pb-stash-dist-bin-ad227f20cf42"
+        }
+      ]
+    },
+    {
+      "id": "verify-lint",
+      "name": "Verify / Lint",
+      "kind": "parallel-branch",
+      "needs": [
+        "build"
+      ],
+      "runs_on": "ubuntu-latest",
+      "blocked": false,
+      "stages": [
+        "Lint"
+      ],
+      "stashes_produced": [],
+      "stashes_consumed": [],
+      "artifact_stashes": []
+    },
+    {
+      "id": "package",
+      "name": "Package",
+      "kind": "sequential",
+      "needs": [
+        "verify-unit-tests",
+        "verify-lint"
+      ],
+      "runs_on": "ubuntu-latest",
+      "blocked": false,
+      "stages": [
+        "Package"
+      ],
+      "stashes_produced": [],
+      "stashes_consumed": [
+        "dist-bin"
+      ],
+      "artifact_stashes": [
+        {
+          "name": "dist-bin",
+          "kind": "unstash",
+          "artifact_name": "pb-stash-dist-bin-ad227f20cf42"
+        }
+      ]
+    }
+  ],
+  "workspace_contract": {
+    "required": true,
+    "supplied": true,
+    "status": "satisfied",
+    "expected_contract": {
+      "schema_version": 1,
+      "isolated_jobs_acknowledged": true,
+      "jobs": {
+        "build": {
+          "produces_stashes": [
+            "dist-bin"
+          ],
+          "consumes_stashes": []
+        },
+        "verify-unit-tests": {
+          "produces_stashes": [],
+          "consumes_stashes": [
+            "dist-bin"
+          ]
+        },
+        "verify-lint": {
+          "produces_stashes": [],
+          "consumes_stashes": []
+        },
+        "package": {
+          "produces_stashes": [],
+          "consumes_stashes": [
+            "dist-bin"
+          ]
+        }
+      }
+    }
+  },
+  "credentials": {
+    "map_supplied": false,
+    "setup_acknowledged": false,
+    "bindings": [],
+    "required_secrets": [],
+    "checklist": []
+  },
+  "libraries": {
+    "map_supplied": false,
+    "conversion_deferred": false,
+    "loaded": [],
+    "calls": []
+  },
+  "validation": {
+    "yaml_parse": {
+      "ok": true,
+      "error": null,
+      "note": "yaml.safe_load"
+    },
+    "actionlint": {
+      "available": false,
+      "ok": null,
+      "exit_code": null,
+      "output": "actionlint is not installed; workflow linting was skipped."
+    },
+    "runtime": {
+      "performed": false,
+      "note": "Not performed: pipebridge does not execute generated workflows. YAML parsing and actionlint are static checks only; validate at runtime by dispatching the workflow manually."
+    }
+  }
+}

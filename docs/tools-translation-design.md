@@ -1,6 +1,10 @@
 # Bounded Declarative tools translation
 
-Status: **planning only, proposed; not implemented**. `tools` remains `PB-TOOLS`.
+Status: **translation remains planned and blocked**. `tools` remains `PB-TOOLS`.
+Slice 1 implements only the standalone [local tool-map loader](../src/pipebridge/toolmap.py)
+and [no-tools compatibility baselines](../tests/baselines/tools-slice1/README.md).
+There is no CLI flag, declaration parsing, setup emission or tool enablement.
+All later-slice behavior and runtime gates below remain proposed and unverified.
 Reviewed 2026-12-07 against `origin/main` at
 `a938daec5a6e41ab5e23ce3fd5ce15bfc0934a32` (v0.7.0 source).
 This design specializes the [remaining blocker roadmap](remaining-blocker-roadmap.md#4-tools-resolve-installation-intent-explicitly).
