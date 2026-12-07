@@ -7,6 +7,51 @@ from typing import Any
 
 from .model import WhenAllOf, WhenAnyOf, WhenCondition, WhenEnv, WhenNot
 
+MAX_WHEN_AST_BYTES = 65_536
+MAX_WHEN_AST_DEPTH = 20
+MAX_WHEN_AST_NODES = 10_000
+
+
+def measure_when_ast(cond: WhenCondition, *, depth: int = 1) -> tuple[int, int]:
+    """Return ``(max_depth, node_count)`` for a ``WhenCondition`` AST."""
+    if isinstance(cond, WhenEnv):
+        return depth, 1
+    if isinstance(cond, (WhenAllOf, WhenAnyOf)):
+        max_d = depth
+        total_nodes = 1
+        for child in cond.conditions:
+            c_depth, c_nodes = measure_when_ast(child, depth=depth + 1)
+            if c_depth > max_d:
+                max_d = c_depth
+            total_nodes += c_nodes
+        return max_d, total_nodes
+    if isinstance(cond, WhenNot):
+        c_depth, c_nodes = measure_when_ast(cond.condition, depth=depth + 1)
+        return c_depth, 1 + c_nodes
+    raise TypeError(f"unsupported WhenCondition node: {type(cond).__name__}")
+
+
+def validate_when_execution_bounds(cond: WhenCondition) -> str | None:
+    """Return a diagnostic message if ``cond`` exceeds runtime evaluator bounds."""
+    depth, nodes = measure_when_ast(cond)
+    if depth > MAX_WHEN_AST_DEPTH:
+        return (
+            f"`when` condition nesting exceeds maximum depth of {MAX_WHEN_AST_DEPTH} "
+            f"(serialized AST depth is {depth})."
+        )
+    if nodes > MAX_WHEN_AST_NODES:
+        return (
+            f"`when` condition exceeds maximum AST node count of {MAX_WHEN_AST_NODES} "
+            f"({nodes} nodes)."
+        )
+    ast_bytes = len(dumps_when_ast(cond).encode("utf-8"))
+    if ast_bytes > MAX_WHEN_AST_BYTES:
+        return (
+            f"`when` condition serialized AST ({ast_bytes} bytes) exceeds maximum "
+            f"argument size of {MAX_WHEN_AST_BYTES} bytes."
+        )
+    return None
+
 
 def serialize_when_ast(cond: WhenCondition) -> dict[str, Any]:
     """Convert a ``WhenCondition`` AST node into a JSON-serializable dict."""
@@ -44,7 +89,7 @@ import json
 import os
 import sys
 
-MAX_AST_BYTES = 1_048_576
+MAX_AST_BYTES = 65_536
 MAX_AST_DEPTH = 20
 MAX_AST_NODES = 10_000
 

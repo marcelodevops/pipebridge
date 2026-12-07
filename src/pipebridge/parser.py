@@ -101,6 +101,7 @@ from .model import (
     assign_cell_ids,
     find_stage_for_binding,
 )
+from .wheneval import MAX_WHEN_AST_DEPTH, validate_when_execution_bounds
 
 STRING_KINDS = (STRING_SQ, STRING_DQ, STRING_TS, STRING_TD)
 _MAX_WHEN_DEPTH = 20
@@ -2585,8 +2586,24 @@ class _Parser:
         if not ok:
             return None, False
         if len(conditions) == 1:
-            return conditions[0], True
-        return WhenAllOf(conditions=tuple(conditions), span=Span(when_tok.line, when_tok.col)), True
+            result: WhenCondition = conditions[0]
+        else:
+            result = WhenAllOf(
+                conditions=tuple(conditions),
+                span=Span(when_tok.line, when_tok.col),
+            )
+        bound_err = validate_when_execution_bounds(result)
+        if bound_err is not None:
+            self._add(
+                PB_WHEN,
+                "when condition",
+                bound_err,
+                when_tok.line,
+                when_tok.col,
+                f"Reduce `when` condition depth (<= {MAX_WHEN_AST_DEPTH}), node count, or literal size.",
+            )
+            return None, False
+        return result, True
 
     def _parse_when_condition(self, *, depth: int) -> tuple[WhenCondition | None, bool]:
         """Parse one ``when`` condition node at 1-based ``depth`` (max ``_MAX_WHEN_DEPTH``)."""
