@@ -10,6 +10,7 @@ from .findings import (
     Finding,
     PB_LIB_CALL,
     PB_STASH_AMBIGUOUS,
+    PB_STASH_CONDITIONAL,
     PB_STASH_MISSING,
     PB_ASSUME_ARTIFACT_STASH,
 )
@@ -136,17 +137,51 @@ def parse_unstash_tokens(tokens, start_pos: int) -> tuple[str | None, int, str |
     return dec.value, pos, None
 
 
-def validate_job_stashes(pipeline) -> list[Finding]:
-    """Enforce single-job stash uniqueness and unstash-after-stash ordering."""
+def _stage_is_stash_eligible(stage: Stage) -> bool:
+    """Return True for unblocked stages or stages gated solely by Slice 1 ``when``."""
+    return (not stage.blocked) or stage.when_gated_only
+
+
+def _stage_stash_steps(stage: Stage) -> list[Step]:
+    """Return stash/unstash analysis steps without resurrecting cleared executable steps."""
+    if not stage.blocked:
+        return [s for s in stage.steps if s.kind in ("stash", "unstash")]
+    if stage.when_gated_only:
+        return list(stage.stash_analysis_steps)
+    return []
+
+
+def _clear_stash_blocked_stage(stage: Stage) -> None:
+    stage.blocked = True
+    stage.when_gated_only = False
+    stage.steps.clear()
+
+
+def _format_producer_ref(
+    prod_stage: Stage, prod_step: Step, prod_job: JobNode | None = None
+) -> str:
+    loc = f"{prod_step.source_path or 'Jenkinsfile'}:{prod_step.span.line}:{prod_step.span.col}"
+    base = (
+        f"job '{prod_job.id}' stage '{prod_stage.name}' ({loc})"
+        if prod_job is not None
+        else f"stage '{prod_stage.name}' ({loc})"
+    )
+    if prod_step.call_chain:
+        return f"{base} [call chain: {' -> '.join(prod_step.call_chain)}]"
+    return base
+
+
+def validate_job_stashes(pipeline, *, check_conditional: bool = False) -> list[Finding]:
+    """Enforce single-job stash uniqueness, ordering, and conditional-producer rules."""
     if pipeline is None or pipeline.blocked:
         return []
     findings: list[Finding] = []
-    seen_stashes: set[str] = set()
+    seen_stashes: dict[str, tuple[Stage, Step]] = {}
     for stage in pipeline.stages:
-        if stage.blocked:
+        if not _stage_is_stash_eligible(stage):
             continue
-        stage_stashes: set[str] = set()
-        for step in stage.steps:
+        stage_stashes: dict[str, Step] = {}
+        for step in _stage_stash_steps(stage):
             if step.kind == "stash":
                 if step.text in seen_stashes or step.text in stage_stashes:
                     findings.append(
@@ -159,31 +194,58 @@ def validate_job_stashes(pipeline) -> list[Finding]:
                             col=step.span.col,
                             suggestion="Use a unique stash name per job.",
                             source_path=step.source_path,
+                            call_chain=step.call_chain,
                         )
                     )
-                    stage.blocked = True
-                    stage.steps.clear()
+                    _clear_stash_blocked_stage(stage)
                     break
-                stage_stashes.add(step.text)
+                stage_stashes[step.text] = step
             elif step.kind == "unstash":
-                if step.text not in seen_stashes and step.text not in stage_stashes:
-                    findings.append(
-                        Finding(
-                            code=PB_LIB_CALL,
-                            severity="blocker",
-                            construct="unstash step",
-                            message=f"unstash '{step.text}' has no earlier stash of that name in this job.",
-                            line=step.span.line,
-                            col=step.span.col,
-                            suggestion="Ensure an unblocked earlier step in this job stashes that name.",
-                            source_path=step.source_path,
+                if step.text in stage_stashes:
+                    continue
+                if step.text in seen_stashes:
+                    prod_stage, prod_step = seen_stashes[step.text]
+                    if prod_stage.when is not None:
+                        if not check_conditional:
+                            continue
+                        prod_ref = _format_producer_ref(prod_stage, prod_step)
+                        findings.append(
+                            Finding(
+                                code=PB_STASH_CONDITIONAL,
+                                severity="blocker",
+                                construct="unstash step",
+                                message=(
+                                    f"unstash '{step.text}' in stage '{stage.name}' depends on "
+                                    f"conditional stash producer in {prod_ref}, which may be skipped by `when`."
+                                ),
+                                line=step.span.line,
+                                col=step.span.col,
+                                suggestion="Move stash/unstash into the same conditional stage or produce the stash unconditionally.",
+                                source_path=step.source_path,
+                                call_chain=step.call_chain,
+                            )
                         )
+                        _clear_stash_blocked_stage(stage)
+                        break
+                    continue
+                findings.append(
+                    Finding(
+                        code=PB_LIB_CALL,
+                        severity="blocker",
+                        construct="unstash step",
+                        message=f"unstash '{step.text}' has no earlier stash of that name in this job.",
+                        line=step.span.line,
+                        col=step.span.col,
+                        suggestion="Ensure an unblocked earlier step in this job stashes that name.",
+                        source_path=step.source_path,
+                        call_chain=step.call_chain,
                     )
-                    stage.blocked = True
-                    stage.steps.clear()
-                    break
-        if not stage.blocked:
-            seen_stashes.update(stage_stashes)
+                )
+                _clear_stash_blocked_stage(stage)
+                break
+        if _stage_is_stash_eligible(stage):
+            for sname, sstep in stage_stashes.items():
+                seen_stashes[sname] = (stage, sstep)
     return findings
 
 
@@ -208,7 +270,7 @@ def validate_graph_stashes(pipeline: Pipeline | None, job_graph: JobGraph) -> li
     if pipeline is None or pipeline.blocked:
         return []
     if job_graph.is_legacy_sequential:
-        findings = validate_job_stashes(pipeline)
+        findings = validate_job_stashes(pipeline, check_conditional=True)
         if job_graph.jobs:
             job = job_graph.jobs[0]
             prod: list[str] = []
@@ -228,22 +290,24 @@ def validate_graph_stashes(pipeline: Pipeline | None, job_graph: JobGraph) -> li
     findings: list[Finding] = []
     ancestors = _compute_ancestor_map(job_graph)
 
-    def finding(code, message, stage, step):
+    def _job_analysis_stages(job: JobNode) -> list[Stage]:
+        return job.stages or job.matrix_analysis_stages
+
+    def finding(code, message, stage, step, *, suggestion="Use a unique stash producer that precedes every consumer."):
         findings.append(Finding(
             code=code, severity="blocker", construct=f"{step.kind} step",
             message=message, line=step.span.line, col=step.span.col,
-            suggestion="Use a unique stash producer that precedes every consumer.",
+            suggestion=suggestion,
             source_path=step.source_path, call_chain=step.call_chain,
         ))
-        stage.blocked = True
-        stage.steps.clear()
+        _clear_stash_blocked_stage(stage)
 
     # Gather duplicates before changing stages, so all producer declarations count.
     producers = {}
     for job in job_graph.jobs:
-        for stage in job.stages:
-            if not stage.blocked:
-                for step in stage.steps:
+        for stage in _job_analysis_stages(job):
+            if _stage_is_stash_eligible(stage):
+                for step in _stage_stash_steps(stage):
                     if step.kind == "stash":
                         producers.setdefault(step.text, []).append((job, stage, step))
     for name, records in producers.items():
@@ -257,19 +321,22 @@ def validate_graph_stashes(pipeline: Pipeline | None, job_graph: JobGraph) -> li
     while True:
         active = {
             step.text: (job, stage, step)
-            for job in job_graph.jobs for stage in job.stages if not stage.blocked
-            for step in stage.steps if step.kind == "stash"
+            for job in job_graph.jobs
+            for stage in _job_analysis_stages(job)
+            if _stage_is_stash_eligible(stage)
+            for step in _stage_stash_steps(stage)
+            if step.kind == "stash"
         }
         changed = False
         for job in job_graph.jobs:
-            earlier = set()
-            for stage in job.stages:
-                if stage.blocked:
+            earlier: dict[str, tuple[Stage, Step]] = {}
+            for stage in _job_analysis_stages(job):
+                if not _stage_is_stash_eligible(stage):
                     continue
-                in_stage = set()
-                for step in stage.steps:
+                in_stage: dict[str, Step] = {}
+                for step in _stage_stash_steps(stage):
                     if step.kind == "stash":
-                        in_stage.add(step.text)
+                        in_stage[step.text] = step
                     elif step.kind == "unstash":
                         producer = active.get(step.text)
                         if (
@@ -285,16 +352,47 @@ def validate_graph_stashes(pipeline: Pipeline | None, job_graph: JobGraph) -> li
                             )
                             changed = True
                             break
-                        valid = step.text in earlier or step.text in in_stage
-                        valid = valid or (producer is not None and producer[0].id in ancestors[job.id])
-                        if not valid:
-                            finding(PB_STASH_MISSING,
-                                f"unstash '{step.text}' in job '{job.id}' has no earlier unblocked producer in this job or an ancestor job.",
-                                stage, step)
-                            changed = True
-                            break
-                if not stage.blocked:
-                    earlier.update(in_stage)
+                        if step.text in in_stage:
+                            continue
+                        if step.text in earlier:
+                            prod_stage, prod_step = earlier[step.text]
+                            if prod_stage.when is not None:
+                                prod_ref = _format_producer_ref(prod_stage, prod_step, job)
+                                finding(
+                                    PB_STASH_CONDITIONAL,
+                                    f"unstash '{step.text}' in job '{job.id}' stage '{stage.name}' depends on conditional stash producer in {prod_ref}, which may be skipped by `when`.",
+                                    stage,
+                                    step,
+                                    suggestion="Move stash/unstash into the same conditional stage or produce the stash unconditionally.",
+                                )
+                                changed = True
+                                break
+                            continue
+                        if producer is not None and producer[0].id in ancestors[job.id]:
+                            prod_job, prod_stage, prod_step = producer
+                            if prod_stage.when is not None:
+                                prod_ref = _format_producer_ref(prod_stage, prod_step, prod_job)
+                                finding(
+                                    PB_STASH_CONDITIONAL,
+                                    f"unstash '{step.text}' in job '{job.id}' stage '{stage.name}' depends on conditional stash producer in {prod_ref}, which may be skipped by `when`.",
+                                    stage,
+                                    step,
+                                    suggestion="Move stash/unstash into the same conditional stage or produce the stash unconditionally.",
+                                )
+                                changed = True
+                                break
+                            continue
+                        finding(
+                            PB_STASH_MISSING,
+                            f"unstash '{step.text}' in job '{job.id}' has no earlier unblocked producer in this job or an ancestor job.",
+                            stage,
+                            step,
+                        )
+                        changed = True
+                        break
+                if _stage_is_stash_eligible(stage):
+                    for sname, sstep in in_stage.items():
+                        earlier[sname] = (stage, sstep)
         if not changed:
             break
 
