@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 import hashlib
 import json
 import re
-from typing import TYPE_CHECKING, Callable, Literal, Sequence
+from typing import TYPE_CHECKING, Callable, Literal, Sequence, Union
 
 from .findings import Finding
 
@@ -184,6 +184,42 @@ def assign_cell_ids(
     return tuple(cells)
 
 
+@dataclass(frozen=True)
+class WhenEnv:
+    """Literal ``when { environment name: '...', value: '...' }`` condition."""
+
+    name: str
+    value: str
+    span: Span
+
+
+@dataclass(frozen=True)
+class WhenAllOf:
+    """Conjunction ``allOf { ... }`` (or implicit top-level ``when``)."""
+
+    conditions: tuple["WhenCondition", ...]
+    span: Span
+
+
+@dataclass(frozen=True)
+class WhenAnyOf:
+    """Disjunction ``anyOf { ... }``."""
+
+    conditions: tuple["WhenCondition", ...]
+    span: Span
+
+
+@dataclass(frozen=True)
+class WhenNot:
+    """Negation ``not { ... }`` (exact arity 1)."""
+
+    condition: "WhenCondition"
+    span: Span
+
+
+WhenCondition = Union[WhenEnv, WhenAllOf, WhenAnyOf, WhenNot]
+
+
 @dataclass
 class Stage:
     name: str
@@ -206,6 +242,7 @@ class Stage:
     agent_label: str | None = None
     agent_label_span: Span | None = None
     fail_fast: bool | None = None
+    when: WhenCondition | None = None
 
 
 @dataclass

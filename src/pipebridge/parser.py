@@ -93,11 +93,17 @@ from .model import (
     Span,
     Stage,
     Step,
+    WhenAllOf,
+    WhenAnyOf,
+    WhenCondition,
+    WhenEnv,
+    WhenNot,
     assign_cell_ids,
     find_stage_for_binding,
 )
 
 STRING_KINDS = (STRING_SQ, STRING_DQ, STRING_TS, STRING_TD)
+_MAX_WHEN_DEPTH = 20
 
 MATRIX_MAX_RAW_CELLS = 4096
 MATRIX_MAX_SURVIVING_CELLS = 256
@@ -2131,6 +2137,7 @@ class _Parser:
         saw_steps_tok = None
         saw_parallel_tok = None
         saw_matrix_tok = None
+        saw_when_tok = None
         while True:
             self._skip_newlines()
             tok = self._peek()
@@ -2165,6 +2172,22 @@ class _Parser:
                         self._mark_stage_blocked(stage)
                     stage.agent_label = None
                     stage.has_agent_any = False
+                if stage.when is not None and saw_when_tok is not None:
+                    if stage.is_parallel or stage.is_matrix:
+                        kind_label = "parallel" if stage.is_parallel else "matrix"
+                        self._add(
+                            PB_WHEN,
+                            "when condition",
+                            f"Stage '{stage.name}' has a `when` condition on an enclosing {kind_label} "
+                            "stage; conditional execution on enclosing fan-out stages is not supported.",
+                            saw_when_tok.line,
+                            saw_when_tok.col,
+                            f"Move the `when` condition into individual {kind_label} inner stages.",
+                        )
+                        stage.when = None
+                        self._mark_stage_blocked(stage)
+                    elif not stage.blocked:
+                        self._emit_when_slice1_gate(stage, f"Stage '{stage.name}'", saw_when_tok)
                 return
             if tok.kind == EOF:
                 self._add(
@@ -2251,19 +2274,7 @@ class _Parser:
                 else:
                     self._parse_steps(stage)
             elif name == "when":
-                self._add(
-                    PB_WHEN,
-                    "when condition",
-                    f"Stage '{stage.name}' has a when condition; conditional "
-                    "execution is not supported by the MVP and the stage was not "
-                    "translated.",
-                    tok.line,
-                    tok.col,
-                    "Translate to job/step-level 'if' conditions deliberately.",
-                )
-                self._mark_stage_blocked(stage)
-                self._advance()
-                self._skip_step_tail()
+                saw_when_tok = self._handle_stage_when_section(stage, f"Stage '{stage.name}'", tok, saw_when_tok)
             elif name == "input":
                 self._add(
                     PB_INPUT,
@@ -2471,6 +2482,406 @@ class _Parser:
         self._mark_stage_blocked(stage)
         self._skip_statement()
         return None
+
+    def _emit_when_slice1_gate(self, target_stage: Stage, scope_label: str, when_tok) -> None:
+        """Temporary Slice 1 gate keeping parsed ``when`` stages disabled until Slice 3."""
+        self._add(
+            PB_WHEN,
+            "when condition",
+            f"{scope_label} has a parsed `when` condition; conditional execution is "
+            "not yet implemented (gated until Slice 3) and the stage was not translated.",
+            when_tok.line,
+            when_tok.col,
+            "Conditional execution will be enabled once `when` evaluator emission lands.",
+        )
+        self._mark_stage_blocked(target_stage)
+
+    def _handle_stage_when_section(self, target_stage: Stage, scope_label: str, tok, saw_when_tok):
+        """Parse or diagnose a ``when { ... }`` section on a stage."""
+        if saw_when_tok is not None:
+            self._add(
+                PB_WHEN,
+                "when condition",
+                f"Duplicate 'when' section in {scope_label}.",
+                tok.line,
+                tok.col,
+                "Keep at most one `when` section per stage.",
+            )
+            self._mark_stage_blocked(target_stage)
+            self._advance()
+            self._skip_step_tail()
+            return saw_when_tok
+        parsed_when, when_ok = self._parse_when_block(scope_label)
+        if not when_ok:
+            self._mark_stage_blocked(target_stage)
+        else:
+            target_stage.when = parsed_when
+        return tok
+
+    def _skip_when_env_tail(self, has_paren: bool) -> None:
+        """Advance past the remainder of a malformed ``environment`` condition."""
+        if has_paren:
+            depth = 1
+            while self._peek().kind != EOF and depth > 0:
+                t = self._advance()
+                if t.kind == LPAREN:
+                    depth += 1
+                elif t.kind == RPAREN:
+                    depth -= 1
+        else:
+            self._skip_statement()
+
+    def _skip_when_item(self) -> None:
+        """Skip one ``when`` condition item (block, parenthesized call, or statement)."""
+        if self._peek().kind == IDENT:
+            self._advance()
+        self._skip_newlines()
+        nxt = self._peek().kind
+        if nxt == LBRACE:
+            self._skip_opaque_body()
+        elif nxt == LPAREN:
+            self._advance()
+            self._skip_when_env_tail(True)
+        else:
+            self._skip_statement()
+
+    def _parse_when_block(self, scope_label: str) -> tuple[WhenCondition | None, bool]:
+        """Parse ``when { condition+ }`` and return ``(ast, ok)``."""
+        when_tok = self._peek()
+        self._advance()  # 'when'
+        self._skip_newlines()
+        if self._peek().kind != LBRACE:
+            tok = self._peek()
+            self._add(
+                PB_WHEN,
+                "when condition",
+                f"Expected '{{' after 'when' in {scope_label}.",
+                tok.line,
+                tok.col,
+                "Use `when { environment name: 'NAME', value: 'VALUE' }`.",
+            )
+            self._skip_statement()
+            return None, False
+        self._advance()  # '{'
+        conditions: list[WhenCondition] = []
+        ok = True
+        while True:
+            while self._peek().kind in (NEWLINE, SEMI):
+                self._advance()
+            tok = self._peek()
+            if tok.kind == RBRACE:
+                self._advance()
+                break
+            if tok.kind == EOF:
+                self._add(
+                    PB_WHEN,
+                    "when condition",
+                    f"Unterminated `when` block in {scope_label}.",
+                    tok.line,
+                    tok.col,
+                    "Add the missing '}' to close the `when` block.",
+                )
+                return None, False
+            cond, cond_ok = self._parse_when_condition(depth=1)
+            if not cond_ok:
+                ok = False
+            elif cond is not None:
+                conditions.append(cond)
+        if not conditions and ok:
+            self._add(
+                PB_WHEN,
+                "when condition",
+                f"Empty `when` block in {scope_label}; declare at least one condition.",
+                when_tok.line,
+                when_tok.col,
+                "Add at least one supported condition inside `when { ... }`.",
+            )
+            return None, False
+        if not ok:
+            return None, False
+        if len(conditions) == 1:
+            return conditions[0], True
+        return WhenAllOf(conditions=tuple(conditions), span=Span(when_tok.line, when_tok.col)), True
+
+    def _parse_when_condition(self, *, depth: int) -> tuple[WhenCondition | None, bool]:
+        """Parse one ``when`` condition node at 1-based ``depth`` (max ``_MAX_WHEN_DEPTH``)."""
+        tok = self._peek()
+        if depth > _MAX_WHEN_DEPTH:
+            self._add(
+                PB_WHEN,
+                "when condition",
+                f"`when` condition nesting exceeds maximum depth of {_MAX_WHEN_DEPTH}.",
+                tok.line,
+                tok.col,
+                f"Reduce `when` condition nesting to at most {_MAX_WHEN_DEPTH} levels.",
+            )
+            self._skip_when_item()
+            return None, False
+        if tok.kind != IDENT:
+            self._add(
+                PB_WHEN,
+                "when condition",
+                f"Unexpected '{tok.value or tok.kind}' in `when` block.",
+                tok.line,
+                tok.col,
+                "Use supported `when` conditions (`environment`, `allOf`, `anyOf`, `not`).",
+            )
+            self._skip_statement()
+            return None, False
+
+        name = tok.value
+        if name == "environment":
+            return self._parse_when_env()
+        if name in ("allOf", "anyOf", "not"):
+            self._advance()
+            self._skip_newlines()
+            if self._peek().kind != LBRACE:
+                bad = self._peek()
+                self._add(
+                    PB_WHEN,
+                    "when condition",
+                    f"Expected '{{' after '{name}' in `when` block.",
+                    bad.line,
+                    bad.col,
+                    f"Use `{name} {{ ... }}`.",
+                )
+                self._skip_statement()
+                return None, False
+            self._advance()  # '{'
+            children: list[WhenCondition] = []
+            ok = True
+            while True:
+                while self._peek().kind in (NEWLINE, SEMI):
+                    self._advance()
+                cur = self._peek()
+                if cur.kind == RBRACE:
+                    self._advance()
+                    break
+                if cur.kind == EOF:
+                    self._add(
+                        PB_WHEN,
+                        "when condition",
+                        f"Unterminated `{name}` block in `when`.",
+                        cur.line,
+                        cur.col,
+                        f"Add the missing '}}' to close `{name}`.",
+                    )
+                    return None, False
+                child, child_ok = self._parse_when_condition(depth=depth + 1)
+                if not child_ok:
+                    ok = False
+                elif child is not None:
+                    children.append(child)
+            if not ok:
+                return None, False
+            if name in ("allOf", "anyOf") and not children:
+                self._add(
+                    PB_WHEN,
+                    "when condition",
+                    f"`{name}` requires at least one nested condition.",
+                    tok.line,
+                    tok.col,
+                    f"Add one or more conditions inside `{name} {{ ... }}`.",
+                )
+                return None, False
+            if name == "not" and len(children) != 1:
+                self._add(
+                    PB_WHEN,
+                    "when condition",
+                    f"`not` requires exactly one nested condition (got {len(children)}).",
+                    tok.line,
+                    tok.col,
+                    "Keep a single condition inside `not { ... }`.",
+                )
+                return None, False
+            span = Span(tok.line, tok.col)
+            if name == "allOf":
+                return WhenAllOf(conditions=tuple(children), span=span), True
+            if name == "anyOf":
+                return WhenAnyOf(conditions=tuple(children), span=span), True
+            return WhenNot(condition=children[0], span=span), True
+
+        self._add(
+            PB_WHEN,
+            "when condition",
+            f"Unsupported `when` condition or directive '{name}'.",
+            tok.line,
+            tok.col,
+            "Translate this condition manually or use `environment` with `allOf`/`anyOf`/`not`.",
+        )
+        self._advance()
+        self._skip_step_tail()
+        return None, False
+
+    def _parse_when_env(self) -> tuple[WhenCondition | None, bool]:
+        """Parse ``environment [ ( ] name: '...', value: '...' [ ) ]`` (either field order)."""
+        env_tok = self._peek()
+        self._advance()  # 'environment'
+        has_paren = False
+        if self._peek().kind == LPAREN:
+            has_paren = True
+            self._advance()
+
+        parsed: dict[str, str] = {}
+        while True:
+            if has_paren:
+                self._skip_newlines()
+            key_tok = self._peek()
+            if key_tok.kind != IDENT:
+                self._add(
+                    PB_WHEN,
+                    "when environment condition",
+                    f"Expected 'name' or 'value' argument in `environment` condition (got '{key_tok.value or key_tok.kind}').",
+                    key_tok.line,
+                    key_tok.col,
+                    "Use `environment name: 'NAME', value: 'VALUE'`.",
+                )
+                self._skip_when_env_tail(has_paren)
+                return None, False
+            key = key_tok.value
+            if key not in ("name", "value"):
+                self._add(
+                    PB_WHEN,
+                    "when environment condition",
+                    f"Unknown argument '{key}' in `when` `environment` condition; expected 'name' and 'value'.",
+                    key_tok.line,
+                    key_tok.col,
+                    "Use `environment name: 'NAME', value: 'VALUE'`.",
+                )
+                self._skip_when_env_tail(has_paren)
+                return None, False
+            if key in parsed:
+                self._add(
+                    PB_WHEN,
+                    "when environment condition",
+                    f"Duplicate argument '{key}' in `when` `environment` condition.",
+                    key_tok.line,
+                    key_tok.col,
+                    "Specify 'name' and 'value' once each.",
+                )
+                self._skip_when_env_tail(has_paren)
+                return None, False
+            self._advance()  # key
+            if self._peek().kind != COLON:
+                bad = self._peek()
+                self._add(
+                    PB_WHEN,
+                    "when environment condition",
+                    f"Expected ':' after '{key}' in `environment` condition.",
+                    bad.line,
+                    bad.col,
+                    f"Use `{key}: '...'`.",
+                )
+                self._skip_when_env_tail(has_paren)
+                return None, False
+            self._advance()  # ':'
+            if has_paren:
+                self._skip_newlines()
+            val_tok = self._peek()
+            if val_tok.kind in (STRING_TS, STRING_TD):
+                self._add(
+                    PB_WHEN,
+                    "when environment condition",
+                    f"Triple-quoted strings are not supported in `when` `environment` '{key}'.",
+                    val_tok.line,
+                    val_tok.col,
+                    "Use a single- or double-quoted literal string.",
+                )
+                self._skip_when_env_tail(has_paren)
+                return None, False
+            if val_tok.kind not in (STRING_SQ, STRING_DQ):
+                self._add(
+                    PB_WHEN,
+                    "when environment condition",
+                    f"`when` `environment` '{key}' must be a literal single- or double-quoted string.",
+                    val_tok.line,
+                    val_tok.col,
+                    "Replace dynamic or non-string expressions with a literal string.",
+                )
+                self._skip_when_env_tail(has_paren)
+                return None, False
+            dec = decode_string(val_tok.value, val_tok.kind, val_tok.line, val_tok.col)
+            if dec.has_interpolation or dec.value is None:
+                interp = dec.interpolations[0] if dec.interpolations else None
+                self._add(
+                    PB_INTERP,
+                    "Groovy interpolated string in when environment",
+                    f"`when` `environment` '{key}' must not contain Groovy interpolation.",
+                    interp.line if interp else val_tok.line,
+                    interp.col if interp else val_tok.col,
+                    "Use a literal single- or double-quoted string without '${...}'.",
+                )
+                self._skip_when_env_tail(has_paren)
+                return None, False
+            parsed[key] = dec.value
+            self._advance()  # string literal
+            if self._peek().kind == COMMA:
+                self._advance()
+                self._skip_newlines()
+                continue
+            break
+
+        if has_paren:
+            self._skip_newlines()
+            if self._peek().kind != RPAREN:
+                bad = self._peek()
+                self._add(
+                    PB_WHEN,
+                    "when environment condition",
+                    "Missing closing ')' in `environment(...)` condition.",
+                    bad.line,
+                    bad.col,
+                    "Add the closing ')' or omit parentheses.",
+                )
+                self._skip_when_env_tail(True)
+                return None, False
+            self._advance()  # ')'
+        elif self._peek().kind == RPAREN:
+            bad = self._peek()
+            self._add(
+                PB_WHEN,
+                "when environment condition",
+                "Unexpected ')' in unparenthesized `environment` condition.",
+                bad.line,
+                bad.col,
+                "Pair '(' and ')' or omit parentheses.",
+            )
+            self._advance()
+            return None, False
+
+        if "name" not in parsed or "value" not in parsed:
+            self._add(
+                PB_WHEN,
+                "when environment condition",
+                "`when` `environment` condition requires both 'name' and 'value' arguments.",
+                env_tok.line,
+                env_tok.col,
+                "Use `environment name: 'NAME', value: 'VALUE'`.",
+            )
+            return None, False
+        if parsed["name"] == "":
+            self._add(
+                PB_WHEN,
+                "when environment condition",
+                "`when` `environment` 'name' must not be empty.",
+                env_tok.line,
+                env_tok.col,
+                "Provide a non-empty environment variable name.",
+            )
+            return None, False
+        if self._peek().kind not in (NEWLINE, SEMI, RBRACE, EOF):
+            bad = self._peek()
+            self._add(
+                PB_WHEN,
+                "when environment condition",
+                f"Unexpected trailing token '{bad.value or bad.kind}' after `environment` condition.",
+                bad.line,
+                bad.col,
+                "Place each `when` condition on its own line or separate with ';'.",
+            )
+            self._skip_statement()
+            return None, False
+        return WhenEnv(name=parsed["name"], value=parsed["value"], span=Span(env_tok.line, env_tok.col)), True
 
     def _parse_parallel(self, parent_stage: Stage, parallel_tok, *, failfast_true_tok=None) -> None:
         """Parse a declarative ``parallel { stage('Branch') { ... }+ }`` block."""
@@ -2711,6 +3122,7 @@ class _Parser:
         saw_agent = False
         saw_env = False
         saw_steps = False
+        saw_when_tok = None
         while True:
             self._skip_newlines()
             tok = self._peek()
@@ -2718,6 +3130,12 @@ class _Parser:
                 branch.end_line = tok.line
                 branch.end_col = tok.col
                 self._advance()
+                if branch.when is not None and saw_when_tok is not None and not branch.blocked:
+                    self._emit_when_slice1_gate(
+                        branch,
+                        f"Parallel branch '{branch.name}' in stage '{parent_stage.name}'",
+                        saw_when_tok,
+                    )
                 return
             if tok.kind == EOF:
                 self._add(
@@ -2799,19 +3217,12 @@ class _Parser:
                     self._advance()
                     self._parse_steps(branch)
             elif name == "when":
-                self._add(
-                    PB_WHEN,
-                    "when condition",
-                    f"Parallel branch '{branch.name}' in stage '{parent_stage.name}' "
-                    "has a when condition; conditional execution is not supported "
-                    "by the MVP and the branch was not translated.",
-                    tok.line,
-                    tok.col,
-                    "Translate to job/step-level 'if' conditions deliberately.",
+                saw_when_tok = self._handle_stage_when_section(
+                    branch,
+                    f"Parallel branch '{branch.name}' in stage '{parent_stage.name}'",
+                    tok,
+                    saw_when_tok,
                 )
-                self._mark_stage_blocked(branch)
-                self._advance()
-                self._skip_step_tail()
             elif name == "input":
                 self._add(
                     PB_INPUT,
@@ -3964,6 +4375,7 @@ class _Parser:
         self._advance()  # '{'
         saw_env = False
         saw_steps = False
+        saw_when_tok = None
         while True:
             self._skip_newlines()
             tok = self._peek()
@@ -3971,6 +4383,12 @@ class _Parser:
                 inner.end_line = tok.line
                 inner.end_col = tok.col
                 self._advance()
+                if inner.when is not None and saw_when_tok is not None and not inner.blocked:
+                    self._emit_when_slice1_gate(
+                        inner,
+                        f"Matrix inner stage '{inner.name}' in stage '{parent_stage.name}'",
+                        saw_when_tok,
+                    )
                 return
             if tok.kind == EOF:
                 self._add(
@@ -4093,9 +4511,15 @@ class _Parser:
                 self._diagnose_stages_block()
                 self._diagnose_stage_sections(inner.name)
                 return
-            elif name in ("when", "input", "post", "options", "tools", "failFast"):
+            elif name == "when":
+                saw_when_tok = self._handle_stage_when_section(
+                    inner,
+                    f"Matrix inner stage '{inner.name}' in stage '{parent_stage.name}'",
+                    tok,
+                    saw_when_tok,
+                )
+            elif name in ("input", "post", "options", "tools", "failFast"):
                 code_map = {
-                    "when": PB_WHEN,
                     "input": PB_INPUT,
                     "post": PB_POST,
                     "options": PB_SYNTAX,
