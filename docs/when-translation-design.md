@@ -29,9 +29,9 @@ This document specifies the first bounded translation milestone for Jenkins Decl
 ### 2.1 Jenkins Declarative `when` (`jenkins.io/doc/book/pipeline/syntax/#when`)
 
 - **`environment name: 'NAME', value: 'VALUE'`:**
-  - Looks up `NAME` in the pipeline/stage environment **case-sensitively**.
+  - Looks up `NAME` in Jenkins `hudson.EnvVars` (`TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER)`), which is **case-insensitive on variable names**.
   - Compares the runtime value against `VALUE` using **exact, case-sensitive string equality**.
-  - **Missing (unset) vs. empty (`""`):** An unset variable evaluates to `null` in Jenkins/Groovy, which is **not** equal to `""` (`value: ''` is `false` when unset, `true` only when `NAME=""` is explicitly set) and is **not** equal to `"null"` (`value: 'null'` is `true` only when `NAME="null"`).
+  - **Missing (unset) vs. empty (`""`):** In Jenkins `EnvironmentConditionalScript`, an unset variable (`null` in `EnvVars`) is treated as `""` for comparison—so **`value: ''` matches both an unset variable and an explicitly empty `NAME=""`**. Conversely, `value: 'null'` matches **only** the literal 4-character string `"null"`, never an unset variable.
   - Scalar-looking strings (`"false"`, `"0"`, `"null"`, `"true"`) are strictly strings, never coerced to booleans or numbers.
 - **Boolean combinators:**
   - `allOf { ... }`: `true` iff all nested conditions evaluate to `true` (1 or more children).
@@ -81,24 +81,27 @@ string_lit     := STRING_SQ | STRING_DQ   (* no Groovy interpolation *)
 
 ### 4.1 Exact Comparison Semantics
 
-- Lookup: `actual = os.environ.get(name)` (exact case-sensitive key lookup on Linux runners).
-- Match: `actual is not None and actual == expected` (exact UTF-8 string equality).
-- Missing vs. empty:
-  - Unset `NAME` -> `actual is None` -> `actual == ""` is `False`; `actual == "null"` is `False`.
-  - `NAME=""` -> `actual == ""` is `True`.
+- **Case-insensitive name lookup (reconciling `hudson.EnvVars` with Linux `os.environ`):**
+  - Exact key match first: if `name in os.environ`, use `os.environ[name]`.
+  - Otherwise, scan `os.environ` case-insensitively (`k.casefold() == name.casefold()`). If multiple differently-cased keys exist on Linux without an exact match, select deterministically by sorted key order (documented edge case for POSIX case-sensitive runners).
+- **Unset vs. empty (`""`) and value equality:**
+  - `effective = "" if actual is None else actual`
+  - Match: `effective == expected` (exact, case-sensitive UTF-8 string equality).
+  - Unset `NAME` -> `actual is None` -> `effective == ""` -> matches `value: ''` (`True`), does **not** match `value: 'null'` (`False`).
+  - `NAME=""` -> `actual == ""` -> matches `value: ''` (`True`).
   - `NAME="false"`, `NAME="0"`, `NAME="null"` -> match only the exact literal strings `"false"`, `"0"`, `"null"`.
 - Quotes, backslashes, and Unicode in `NAME` or `VALUE` are preserved verbatim via JSON-encoded AST data passed to Python without shell or `${{ ... }}` interpolation.
 
 ### 4.2 Environment Visibility & Precedence at Evaluation Time
 
-Lowest to highest precedence on the `Evaluate when (<stage>)` step:
+Lowest to highest precedence on the `Evaluate when (<stage>)` step (matching GitHub Actions step `env:` overriding `$GITHUB_ENV` and job `env:`):
 
 1. **Workflow / runner base environment** (Note: GitHub Actions does **not** expose Jenkins runtime variables such as `BRANCH_NAME`, `CHANGE_ID`, `BUILD_NUMBER`, `GIT_COMMIT`; no GitHub context is assumed to synthesize Jenkins runtime state).
-2. **`pipeline { environment { ... } }`** (job-level `env:` on the generated job).
-3. **Enclosing `stage { environment { ... } }`** (`parent_env`, emitted on the job or step).
-4. **Matrix coordinates** (`matrix.<AXIS>` mapped into job-level `env:` on `matrix` jobs).
-5. **Current stage `environment { ... }`** (`stage.env`, emitted on the `Evaluate when (<stage>)` step's `env:` as well as on the stage's translated steps).
-6. **Runtime-created values** written to `$GITHUB_ENV` by earlier stages/steps in the same job (present in `os.environ` when the evaluator runs).
+2. **`pipeline { environment { ... } }`** (emitted on job-level `env:`).
+3. **Runtime-created values** written to `$GITHUB_ENV` by earlier stages/steps in the same job (present in `os.environ` when the evaluator step starts, overriding job-level `env:`).
+4. **Enclosing `stage { environment { ... } }`** (`parent_env`, emitted on the job or step `env:`).
+5. **Matrix coordinates** (`matrix.<AXIS>` mapped into job-level `env:` on `matrix` jobs; collision checks in `parser.py` already forbid `pipeline.env`, `parent_env`, and `stage.env` from colliding with matrix axis names).
+6. **Current stage `environment { ... }`** (`stage.env`, emitted as **explicit step-level `env:`** on `Evaluate when (<stage>)` as well as on the stage's translated steps, so explicit step `env:` takes precedence over `$GITHUB_ENV` and job-level `env:`).
 
 > **Security invariant:** Step-scoped `withCredentials` secret bindings (`${{ secrets.MAPPED }}`) are **never** attached to the `Evaluate when` step's `env:`.
 
@@ -186,8 +189,8 @@ Fixtures live in [`tests/fixtures/when/`](../tests/fixtures/when/).
 
 | Category | Fixture / Scenario | Expected Outcome & Assertions |
 |---|---|---|
-| **Positive — literal & combinators** | `tests/fixtures/when/positive/env-literal-and-combinators.Jenkinsfile` | Exit `0`; `allOf`, `anyOf`, `not`, implicit `allOf`, `"false"`, `"0"`, `"null"`, `""` (empty), quotes, backslashes, Unicode; `pipebridge_when.py` emitted; one-time eval per stage; `actionlint` passes; executing evaluator under `python3` verifies exact case-sensitive & missing-vs-empty semantics. |
-| **Positive — sequential isolation** | `tests/fixtures/when/positive/sequential-stage-isolation.Jenkinsfile` | Exit `0`; false `when` in Stage 2 skips only Stage 2 steps; Stage 3 remains eligible; Stage 1 failure skips Stage 2 & 3; `Checkout source (implicit)` ungated. |
+| **Positive — literal & combinators** | `tests/fixtures/when/positive/env-literal-and-combinators.Jenkinsfile` | Exit `0`; `allOf`, `anyOf`, `not`, implicit `allOf`, `"false"`, `"0"`, `"null"`, `""` (both unset and explicit empty), case-insensitive name lookup (`LOWER_CASE_VAR` vs `lower_case_var`), case-sensitive value comparison, quotes, backslashes, Unicode; `pipebridge_when.py` emitted; one-time eval per stage; `actionlint` passes; executing evaluator under `python3` verifies exact semantics. |
+| **Positive — sequential isolation & precedence** | `tests/fixtures/when/positive/sequential-stage-isolation.Jenkinsfile` | Exit `0`; false `when` in Stage 2 skips only Stage 2 steps; Stage 3 remains eligible; Stage 1 failure skips Stage 2 & 3; `Checkout source (implicit)` ungated; conflicting values where Stage 1 writes `$GITHUB_ENV` and Stage 3's explicit `stage.env` overrides `$GITHUB_ENV` on `Evaluate when`. |
 | **Positive — helpers, credentials & local stash** | `tests/fixtures/when/positive/helpers-creds-stash.Jenkinsfile` | Exit `0` with `--library-map`, `--credential-map`, `--secrets-ready`; helper `.sh` steps, `withCredentials` steps, and same-stage `stash`/`unstash` gated by `steps.<id>.outputs.run == 'true'`; `Evaluate when` has no secret `env:`; `always()` cleanup ungated. |
 | **Positive — matrix inner stage** | `tests/fixtures/when/positive/matrix-inner-when.Jenkinsfile` | Exit `0` with `--workspace-contract`; `Evaluate when` runs per cell seeing `matrix.<AXIS>`; false cell skips steps and exits `0` without triggering `fail-fast`; `always()` cleanup runs. |
 | **Negative — unsupported conditions** | `tests/fixtures/when/negative/unsupported-conditions.Jenkinsfile` | Exit `2`; `PB-WHEN` blockers with exact `(line, col)` for `branch`, `tag`, `changeRequest`, `expression`, `beforeAgent`; all jobs `if: false`. |
@@ -220,13 +223,13 @@ Each slice must pass all existing tests plus its slice-specific tests (and keep 
 
 ---
 
-## 11. Explicit Assumptions & Unresolved Semantic Questions
+## 11. Explicit Assumptions & Resolved Design Decisions
 
 ### Assumptions
-- Target runners for generated workflows are Linux (`ubuntu-latest`) or case-sensitive POSIX environments where `os.environ` keys are case-sensitive.
+- Target runners for generated workflows are Linux (`ubuntu-latest`) or case-sensitive POSIX environments; `pipebridge_when.py` bridges Jenkins `hudson.EnvVars` case-insensitive name lookup onto `os.environ` as specified in §4.1.
 - `python3` is available on the runner (already assumed by `pipebridge_stash.py` and `pipebridge_unstash.py`).
 
-### Unresolved Semantic Questions (to confirm before Slice 1/3)
-1. **Triple-quoted strings in `environment`:** Should `'''...'''` / `"""..."""` be accepted for `name:` / `value:` in `environment`, or restricted to single/double-quoted strings like `stash`?
-2. **Cross-job `when` on `parallel` branches with downstream `needs:`:** In Milestone 1, step-gating inside a `parallel` branch causes the branch job to conclude `success` when `when` is `false` (so downstream `needs:` still runs). Should a future milestone optionally support job-level `if:` or keep step-gating?
-3. **Identical `when` across two sequential stages:** Milestone 1 conservatively blocks a later stage's `unstash` from consuming an earlier conditional stage's `stash` (`PB-STASH-CONDITIONAL`) because runtime `$GITHUB_ENV` could change between stages. Confirm this conservative rule stays permanent in Milestone 1.
+### Resolved Design Decisions (for Milestone 1)
+1. **String literals in `environment`:** Restricted to single- and double-quoted strings (`'...'`, `"..."`) without interpolation (triple-quoted strings deferred, consistent with `stash` / `unstash` and `matrix`).
+2. **`parallel` branch `when`:** Use step-gating inside the branch job so a `false` branch condition concludes `success` and preserves downstream `needs:` eligibility.
+3. **Cross-stage conditional stash consumption:** Keep cross-stage and cross-job consumption of a conditional `stash` blocked (`PB-STASH-CONDITIONAL`), even when two sequential stages have textually identical `when` conditions.

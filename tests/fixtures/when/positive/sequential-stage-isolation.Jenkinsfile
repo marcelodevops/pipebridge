@@ -6,7 +6,7 @@ pipeline {
     stages {
         stage('First') {
             steps {
-                sh 'echo first'
+                sh 'echo "STAGE_VAR=from-runtime" >> "$GITHUB_ENV"'
             }
         }
         stage('Middle') {
@@ -18,6 +18,12 @@ pipeline {
             }
         }
         stage('Third') {
+            environment {
+                STAGE_VAR = 'from-stage'
+            }
+            when {
+                environment name: 'STAGE_VAR', value: 'from-stage'
+            }
             steps {
                 sh 'echo third-still-eligible'
             }

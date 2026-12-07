@@ -11,11 +11,16 @@ pipeline {
             steps {
                 sh 'echo "prepare" > payload.txt'
                 stash name: 'payload', includes: 'payload.txt'
+                unstash 'payload'
+                deployHelper('production')
                 withCredentials([string(credentialsId: 'deploy-token', variable: 'DEPLOY_TOKEN')]) {
-                    unstash 'payload'
                     sh 'echo "deploying"'
                 }
             }
         }
     }
+}
+
+def deployHelper(String target) {
+    sh "echo deploying to $target"
 }
