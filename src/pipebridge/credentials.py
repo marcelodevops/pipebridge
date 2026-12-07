@@ -313,7 +313,6 @@ def resolve_credentials(
             target = find_stage_for_binding(pipeline, entry)
             if target is not None:
                 target.blocked = True
-                target.when_gated_only = False
                 target.steps.clear()
 
     if resolved:

@@ -243,9 +243,6 @@ class Stage:
     agent_label_span: Span | None = None
     fail_fast: bool | None = None
     when: WhenCondition | None = None
-    when_gated_only: bool = False
-    stash_analysis_steps: list[Step] = field(default_factory=list)
-    matrix_analysis_stages: list["Stage"] = field(default_factory=list)
 
 
 @dataclass
@@ -278,7 +275,6 @@ class JobNode:
     stashes_consumed: list[str] = field(default_factory=list)
     cross_job_stashes_produced: list[str] = field(default_factory=list)
     cross_job_stashes_consumed: list[str] = field(default_factory=list)
-    matrix_analysis_stages: list[Stage] = field(default_factory=list)
 
 
 @dataclass
@@ -340,9 +336,7 @@ def find_stage_for_binding(
     entry_pos = (entry_line, entry_col)
     chosen: Stage | None = None
     for stage in pipeline.stages:
-        matrix_stages = (
-            stage.matrix.stages if stage.matrix is not None else stage.matrix_analysis_stages
-        )
+        matrix_stages = stage.matrix.stages if stage.matrix is not None else []
         candidates = [stage, *stage.branches, *matrix_stages]
         for cand in candidates:
             qualified = (
@@ -500,7 +494,6 @@ def build_job_graph(pipeline: Pipeline | None) -> JobGraph:
                 stages=inner_stages,
                 matrix=stage.matrix,
                 blocked=matrix_blocked,
-                matrix_analysis_stages=list(stage.matrix_analysis_stages),
             )
             jobs.append(node)
             frontier = [job_id]
