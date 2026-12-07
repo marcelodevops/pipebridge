@@ -926,13 +926,23 @@ def test_when_ast_node_and_byte_boundaries_blocked_before_enablement(
     err_10k = validate_when_execution_bounds(ast_10k)
     assert err_10k is not None and str(MAX_WHEN_AST_BYTES) in err_10k
 
-    # Evaluator rejects > MAX_WHEN_AST_NODES directly
+    # Evaluator rejects > MAX_WHEN_AST_NODES directly (loaded from emitted script to avoid OS E2BIG)
+    import importlib.util
+
     eval_script = tmp_path / "pipebridge_when.py"
     eval_script.write_text(WHEN_HELPER_SOURCE, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("pipebridge_when_test", eval_script)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
     oversized_nodes_json = json.dumps(
         {"op": "allOf", "conditions": [{"op": "env", "name": "A", "value": "1"}] * MAX_WHEN_AST_NODES}
     )
     gh_nodes = tmp_path / "gh_out_nodes.txt"
-    proc_nodes = _run_evaluator(eval_script, oversized_nodes_json, {"A": "1"}, gh_nodes)
-    assert proc_nodes.returncode != 0
+    monkeypatch.setenv("GITHUB_OUTPUT", str(gh_nodes))
+    monkeypatch.setenv("A", "1")
+    rc = mod.main([oversized_nodes_json])
+    assert rc != 0
     assert not gh_nodes.exists()
+    with pytest.raises(ValueError, match="maximum node count"):
+        mod._validate_node(json.loads(oversized_nodes_json), 1, {"nodes": 0})
