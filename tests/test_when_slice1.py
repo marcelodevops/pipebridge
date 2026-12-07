@@ -9,6 +9,7 @@ import pytest
 
 from pipebridge.analysis import analyze_source
 from pipebridge.cli import main
+from pipebridge.credentials import load_credential_map
 from pipebridge.credentialdiscovery import DiscoveryInventoryResult
 from pipebridge.credentialreport import build_credential_discovery_artifacts
 from pipebridge.errors import LexError
@@ -435,6 +436,8 @@ def test_cli_exit_2_disabled_jobs_no_evaluator_and_preserved_inventories(tmp_pat
     analysis = analyze_source(
         jf.read_text(encoding="utf-8"),
         source_path=str(jf),
+        credential_map=load_credential_map(cred_map_path),
+        secrets_ready=True,
         library_map=load_library_map(lib_map_path),
     )
     assert any(b.credential_id == "tok" for b in analysis.credential_inventory.entries)
@@ -466,3 +469,101 @@ def test_unaffected_workflows_remain_byte_identical():
     py_build = REPO_ROOT / "examples" / "python-build"
     res_py = analyze_source((py_build / "Jenkinsfile").read_text(encoding="utf-8"), source_path=str(py_build / "Jenkinsfile"))
     assert generate_workflow(res_py, source_name="Jenkinsfile") == (py_build / "migration" / "workflow.yml").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# 7. Parser-recovery regressions (unexpected token & over-depth parens)
+# ---------------------------------------------------------------------------
+
+
+def _nested_not_paren_env(depth: int) -> str:
+    inner = "environment(name: 'K', value: 'V')"
+    for _ in range(depth - 1):
+        inner = f"not {{ {inner} }}"
+    return inner
+
+
+@pytest.mark.parametrize(
+    "bad_when_expr",
+    [
+        "when { 123 }",
+        f"when {{ {_nested_not_paren_env(21)} }}",
+    ],
+    ids=["unexpected-token-123", "over-depth-21-parenthesized-env"],
+)
+def test_when_recovery_preserves_later_stage_credentials_helpers_and_locations(
+    tmp_path: Path, bad_when_expr: str
+):
+    lib_dir = tmp_path / "my-lib"
+    (lib_dir / "vars").mkdir(parents=True)
+    (lib_dir / "vars" / "greet.groovy").write_text("def call() { echo 'hi' }\n", encoding="utf-8")
+    lib_map_path = tmp_path / "lib-map.json"
+    lib_map_path.write_text(json.dumps({"schema_version": 1, "libraries": {"my-lib": {"path": "my-lib"}}}), encoding="utf-8")
+
+    cred_map_path = tmp_path / "cred-map.json"
+    cred_map_path.write_text(json.dumps({"schema_version": 1, "credentials": {"tok": {"secret": "GH_TOK"}}}), encoding="utf-8")
+
+    jf = tmp_path / "Jenkinsfile"
+    jf.write_text(
+        "@Library('my-lib') _\n"
+        "pipeline {\n"
+        "  agent any\n"
+        "  stages {\n"
+        "    stage('BrokenWhen') {\n"
+        f"      {bad_when_expr}\n"
+        "      steps { sh 'echo skipped' }\n"
+        "    }\n"
+        "    stage('FollowUp') {\n"
+        "      steps {\n"
+        "        greet()\n"
+        "        withCredentials([string(credentialsId: 'tok', variable: 'TOK')]) {\n"
+        "          sh 'echo follow-up'\n"
+        "        }\n"
+        "      }\n"
+        "    }\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    analysis = analyze_source(
+        jf.read_text(encoding="utf-8"),
+        source_path=str(jf),
+        credential_map=load_credential_map(cred_map_path),
+        secrets_ready=True,
+        library_map=load_library_map(lib_map_path),
+    )
+    assert any(f.code == PB_WHEN for f in analysis.findings)
+    st1, st2 = analysis.pipeline.stages
+    assert st1.blocked is True
+    assert st1.when is None
+    assert st2.name == "FollowUp"
+    assert st2.blocked is False
+    assert st2.span == Span(line=9, col=5)
+    assert len(st2.steps) == 2
+
+    cred_entries = [b for b in analysis.credential_inventory.entries if b.credential_id == "tok"]
+    assert len(cred_entries) == 1
+    assert cred_entries[0].stage_name == "FollowUp"
+    assert cred_entries[0].span == Span(line=12, col=9)
+
+    lib_calls = [c for c in analysis.library_inventory.calls if c.name == "greet"]
+    assert len(lib_calls) == 1
+    assert (lib_calls[0].line, lib_calls[0].col) == (11, 9)
+    assert st2.steps[1].span == Span(line=13, col=11)
+
+    out_dir = tmp_path / "out"
+    assert main([
+        "convert",
+        str(jf),
+        "--library-map",
+        str(lib_map_path),
+        "--credential-map",
+        str(cred_map_path),
+        "--secrets-ready",
+        "--output",
+        str(out_dir),
+    ]) == 2
+    wf = (out_dir / "workflow.yml").read_text(encoding="utf-8")
+    assert "if: false" in wf
+    assert "echo follow-up" in wf

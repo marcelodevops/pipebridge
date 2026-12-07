@@ -2533,13 +2533,14 @@ class _Parser:
 
     def _skip_when_item(self) -> None:
         """Skip one ``when`` condition item (block, parenthesized call, or statement)."""
-        if self._peek().kind in (IDENT,):
+        if self._peek().kind == IDENT:
             self._advance()
         self._skip_newlines()
         nxt = self._peek().kind
         if nxt == LBRACE:
             self._skip_opaque_body()
         elif nxt == LPAREN:
+            self._advance()
             self._skip_when_env_tail(True)
         else:
             self._skip_statement()
@@ -2625,7 +2626,7 @@ class _Parser:
                 tok.col,
                 "Use supported `when` conditions (`environment`, `allOf`, `anyOf`, `not`).",
             )
-            self._skip_rest_of_block()
+            self._skip_statement()
             return None, False
 
         name = tok.value
