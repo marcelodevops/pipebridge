@@ -82,8 +82,12 @@ string_lit     := STRING_SQ | STRING_DQ   (* no Groovy interpolation *)
 ### 4.1 Exact Comparison Semantics
 
 - **Case-insensitive name lookup (reconciling `hudson.EnvVars` with Linux `os.environ`):**
-  - Exact key match first: if `name in os.environ`, use `os.environ[name]`.
-  - Otherwise, scan `os.environ` case-insensitively (`k.casefold() == name.casefold()`). If multiple differently-cased keys exist on Linux without an exact match, select deterministically by sorted key order (documented edge case for POSIX case-sensitive runners).
+  - Collect all keys in `os.environ` matching `k.casefold() == name.casefold()`.
+  - **0 matches:** variable is unset (`actual = None`).
+  - **1 match:** use its value.
+  - **Multiple matches (case variants coexisting on POSIX):**
+    - If all matched keys have the **same** value (`len({v for _, v in matches}) == 1`), same-valued aliases safely agree; use that value.
+    - If matched keys have **conflicting** values (e.g., `DEPLOY=production` and `deploy=staging`), **fail closed** (exit non-zero without writing `run=true`) with a clear diagnostic on `stderr` listing the conflicting key names (without printing values), requiring human review instead of silently selecting one.
 - **Unset vs. empty (`""`) and value equality:**
   - `effective = "" if actual is None else actual`
   - Match: `effective == expected` (exact, case-sensitive UTF-8 string equality).
@@ -94,14 +98,12 @@ string_lit     := STRING_SQ | STRING_DQ   (* no Groovy interpolation *)
 
 ### 4.2 Environment Visibility & Precedence at Evaluation Time
 
-Lowest to highest precedence on the `Evaluate when (<stage>)` step (matching GitHub Actions step `env:` overriding `$GITHUB_ENV` and job `env:`):
+Precedence on the `Evaluate when (<stage>)` step follows the actual emitted GitHub Actions scope (lowest to highest):
 
-1. **Workflow / runner base environment** (Note: GitHub Actions does **not** expose Jenkins runtime variables such as `BRANCH_NAME`, `CHANGE_ID`, `BUILD_NUMBER`, `GIT_COMMIT`; no GitHub context is assumed to synthesize Jenkins runtime state).
-2. **`pipeline { environment { ... } }`** (emitted on job-level `env:`).
-3. **Runtime-created values** written to `$GITHUB_ENV` by earlier stages/steps in the same job (present in `os.environ` when the evaluator step starts, overriding job-level `env:`).
-4. **Enclosing `stage { environment { ... } }`** (`parent_env`, emitted on the job or step `env:`).
-5. **Matrix coordinates** (`matrix.<AXIS>` mapped into job-level `env:` on `matrix` jobs; collision checks in `parser.py` already forbid `pipeline.env`, `parent_env`, and `stage.env` from colliding with matrix axis names).
-6. **Current stage `environment { ... }`** (`stage.env`, emitted as **explicit step-level `env:`** on `Evaluate when (<stage>)` as well as on the stage's translated steps, so explicit step `env:` takes precedence over `$GITHUB_ENV` and job-level `env:`).
+1. **Base workflow / runner environment** (Note: GitHub Actions does **not** expose Jenkins runtime variables such as `BRANCH_NAME`, `CHANGE_ID`, `BUILD_NUMBER`, `GIT_COMMIT`; no GitHub context is assumed to synthesize Jenkins runtime state).
+2. **Job-level `env:`** (`pipeline.env`, `parent_env` when emitted at job level, and `matrix.<AXIS>` coordinates on matrix jobs; collision checks in `parser.py` already forbid `pipeline.env`, `parent_env`, and `stage.env` from colliding with matrix axis names).
+3. **`$GITHUB_ENV`** (runtime-created or updated values written by earlier stages/steps in the same job, overriding job-level `env:`—including `parent_env` and `matrix.<AXIS>` if written to `$GITHUB_ENV`).
+4. **Explicit step-level `env:`** on `Evaluate when (<stage>)` (`stage.env`—and `parent_env` if emitted at step level—overriding `$GITHUB_ENV` and job-level `env:`).
 
 > **Security invariant:** Step-scoped `withCredentials` secret bindings (`${{ secrets.MAPPED }}`) are **never** attached to the `Evaluate when` step's `env:`.
 
@@ -189,7 +191,7 @@ Fixtures live in [`tests/fixtures/when/`](../tests/fixtures/when/).
 
 | Category | Fixture / Scenario | Expected Outcome & Assertions |
 |---|---|---|
-| **Positive — literal & combinators** | `tests/fixtures/when/positive/env-literal-and-combinators.Jenkinsfile` | Exit `0`; `allOf`, `anyOf`, `not`, implicit `allOf`, `"false"`, `"0"`, `"null"`, `""` (both unset and explicit empty), case-insensitive name lookup (`LOWER_CASE_VAR` vs `lower_case_var`), case-sensitive value comparison, quotes, backslashes, Unicode; `pipebridge_when.py` emitted; one-time eval per stage; `actionlint` passes; executing evaluator under `python3` verifies exact semantics. |
+| **Positive — literal & combinators** | `tests/fixtures/when/positive/env-literal-and-combinators.Jenkinsfile` | Exit `0`; `allOf`, `anyOf`, `not`, implicit `allOf`, `"false"`, `"0"`, `"null"`, `""` (both unset and explicit empty), case-insensitive name lookup (`LOWER_CASE_VAR` vs `lower_case_var`), same-valued vs. conflicting case-variant keys (same-valued aliases agree; conflicting values fail closed with diagnostic without printing values), case-sensitive value comparison, quotes, backslashes, Unicode; `pipebridge_when.py` emitted; one-time eval per stage; `actionlint` passes; executing evaluator under `python3` verifies exact semantics. |
 | **Positive — sequential isolation & precedence** | `tests/fixtures/when/positive/sequential-stage-isolation.Jenkinsfile` | Exit `0`; false `when` in Stage 2 skips only Stage 2 steps; Stage 3 remains eligible; Stage 1 failure skips Stage 2 & 3; `Checkout source (implicit)` ungated; conflicting values where Stage 1 writes `$GITHUB_ENV` and Stage 3's explicit `stage.env` overrides `$GITHUB_ENV` on `Evaluate when`. |
 | **Positive — helpers, credentials & local stash** | `tests/fixtures/when/positive/helpers-creds-stash.Jenkinsfile` | Exit `0` with `--library-map`, `--credential-map`, `--secrets-ready`; helper `.sh` steps, `withCredentials` steps, and same-stage `stash`/`unstash` gated by `steps.<id>.outputs.run == 'true'`; `Evaluate when` has no secret `env:`; `always()` cleanup ungated. |
 | **Positive — matrix inner stage** | `tests/fixtures/when/positive/matrix-inner-when.Jenkinsfile` | Exit `0` with `--workspace-contract`; `Evaluate when` runs per cell seeing `matrix.<AXIS>`; false cell skips steps and exits `0` without triggering `fail-fast`; `always()` cleanup runs. |
