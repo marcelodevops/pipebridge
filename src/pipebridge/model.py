@@ -340,7 +340,9 @@ def find_stage_for_binding(
     entry_pos = (entry_line, entry_col)
     chosen: Stage | None = None
     for stage in pipeline.stages:
-        matrix_stages = stage.matrix.stages if stage.matrix is not None else ()
+        matrix_stages = (
+            stage.matrix.stages if stage.matrix is not None else stage.matrix_analysis_stages
+        )
         candidates = [stage, *stage.branches, *matrix_stages]
         for cand in candidates:
             qualified = (

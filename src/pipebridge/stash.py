@@ -171,7 +171,7 @@ def _format_producer_ref(
     return base
 
 
-def validate_job_stashes(pipeline) -> list[Finding]:
+def validate_job_stashes(pipeline, *, check_conditional: bool = False) -> list[Finding]:
     """Enforce single-job stash uniqueness, ordering, and conditional-producer rules."""
     if pipeline is None or pipeline.blocked:
         return []
@@ -206,6 +206,8 @@ def validate_job_stashes(pipeline) -> list[Finding]:
                 if step.text in seen_stashes:
                     prod_stage, prod_step = seen_stashes[step.text]
                     if prod_stage.when is not None:
+                        if not check_conditional:
+                            continue
                         prod_ref = _format_producer_ref(prod_stage, prod_step)
                         findings.append(
                             Finding(
@@ -268,7 +270,7 @@ def validate_graph_stashes(pipeline: Pipeline | None, job_graph: JobGraph) -> li
     if pipeline is None or pipeline.blocked:
         return []
     if job_graph.is_legacy_sequential:
-        findings = validate_job_stashes(pipeline)
+        findings = validate_job_stashes(pipeline, check_conditional=True)
         if job_graph.jobs:
             job = job_graph.jobs[0]
             prod: list[str] = []

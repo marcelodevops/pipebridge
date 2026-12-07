@@ -9,6 +9,7 @@ from pipebridge.analysis import analyze_source
 from pipebridge.cli import main
 from pipebridge.credentials import load_credential_map
 from pipebridge.findings import (
+    PB_CRED_MAP,
     PB_LIB_CALL,
     PB_STASH_AMBIGUOUS,
     PB_STASH_CONDITIONAL,
@@ -317,3 +318,85 @@ def test_unaffected_workflows_and_reports_unchanged():
     assert generate_workflow(res_py, source_name="Jenkinsfile") == (
         py_build / "migration" / "workflow.yml"
     ).read_text(encoding="utf-8")
+
+
+def test_conditional_producer_with_unmapped_credential_is_unusable_sequential_and_graph(
+    tmp_path: Path,
+):
+    # 1. Sequential: conditional producer with unmapped credential -> consumer gets PB-LIB-CALL,
+    #    NOT PB-STASH-CONDITIONAL.
+    seq_src = """pipeline {
+    agent any
+    stages {
+        stage('CondUnmappedCred') {
+            when { environment name: 'RUN', value: 'yes' }
+            steps {
+                withCredentials([string(credentialsId: 'unmapped-tok', variable: 'TOK')]) {
+                    sh 'echo secret > art.txt'
+                }
+                stash name: 'art', includes: 'art.txt'
+            }
+        }
+        stage('Consume') {
+            steps { unstash 'art' }
+        }
+    }
+}
+"""
+    res_seq = analyze_source(seq_src, source_path="Jenkinsfile")
+    seq_codes = {f.code for f in res_seq.findings if f.severity == "blocker"}
+    assert PB_CRED_MAP in seq_codes
+    assert PB_STASH_CONDITIONAL not in seq_codes
+    assert PB_LIB_CALL in seq_codes
+    assert res_seq.pipeline.stages[0].when_gated_only is False
+
+    # 2. Multi-job (parallel): conditional producer with unmapped credential -> downstream
+    #    consumer gets PB-STASH-MISSING, NOT PB-STASH-CONDITIONAL.
+    par_src = """pipeline {
+    agent any
+    stages {
+        stage('Fanout') {
+            parallel {
+                stage('BranchA') {
+                    when { environment name: 'RUN', value: 'yes' }
+                    steps {
+                        withCredentials([string(credentialsId: 'unmapped-tok', variable: 'TOK')]) {
+                            sh 'echo secret > part.txt'
+                        }
+                        stash name: 'part', includes: 'part.txt'
+                    }
+                }
+                stage('BranchB') {
+                    steps { sh 'echo b' }
+                }
+            }
+        }
+        stage('Downstream') {
+            steps { unstash 'part' }
+        }
+    }
+}
+"""
+    contract_path = tmp_path / "workspace-contract.json"
+    contract_path.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "isolated_jobs_acknowledged": True,
+            "jobs": {
+                "fanout-brancha": {"produces_stashes": ["part"], "consumes_stashes": []},
+                "fanout-branchb": {"produces_stashes": [], "consumes_stashes": []},
+                "downstream": {"produces_stashes": [], "consumes_stashes": ["part"]},
+            },
+        }),
+        encoding="utf-8",
+    )
+    res_par = analyze_source(
+        par_src,
+        source_path="Jenkinsfile",
+        workspace_contract=load_workspace_contract(contract_path),
+    )
+    par_codes = {f.code for f in res_par.findings if f.severity == "blocker"}
+    assert PB_CRED_MAP in par_codes
+    assert PB_STASH_CONDITIONAL not in par_codes
+    assert PB_STASH_MISSING in par_codes
+    assert res_par.pipeline.stages[0].branches[0].when_gated_only is False
