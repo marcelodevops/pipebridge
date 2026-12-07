@@ -119,7 +119,12 @@ pipeline {
 
 
 @pytest.mark.parametrize("name", CASES)
-def test_no_tools_conversion_bytes(name, tmp_path, monkeypatch):
+@pytest.mark.parametrize("load_unused_map", [False, True])
+def test_no_tools_conversion_bytes(name, load_unused_map, tmp_path, monkeypatch):
+    if load_unused_map:
+        from pipebridge.toolmap import load_tool_map
+
+        load_tool_map(ROOT / "docs/tools-translation/maps/jdk.json")
     code, artifacts = capture_case(name, tmp_path, monkeypatch)
     baseline = BASELINES / name
     expected = {

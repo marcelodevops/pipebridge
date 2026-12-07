@@ -10,7 +10,8 @@ stage environment/checkout behavior, parallel jobs, matrix cells/excludes,
 credential-scoped postlude helpers, local shared-library expansion, cross-job
 stash artifacts/scripts, and an existing blocked pipeline. It compares every
 workflow/report/script byte, analysis JSON, conversion stdout and exit code,
-and rejects extra or missing artifacts.
+and rejects extra or missing artifacts. Each case runs both normally and after
+standalone loading of a valid unused tool map; the CLI itself remains unwired.
 
 The clock is fixed at `2026-12-07T00:00:00Z`; source, map and output argument
 paths are fixed relative paths. Only the disposable absolute workspace prefix
