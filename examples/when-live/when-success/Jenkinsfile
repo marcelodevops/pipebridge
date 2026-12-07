@@ -3,6 +3,7 @@ pipeline {
     agent any
     environment {
         TARGET = 'job_val'
+        ONE_TIME_VAR = 'keep'
         EMPTY_VAR = ''
         LITERAL_FALSE = 'false'
         LITERAL_ZERO = '0'
@@ -47,14 +48,20 @@ pipeline {
                 sh 'echo "complex_true" > complex_true.txt'
             }
         }
-        stage('OneTimeAndOverride') {
+        stage('ExplicitOverride') {
             when { environment name: 'TARGET', value: 'step_override' }
             environment {
                 TARGET = 'step_override'
             }
             steps {
-                sh 'echo "TARGET=mutated_mid_stage" >> "$GITHUB_ENV"'
-                sh 'echo "one_time_step2_ok" > one_time_step2.txt'
+                sh 'echo "explicit_override_ok" > explicit_override.txt'
+            }
+        }
+        stage('OneTimeNoOverride') {
+            when { environment name: 'ONE_TIME_VAR', value: 'keep' }
+            steps {
+                sh 'echo "ONE_TIME_VAR=flipped" >> "$GITHUB_ENV"'
+                sh 'echo "one_time_no_override_ok" > one_time_no_override.txt'
             }
         }
         stage('AfterSkipped') {
