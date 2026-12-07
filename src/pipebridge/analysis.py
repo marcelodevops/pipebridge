@@ -28,6 +28,7 @@ from .model import (
     LibraryInventory,
     Pipeline,
     Span,
+    ToolInventory,
     Stage,
     build_job_graph,
 )
@@ -82,6 +83,7 @@ class AnalysisResult:
         library_inventory: LibraryInventory | None = None,
         job_graph: JobGraph | None = None,
         workspace_contract_report: dict | None = None,
+        tool_inventory: ToolInventory | None = None,
     ) -> None:
         self.findings = findings
         self.pipeline = pipeline
@@ -90,6 +92,7 @@ class AnalysisResult:
         self.credential_map_supplied = credential_map_supplied
         self.secrets_ready = secrets_ready
         self.library_inventory = library_inventory or LibraryInventory()
+        self.tool_inventory = tool_inventory if tool_inventory is not None else ToolInventory()
         self.job_graph = job_graph if job_graph is not None else build_job_graph(pipeline)
         self.workspace_contract_report = workspace_contract_report or {
             "required": False,
@@ -164,6 +167,7 @@ def analyze_source(
         library_inventory=library_inventory,
         job_graph=job_graph,
         workspace_contract_report=ws_report,
+        tool_inventory=parsed.tool_inventory,
     )
 
 
