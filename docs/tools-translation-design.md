@@ -283,7 +283,7 @@ and eligibility evidence. No caller in analyze/convert is wired to this API.
 - `collisions` contains only retained environment/credential/axis names and
   provenance, never environment/secret values. Reserved-name matching is
   case-insensitive, including `JAVA_HOME_*`. Pipeline/stage environments,
-  retained matrix-analysis stages, and every persistent credential variable
+  retained matrix stages, and every persistent credential variable
   are inspected regardless of clearing/resolution status. Credential records
   retain binding ID, helper/library call chain, source span/path, raw stage
   label and qualified owner path where the existing model can identify it.

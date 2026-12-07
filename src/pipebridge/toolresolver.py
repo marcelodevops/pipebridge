@@ -87,7 +87,7 @@ class ToolResolution:
 
 
 def _stage_owners(pipeline: Pipeline | None) -> list[tuple[Stage, tuple[ToolOwner, ...]]]:
-    """Visit retained stages, including matrix evidence not present in emitted jobs."""
+    """Visit retained stage scopes without depending on emitted executable steps."""
     if pipeline is None:
         return []
     pending = [(s, (), "stage") for s in reversed(pipeline.stages)]
@@ -103,7 +103,6 @@ def _stage_owners(pipeline: Pipeline | None) -> list[tuple[Stage, tuple[ToolOwne
         children = [(s, owners, "parallel-branch") for s in stage.branches]
         if stage.matrix is not None:
             children.extend((s, owners, "matrix-inner") for s in stage.matrix.stages)
-        children.extend((s, owners, "matrix-inner") for s in stage.matrix_analysis_stages)
         pending.extend(reversed(children))
     return result
 
@@ -192,7 +191,7 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None) -> ToolRes
         graph = analysis.job_graph
         if (pipeline is None or pipeline.has_parallel or pipeline.has_matrix
                 or any(s.is_parallel or s.is_matrix or s.branches or s.matrix is not None
-                       or s.matrix_analysis_stages for s, _ in stages)
+                       for s, _ in stages)
                 or any(f.code in (PB_PARALLEL, PB_MATRIX, PB_MATRIX_LIMIT) for f in analysis.findings)
                 or not graph.is_legacy_sequential or len(graph.jobs) != 1
                 or any(j.kind != "sequential" or j.needs for j in graph.jobs)):
