@@ -106,6 +106,7 @@ from .model import (
     assign_cell_ids,
     find_stage_for_binding,
 )
+from .wheneval import MAX_WHEN_AST_DEPTH, validate_when_execution_bounds
 
 STRING_KINDS = (STRING_SQ, STRING_DQ, STRING_TS, STRING_TD)
 _MAX_WHEN_DEPTH = 20
@@ -396,11 +397,9 @@ class _Parser:
         touched here. Clearing steps must not erase a binding record.
         """
         stage.blocked = True
-        stage.when_gated_only = False
         stage.steps.clear()
         for branch in stage.branches:
             branch.blocked = True
-            branch.when_gated_only = False
             branch.steps.clear()
 
     def _mark_pipeline_blocked(self) -> None:
@@ -2354,8 +2353,6 @@ class _Parser:
                         )
                         stage.when = None
                         self._mark_stage_blocked(stage)
-                    elif not stage.blocked:
-                        self._emit_when_slice1_gate(stage, f"Stage '{stage.name}'", saw_when_tok)
                 return
             if tok.kind == EOF:
                 self._add(
@@ -2654,23 +2651,6 @@ class _Parser:
         self._skip_statement()
         return None
 
-    def _emit_when_slice1_gate(self, target_stage: Stage, scope_label: str, when_tok) -> None:
-        """Temporary Slice 1 gate keeping parsed ``when`` stages disabled until Slice 3."""
-        self._add(
-            PB_WHEN,
-            "when condition",
-            f"{scope_label} has a parsed `when` condition; conditional execution is "
-            "not yet implemented (gated until Slice 3) and the stage was not translated.",
-            when_tok.line,
-            when_tok.col,
-            "Conditional execution will be enabled once `when` evaluator emission lands.",
-        )
-        target_stage.stash_analysis_steps = [
-            s for s in target_stage.steps if s.kind in ("stash", "unstash")
-        ]
-        self._mark_stage_blocked(target_stage)
-        target_stage.when_gated_only = True
-
     def _handle_stage_when_section(self, target_stage: Stage, scope_label: str, tok, saw_when_tok):
         """Parse or diagnose a ``when { ... }`` section on a stage."""
         if saw_when_tok is not None:
@@ -2775,8 +2755,24 @@ class _Parser:
         if not ok:
             return None, False
         if len(conditions) == 1:
-            return conditions[0], True
-        return WhenAllOf(conditions=tuple(conditions), span=Span(when_tok.line, when_tok.col)), True
+            result: WhenCondition = conditions[0]
+        else:
+            result = WhenAllOf(
+                conditions=tuple(conditions),
+                span=Span(when_tok.line, when_tok.col),
+            )
+        bound_err = validate_when_execution_bounds(result)
+        if bound_err is not None:
+            self._add(
+                PB_WHEN,
+                "when condition",
+                bound_err,
+                when_tok.line,
+                when_tok.col,
+                f"Reduce `when` condition depth (<= {MAX_WHEN_AST_DEPTH}), node count, or literal size.",
+            )
+            return None, False
+        return result, True
 
     def _parse_when_condition(self, *, depth: int) -> tuple[WhenCondition | None, bool]:
         """Parse one ``when`` condition node at 1-based ``depth`` (max ``_MAX_WHEN_DEPTH``)."""
@@ -3314,12 +3310,6 @@ class _Parser:
                 branch.end_line = tok.line
                 branch.end_col = tok.col
                 self._advance()
-                if branch.when is not None and saw_when_tok is not None and not branch.blocked:
-                    self._emit_when_slice1_gate(
-                        branch,
-                        f"Parallel branch '{branch.name}' in stage '{parent_stage.name}'",
-                        saw_when_tok,
-                    )
                 return
             if tok.kind == EOF:
                 self._add(
@@ -3764,8 +3754,6 @@ class _Parser:
                             matrix_invalid = True
 
         if matrix_invalid or any(st.blocked for st in stages_list):
-            if not matrix_invalid and all(not st.blocked or st.when_gated_only for st in stages_list):
-                parent_stage.matrix_analysis_stages = list(stages_list)
             self._mark_stage_blocked(parent_stage)
             return
 
@@ -4418,7 +4406,7 @@ class _Parser:
                 st = self._parse_matrix_inner_stage(parent_stage, header, seen_names)
                 if st is not None:
                     inner_stages.append(st)
-                    if st.blocked and not st.when_gated_only:
+                    if st.blocked:
                         ok = False
                 else:
                     ok = False
@@ -4576,12 +4564,6 @@ class _Parser:
                 inner.end_line = tok.line
                 inner.end_col = tok.col
                 self._advance()
-                if inner.when is not None and saw_when_tok is not None and not inner.blocked:
-                    self._emit_when_slice1_gate(
-                        inner,
-                        f"Matrix inner stage '{inner.name}' in stage '{parent_stage.name}'",
-                        saw_when_tok,
-                    )
                 return
             if tok.kind == EOF:
                 self._add(

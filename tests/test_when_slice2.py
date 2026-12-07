@@ -24,7 +24,7 @@ from pipebridge.workspace import load_workspace_contract
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_same_stage_conditional_stash_and_unstash_allowed_without_resurrecting_steps(tmp_path: Path):
+def test_same_stage_conditional_stash_and_unstash_allowed(tmp_path: Path):
     jf = tmp_path / "Jenkinsfile"
     jf.write_text(
         "pipeline {\n"
@@ -44,15 +44,16 @@ def test_same_stage_conditional_stash_and_unstash_allowed_without_resurrecting_s
     )
     res = analyze_source(jf.read_text(encoding="utf-8"), source_path=str(jf))
     codes = [f.code for f in res.findings if f.severity == "blocker"]
-    assert codes == [PB_WHEN]
+    assert codes == []
     st = res.pipeline.stages[0]
-    assert st.blocked is True
-    assert st.when_gated_only is True
-    assert st.steps == []
-    assert [s.kind for s in st.stash_analysis_steps] == ["stash", "unstash"]
+    assert st.blocked is False
+    assert [s.kind for s in st.steps] == ["sh", "stash", "unstash"]
 
 
-def test_later_stage_and_identical_when_consumers_blocked_with_pb_stash_conditional(tmp_path: Path):
+def test_later_stage_and_identical_when_consumers_blocked_with_pb_stash_conditional(
+    tmp_path: Path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
     jf = tmp_path / "Jenkinsfile"
     jf.write_text(
         "pipeline {\n"
@@ -75,7 +76,7 @@ def test_later_stage_and_identical_when_consumers_blocked_with_pb_stash_conditio
         "}\n",
         encoding="utf-8",
     )
-    out = tmp_path / "out"
+    out = Path("out")
     assert main(["convert", str(jf), "--output", str(out)]) == 2
     rep = json.loads((out / "migration-report.json").read_text(encoding="utf-8"))
     cond_findings = [f for f in rep["findings"] if f["code"] == PB_STASH_CONDITIONAL]
@@ -88,7 +89,7 @@ def test_later_stage_and_identical_when_consumers_blocked_with_pb_stash_conditio
     assert "PB-STASH-CONDITIONAL" in md
     wf = (out / "workflow.yml").read_text(encoding="utf-8")
     assert "if: false" in wf
-    assert "pipebridge_when.py" not in wf
+    assert "pipebridge_when.py" in wf
 
 
 def test_cross_job_conditional_producer_blocked_with_pb_stash_conditional(tmp_path: Path):
@@ -153,7 +154,10 @@ def test_repeated_stage_names_and_same_line_definitions():
     assert ":4:" in cond[0].message
 
 
-def test_postlude_helper_producer_and_shared_library_consumer_provenance_and_inventories(tmp_path: Path):
+def test_postlude_helper_producer_and_shared_library_consumer_provenance_and_inventories(
+    tmp_path: Path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
     lib_dir = tmp_path / "my-lib"
     (lib_dir / "vars").mkdir(parents=True)
     (lib_dir / "vars" / "consumeArt.groovy").write_text(
@@ -198,7 +202,7 @@ def test_postlude_helper_producer_and_shared_library_consumer_provenance_and_inv
         encoding="utf-8",
     )
 
-    out = tmp_path / "out"
+    out = Path("out")
     assert (
         main([
             "convert",
@@ -348,7 +352,7 @@ def test_conditional_producer_with_unmapped_credential_is_unusable_sequential_an
     assert PB_CRED_MAP in seq_codes
     assert PB_STASH_CONDITIONAL not in seq_codes
     assert PB_LIB_CALL in seq_codes
-    assert res_seq.pipeline.stages[0].when_gated_only is False
+    assert res_seq.pipeline.stages[0].blocked is True
 
     # 2. Multi-job (parallel): conditional producer with unmapped credential -> downstream
     #    consumer gets PB-STASH-MISSING, NOT PB-STASH-CONDITIONAL.
@@ -399,4 +403,4 @@ def test_conditional_producer_with_unmapped_credential_is_unusable_sequential_an
     assert PB_CRED_MAP in par_codes
     assert PB_STASH_CONDITIONAL not in par_codes
     assert PB_STASH_MISSING in par_codes
-    assert res_par.pipeline.stages[0].branches[0].when_gated_only is False
+    assert res_par.pipeline.stages[0].branches[0].blocked is True

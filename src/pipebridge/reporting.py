@@ -14,6 +14,7 @@ from .model import (
     LibraryInventory,
     build_job_graph,
 )
+from .wheneval import serialize_when_ast
 
 _TRUNCATE = 72
 
@@ -39,6 +40,8 @@ def build_report(analysis, source_path: str, validation: dict | None) -> dict:
                         "blocked": b_blocked,
                         "steps": [],
                     }
+                    if branch.when is not None:
+                        entry["when"] = serialize_when_ast(branch.when)
                     if not b_blocked:
                         for step in branch.steps:
                             step_entry: dict = {
@@ -62,6 +65,8 @@ def build_report(analysis, source_path: str, validation: dict | None) -> dict:
                 "blocked": stage.blocked,
                 "steps": [],
             }
+            if stage.when is not None:
+                entry["when"] = serialize_when_ast(stage.when)
             if not stage.blocked:
                 for step in stage.steps:
                     step_entry: dict = {
@@ -151,6 +156,18 @@ def _jobs_section(analysis, conversion_blocked: bool) -> list[dict]:
                 for step in stage.steps if step.artifact_name is not None
             ],
         }
+        conditional_stages = [
+            {
+                "stage": stage.name,
+                "source_line": stage.span.line,
+                "eligible": not (job.blocked or conversion_blocked or stage.blocked),
+                "condition": serialize_when_ast(stage.when),
+            }
+            for stage in job.stages
+            if stage.when is not None
+        ]
+        if conditional_stages:
+            entry["conditional_stages"] = conditional_stages
         if job.kind == "matrix":
             if job.matrix is not None:
                 entry["cell_count"] = len(job.matrix.cells)
@@ -471,6 +488,49 @@ def _markdown_matrix_jobs(jobs: list[dict]) -> list[str]:
     return lines
 
 
+def _format_when_condition(cond: dict) -> str:
+    """Format a serialized ``WhenCondition`` AST without runner values."""
+    op = cond.get("op")
+    if op == "env":
+        return f"environment(name={cond['name']!r}, value={cond['value']!r})"
+    if op in ("allOf", "anyOf"):
+        inner = ", ".join(_format_when_condition(c) for c in cond.get("conditions", ()))
+        return f"{op}({inner})"
+    if op == "not":
+        return f"not({_format_when_condition(cond['condition'])})"
+    return str(cond)
+
+
+def _markdown_conditional_stages(jobs: list[dict]) -> list[str]:
+    rows: list[tuple[str, str, int, str, str]] = []
+    for job in jobs:
+        for item in job.get("conditional_stages") or ():
+            elig = "eligible" if item.get("eligible") else "blocked"
+            cond_text = _format_when_condition(item["condition"])
+            rows.append((
+                str(item["stage"]),
+                str(job["id"]),
+                int(item["source_line"]),
+                elig,
+                cond_text,
+            ))
+    if not rows:
+        return []
+    lines = [
+        "## Conditional stages (`when`)",
+        "",
+        "| Stage | Job | Source line | Execution eligibility | Condition |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for stage_name, job_id, line_no, elig, cond_text in rows:
+        lines.append(
+            f"| {_md_cell(stage_name, quote=False)} | {_md_cell(job_id)} | {line_no} | "
+            f"{_md_cell(elig)} | {_md_cell(cond_text)} |"
+        )
+    lines.append("")
+    return lines
+
+
 def _md_cell(value: str | None, quote: bool = True) -> str:
     if not value:
         return "—"
@@ -589,6 +649,10 @@ def render_markdown_report(report: dict) -> str:
     matrix_lines = _markdown_matrix_jobs(report.get("jobs") or [])
     if matrix_lines:
         lines.extend(matrix_lines)
+
+    when_lines = _markdown_conditional_stages(report.get("jobs") or [])
+    if when_lines:
+        lines.extend(when_lines)
 
     findings = report["findings"]
     for title, severity in (("Blockers", "blocker"), ("Warnings", "warning"), ("Assumptions", "info")):

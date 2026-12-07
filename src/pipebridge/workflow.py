@@ -15,6 +15,7 @@ from pathlib import Path
 from . import __version__
 from .analysis import AnalysisResult, models_implicit_checkout
 from .errors import PipebridgeError
+from .wheneval import dumps_when_ast
 from .model import (
     STATUS_RESOLVED,
     CredentialInventory,
@@ -513,6 +514,54 @@ def _credential_env_lines(step, inventory: CredentialInventory, stage: Stage) ->
     return lines
 
 
+_WHEN_SLUG_RE = re.compile(r"[^a-z0-9_]+")
+
+
+def _allocate_when_step_id(stage_name: str, used_ids: set[str]) -> str:
+    """Allocate a deterministic, collision-free GitHub Actions step ID."""
+    slug = _WHEN_SLUG_RE.sub("_", stage_name.lower()).strip("_")
+    if not slug:
+        slug = "stage"
+    base = f"pb_when_{slug[:48]}"
+    candidate = base
+    if candidate in used_ids:
+        counter = 2
+        while f"{base}_{counter}" in used_ids:
+            counter += 1
+        candidate = f"{base}_{counter}"
+    used_ids.add(candidate)
+    return candidate
+
+
+def _emit_when_eval_step(
+    stage: Stage, used_ids: set[str], output_dir: Path | None
+) -> tuple[str, list[str]]:
+    """Emit the one-time ``Evaluate when (<stage>)`` step and return ``(step_id, lines)``."""
+    eval_id = _allocate_when_step_id(stage.name, used_ids)
+    helper_ref = (
+        (output_dir / "scripts/pipebridge_when.py").as_posix()
+        if output_dir is not None
+        else "scripts/pipebridge_when.py"
+    )
+    ast_json = dumps_when_ast(stage.when)
+    command = (
+        f"python3 {_expr_safe_shell_quote(helper_ref)} "
+        f"{_expr_safe_shell_quote(ast_json)}"
+    )
+    lines = [
+        f"      - name: {_yaml_scalar(escape_github_expressions(f'Evaluate when ({stage.name})'))}",
+        f"        id: {eval_id}",
+    ]
+    if stage.env:
+        lines.append("        env:")
+        for var in stage.env:
+            lines.append(
+                f"          {var.name}: {_yaml_scalar(escape_github_expressions(var.value))}"
+            )
+    lines.append(f"        run: {_render_block(command, indent=8)}")
+    return eval_id, lines
+
+
 def _generate_steps(
     pipeline: Pipeline,
     blockers,
@@ -520,6 +569,7 @@ def _generate_steps(
     output_dir: Path | None = None,
 ) -> list[str]:
     steps: list[str] = []
+    used_step_ids: set[str] = set()
     if models_implicit_checkout(pipeline):
         # Model Jenkins' default SCM checkout: it happens before the first
         # stage regardless of explicit 'checkout scm' steps, which are kept
@@ -537,9 +587,16 @@ def _generate_steps(
             steps.append(f"      # unsupported constructs ({codes}). See the migration report.")
             steps.extend(_placeholder_step(stage.name, codes))
             continue
+        gate_if: str | None = None
+        if stage.when is not None:
+            eval_id, eval_lines = _emit_when_eval_step(stage, used_step_ids, output_dir)
+            steps.extend(eval_lines)
+            gate_if = f"steps.{eval_id}.outputs.run == 'true'"
         for idx, step in enumerate(stage.steps, start=1):
             name = stage.name if idx == 1 else f"{stage.name} (step {idx})"
             steps.append(f"      - name: {_yaml_scalar(escape_github_expressions(name))}")
+            if gate_if is not None:
+                steps.append(f"        if: {gate_if}")
             cred_lines = _credential_env_lines(step, inventory or CredentialInventory(), stage)
             if stage.env or cred_lines:
                 steps.append("        env:")
@@ -657,6 +714,7 @@ def _generate_job_steps(
 ) -> list[str]:
     stash_root_expr = _stash_root_expr(job)
     steps: list[str] = []
+    used_step_ids: set[str] = set()
     if not pipeline.blocked and any(not stage.blocked and stage.steps for stage in job.stages):
         steps.extend(_checkout_step_lines("Checkout source (implicit)"))
 
@@ -680,17 +738,27 @@ def _generate_job_steps(
             steps.extend(_placeholder_step(stage.name, codes))
             continue
 
+        gate_if: str | None = None
+        if stage.when is not None:
+            eval_id, eval_lines = _emit_when_eval_step(stage, used_step_ids, output_dir)
+            steps.extend(eval_lines)
+            gate_if = f"steps.{eval_id}.outputs.run == 'true'"
+
         for idx, step in enumerate(stage.steps, start=1):
             name = stage.name if idx == 1 else f"{stage.name} (step {idx})"
             if step.kind == "unstash" and step.artifact_name is not None:
+                steps.append(f"      - name: Download stash {step.text}")
+                if gate_if is not None:
+                    steps.append(f"        if: {gate_if}")
                 steps.extend([
-                    f"      - name: Download stash {step.text}",
                     f"        uses: {DOWNLOAD_ARTIFACT} # v4.3.0 (pinned to full commit SHA)",
                     "        with:",
                     f"          name: {step.artifact_name}",
                     f"          path: {stash_root_expr}/unstash-archive/{step.text}",
                 ])
             steps.append(f"      - name: {_yaml_scalar(escape_github_expressions(name))}")
+            if gate_if is not None:
+                steps.append(f"        if: {gate_if}")
             cred_lines = _credential_env_lines(step, inventory or CredentialInventory(), stage)
             is_stash_step = step.kind in ("stash", "unstash")
             if stage.env or cred_lines or is_stash_step:
@@ -764,8 +832,10 @@ def _generate_job_steps(
                 command = escape_github_expressions(step.text)
             steps.append(f"        run: {_render_block(command, indent=8)}")
             if step.kind == "stash" and step.artifact_name is not None:
+                steps.append(f"      - name: Upload stash {step.text}")
+                if gate_if is not None:
+                    steps.append(f"        if: {gate_if}")
                 steps.extend([
-                    f"      - name: Upload stash {step.text}",
                     f"        uses: {UPLOAD_ARTIFACT} # v4.6.2 (pinned to full commit SHA)",
                     "        with:",
                     f"          name: {step.artifact_name}",

@@ -32,6 +32,7 @@ from .reporting import build_report, render_json_report, render_markdown_report
 from .stash import STASH_HELPER_SOURCE, UNSTASH_HELPER_SOURCE
 from .stasharchive import with_archive_mode
 from .validation import validate_generated_workflow
+from .wheneval import WHEN_HELPER_SOURCE
 from .workflow import generate_workflow
 from .workspace import load_workspace_contract
 
@@ -578,6 +579,11 @@ def _collect_library_scripts(analysis, output_dir: Path) -> list[tuple[Path, str
     if need_unstash:
         content = with_archive_mode(UNSTASH_HELPER_SOURCE, "unstash") if archive_mode else UNSTASH_HELPER_SOURCE
         add_rel_file("scripts/pipebridge_unstash.py", content)
+    need_when = not bool(getattr(analysis, "library_emission_deferred", False)) and any(
+        not stage.blocked and stage.when is not None for stage in stages_to_scan
+    )
+    if need_when:
+        add_rel_file("scripts/pipebridge_when.py", WHEN_HELPER_SOURCE)
     return script_items
 
 

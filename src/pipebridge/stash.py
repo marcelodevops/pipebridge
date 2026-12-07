@@ -138,22 +138,19 @@ def parse_unstash_tokens(tokens, start_pos: int) -> tuple[str | None, int, str |
 
 
 def _stage_is_stash_eligible(stage: Stage) -> bool:
-    """Return True for unblocked stages or stages gated solely by Slice 1 ``when``."""
-    return (not stage.blocked) or stage.when_gated_only
+    """Return True for unblocked stages."""
+    return not stage.blocked
 
 
 def _stage_stash_steps(stage: Stage) -> list[Step]:
-    """Return stash/unstash analysis steps without resurrecting cleared executable steps."""
+    """Return stash/unstash steps for an unblocked stage."""
     if not stage.blocked:
         return [s for s in stage.steps if s.kind in ("stash", "unstash")]
-    if stage.when_gated_only:
-        return list(stage.stash_analysis_steps)
     return []
 
 
 def _clear_stash_blocked_stage(stage: Stage) -> None:
     stage.blocked = True
-    stage.when_gated_only = False
     stage.steps.clear()
 
 
@@ -291,7 +288,7 @@ def validate_graph_stashes(pipeline: Pipeline | None, job_graph: JobGraph) -> li
     ancestors = _compute_ancestor_map(job_graph)
 
     def _job_analysis_stages(job: JobNode) -> list[Stage]:
-        return job.stages or job.matrix_analysis_stages
+        return job.stages
 
     def finding(code, message, stage, step, *, suggestion="Use a unique stash producer that precedes every consumer."):
         findings.append(Finding(

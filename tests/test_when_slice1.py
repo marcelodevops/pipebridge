@@ -67,9 +67,8 @@ def test_when_env_field_orders_parentheses_and_comments():
     ]
     assert envs[0].span == Span(line=7, col=17)
     assert envs[1].span == Span(line=8, col=17)
-    # Temporary Slice 1 gate keeps stage blocked and exits 2
-    assert st.blocked is True
-    assert [f.code for f in res.findings if f.severity == "blocker"] == [PB_WHEN]
+    assert st.blocked is False
+    assert [f.code for f in res.findings if f.severity == "blocker"] == []
 
 
 def test_when_boolean_combinators_allof_anyof_not():
@@ -183,8 +182,8 @@ def test_when_depth_20_accepted_and_depth_21_rejected():
     st20 = res20.pipeline.stages[0]
     assert st20.when is not None
     assert isinstance(st20.when, WhenNot)
-    assert [f.code for f in res20.findings if f.severity == "blocker"] == [PB_WHEN]
-    assert "gated until Slice 3" in res20.findings[0].message
+    assert st20.blocked is False
+    assert [f.code for f in res20.findings if f.severity == "blocker"] == []
 
     res21 = _parse(_nested_not_when(21))
     st21 = res21.pipeline.stages[0]
@@ -368,14 +367,12 @@ def test_when_ownership_sequential_parallel_matrix_repeated_and_same_line():
     assert isinstance(s2.when, WhenEnv) and s2.when.value == "2"
     assert isinstance(fan.branches[0].when, WhenEnv) and fan.branches[0].when.value == "a"
     assert isinstance(fan.branches[1].when, WhenEnv) and fan.branches[1].when.value == "b"
-    assert mat.blocked is True
-    mat_when_findings = [
-        f for f in res.findings if f.code == PB_WHEN and "Matrix inner stage 'Inner" in f.message
-    ]
-    assert len(mat_when_findings) == 2
-    assert "InnerA" in mat_when_findings[0].message
-    assert "InnerB" in mat_when_findings[1].message
-    assert mat_when_findings[0].line < mat_when_findings[1].line
+    assert mat.blocked is False
+    assert mat.matrix is not None
+    assert [st.name for st in mat.matrix.stages] == ["InnerA", "InnerB"]
+    assert isinstance(mat.matrix.stages[0].when, WhenEnv) and mat.matrix.stages[0].when.value == "x"
+    assert isinstance(mat.matrix.stages[1].when, WhenEnv) and mat.matrix.stages[1].when.value == "y"
+    assert [f for f in res.findings if f.code == PB_WHEN] == []
 
 
 # ---------------------------------------------------------------------------
@@ -383,7 +380,10 @@ def test_when_ownership_sequential_parallel_matrix_repeated_and_same_line():
 # ---------------------------------------------------------------------------
 
 
-def test_cli_exit_2_disabled_jobs_no_evaluator_and_preserved_inventories(tmp_path: Path):
+def test_cli_exit_0_enabled_when_with_evaluator_and_preserved_inventories(
+    tmp_path: Path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
     lib_dir = tmp_path / "my-lib"
     (lib_dir / "vars").mkdir(parents=True)
     (lib_dir / "vars" / "greet.groovy").write_text("def call() { echo 'hi' }\n", encoding="utf-8")
@@ -413,7 +413,7 @@ def test_cli_exit_2_disabled_jobs_no_evaluator_and_preserved_inventories(tmp_pat
         encoding="utf-8",
     )
 
-    out_dir = tmp_path / "out"
+    out_dir = Path("out")
     assert main(["analyze", str(jf), "--library-map", str(lib_map_path), "--credential-map", str(cred_map_path)]) == 2
     assert main([
         "convert",
@@ -425,12 +425,12 @@ def test_cli_exit_2_disabled_jobs_no_evaluator_and_preserved_inventories(tmp_pat
         "--secrets-ready",
         "--output",
         str(out_dir),
-    ]) == 2
+    ]) == 0
 
     wf = (out_dir / "workflow.yml").read_text(encoding="utf-8")
-    assert "if: false" in wf
-    assert "pipebridge_when.py" not in wf
-    assert not (out_dir / "scripts" / "pipebridge_when.py").exists()
+    assert "if: false" not in wf
+    assert "pipebridge_when.py" in wf
+    assert (out_dir / "scripts" / "pipebridge_when.py").exists()
 
     # Inventories preserved through stage clearing
     analysis = analyze_source(
@@ -443,7 +443,7 @@ def test_cli_exit_2_disabled_jobs_no_evaluator_and_preserved_inventories(tmp_pat
     assert any(b.credential_id == "tok" for b in analysis.credential_inventory.entries)
     assert any(c.name == "greet" for c in analysis.library_inventory.calls)
 
-    # Credential discovery reports incomplete source_inventory_coverage while gated
+    # Fully parsed supported when conditions no longer mark source_inventory_coverage incomplete
     disc = DiscoveryInventoryResult(
         jenkins_url="https://jenkins.example",
         jenkins_job=None,
@@ -457,7 +457,7 @@ def test_cli_exit_2_disabled_jobs_no_evaluator_and_preserved_inventories(tmp_pat
         discovery=disc,
         source_findings=analysis.findings,
     )
-    assert artifacts.report_json["source_inventory_coverage"] == "incomplete"
+    assert artifacts.report_json["source_inventory_coverage"] == "complete"
 
 
 # ---------------------------------------------------------------------------
