@@ -1,0 +1,463 @@
+{
+  "tool": {
+    "name": "pipebridge",
+    "version": "0.7.0"
+  },
+  "generated_at": "2026-12-07T22:26:58Z",
+  "source": {
+    "path": "examples/when-live/when-success/Jenkinsfile",
+    "sha256": "d700a4ec9400efec0fc577b50bb6ca4f1eb8eb824d6e256771e5aa291b8ac432"
+  },
+  "exit_code": 0,
+  "summary": {
+    "blockers": 0,
+    "warnings": 0,
+    "info": 6,
+    "translated_stages": 6,
+    "translated_steps": 10
+  },
+  "findings": [
+    {
+      "code": "PB-ASSUME-LIBRARY",
+      "severity": "info",
+      "construct": "shared library annotation",
+      "message": "Local directory 'when-live-lib' was used as library 'when-live-lib'. Jenkins library resolution was not run.",
+      "line": 1,
+      "col": 1,
+      "suggestion": "Verify the local directory matches the intended Jenkins library."
+    },
+    {
+      "code": "PB-ASSUME-SHELL",
+      "severity": "info",
+      "construct": "shell execution environment",
+      "message": "Steps run under 'bash --noprofile --norc -eo pipefail' on GitHub Actions; Jenkins 'sh' uses '/bin/sh -xe'. Shell differences (pipefail, tracing, tool availability) may change behavior.",
+      "line": 2,
+      "col": 1,
+      "suggestion": "Review each command under 'set -eo pipefail' bash semantics."
+    },
+    {
+      "code": "PB-SINGLE-JOB",
+      "severity": "info",
+      "construct": "sequential stages",
+      "message": "All sequential stages are kept in a single GitHub Actions job so filesystem state (the Jenkins executor workspace) is preserved between stages.",
+      "line": 2,
+      "col": 1,
+      "suggestion": "Split into multiple jobs only with explicit needs/ and artifact passing."
+    },
+    {
+      "code": "PB-TRIGGER-MANUAL",
+      "severity": "info",
+      "construct": "workflow trigger",
+      "message": "The generated workflow triggers on workflow_dispatch only.",
+      "line": 2,
+      "col": 1,
+      "suggestion": "Add push/pull_request/schedule triggers deliberately after review."
+    },
+    {
+      "code": "PB-ASSUME-RUNNER",
+      "severity": "info",
+      "construct": "agent any",
+      "message": "'agent any' does not establish the required OS, installed tools, or network access; the generated workflow assumes the 'ubuntu-latest' runner.",
+      "line": 3,
+      "col": 5,
+      "suggestion": "Verify the runner image provides every tool the commands need."
+    },
+    {
+      "code": "PB-ASSUME-CHECKOUT",
+      "severity": "info",
+      "construct": "default SCM checkout (implicit)",
+      "message": "Jenkins checks out source from SCM before the first stage (default checkout). An implicit 'Checkout source (implicit)' step was inserted before the first translated step, in addition to any explicit 'checkout scm' steps (Jenkins performs both; checkouts are not deduplicated). This assumes the workflow runs in the migrated source repository.",
+      "line": 15,
+      "col": 9,
+      "suggestion": "If the Jenkins job did not check out source (e.g. it only used artifacts), remove the implicit checkout step."
+    }
+  ],
+  "blockers": [],
+  "assumptions": [
+    "PB-ASSUME-LIBRARY",
+    "PB-ASSUME-SHELL",
+    "PB-SINGLE-JOB",
+    "PB-TRIGGER-MANUAL",
+    "PB-ASSUME-RUNNER",
+    "PB-ASSUME-CHECKOUT"
+  ],
+  "translated": [
+    {
+      "stage": "Prepare",
+      "source_line": 15,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "sh",
+          "source_line": 17,
+          "detail": "echo \"TARGET=from_github_env\" >> \"$GITHUB_ENV\""
+        },
+        {
+          "kind": "sh",
+          "source_line": 18,
+          "detail": "echo \"prepare_ok\" > prepare.txt"
+        }
+      ]
+    },
+    {
+      "stage": "SkippedFalse",
+      "source_line": 21,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "sh",
+          "source_line": 29,
+          "detail": "echo \"should_not_exist\" > skipped_sentinel.txt"
+        }
+      ],
+      "when": {
+        "op": "allOf",
+        "conditions": [
+          {
+            "op": "env",
+            "name": "RUN_SKIPPED",
+            "value": "yes"
+          },
+          {
+            "op": "env",
+            "name": "LITERAL_FALSE",
+            "value": "true"
+          }
+        ]
+      }
+    },
+    {
+      "stage": "ComplexTrue",
+      "source_line": 32,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "sh",
+          "source_line": 2,
+          "detail": "printf '%s\\n' \"lib:${1}\"",
+          "script_path": "scripts/when-live-lib/helperNote/call-1.sh",
+          "source_path": "/Users/mac/ops/repos/pipebridge/.worktrees/when-live-validation/examples/when-live/when-success/when-live-lib/vars/helperNote.groovy",
+          "args": [
+            "from-lib"
+          ]
+        },
+        {
+          "kind": "sh",
+          "source_line": 76,
+          "detail": "printf '%s\\n' \"postlude:${1}\"",
+          "script_path": "scripts/_jenkinsfile/postNote-1.sh",
+          "source_path": "examples/when-live/when-success/Jenkinsfile",
+          "args": [
+            "from-postlude"
+          ]
+        },
+        {
+          "kind": "sh",
+          "source_line": 48,
+          "detail": "echo \"complex_true\" > complex_true.txt"
+        }
+      ],
+      "when": {
+        "op": "allOf",
+        "conditions": [
+          {
+            "op": "env",
+            "name": "EMPTY_VAR",
+            "value": ""
+          },
+          {
+            "op": "env",
+            "name": "UNSET_VAR",
+            "value": ""
+          },
+          {
+            "op": "env",
+            "name": "LITERAL_FALSE",
+            "value": "false"
+          },
+          {
+            "op": "env",
+            "name": "LITERAL_ZERO",
+            "value": "0"
+          },
+          {
+            "op": "env",
+            "name": "LITERAL_NULL",
+            "value": "null"
+          },
+          {
+            "op": "env",
+            "name": "lower_case_var",
+            "value": "ExactCase"
+          },
+          {
+            "op": "anyOf",
+            "conditions": [
+              {
+                "op": "env",
+                "name": "MISSING",
+                "value": "nope"
+              },
+              {
+                "op": "not",
+                "condition": {
+                  "op": "env",
+                  "name": "LOWER_CASE_VAR",
+                  "value": "exactcase"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "stage": "ExplicitOverride",
+      "source_line": 51,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "sh",
+          "source_line": 57,
+          "detail": "echo \"explicit_override_ok\" > explicit_override.txt"
+        }
+      ],
+      "when": {
+        "op": "env",
+        "name": "TARGET",
+        "value": "step_override"
+      }
+    },
+    {
+      "stage": "OneTimeNoOverride",
+      "source_line": 60,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "sh",
+          "source_line": 63,
+          "detail": "echo \"ONE_TIME_VAR=flipped\" >> \"$GITHUB_ENV\""
+        },
+        {
+          "kind": "sh",
+          "source_line": 64,
+          "detail": "echo \"one_time_no_override_ok\" > one_time_no_override.txt"
+        }
+      ],
+      "when": {
+        "op": "env",
+        "name": "ONE_TIME_VAR",
+        "value": "keep"
+      }
+    },
+    {
+      "stage": "AfterSkipped",
+      "source_line": 67,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "sh",
+          "source_line": 69,
+          "detail": "echo \"after_skipped_ok\" > after_skipped.txt"
+        }
+      ]
+    }
+  ],
+  "jobs": [
+    {
+      "id": "migrated-pipeline",
+      "name": "migrated-pipeline",
+      "kind": "sequential",
+      "needs": [],
+      "runs_on": "ubuntu-latest",
+      "blocked": false,
+      "stages": [
+        "Prepare",
+        "SkippedFalse",
+        "ComplexTrue",
+        "ExplicitOverride",
+        "OneTimeNoOverride",
+        "AfterSkipped"
+      ],
+      "stashes_produced": [],
+      "stashes_consumed": [],
+      "artifact_stashes": [],
+      "conditional_stages": [
+        {
+          "stage": "SkippedFalse",
+          "source_line": 21,
+          "eligible": true,
+          "condition": {
+            "op": "allOf",
+            "conditions": [
+              {
+                "op": "env",
+                "name": "RUN_SKIPPED",
+                "value": "yes"
+              },
+              {
+                "op": "env",
+                "name": "LITERAL_FALSE",
+                "value": "true"
+              }
+            ]
+          }
+        },
+        {
+          "stage": "ComplexTrue",
+          "source_line": 32,
+          "eligible": true,
+          "condition": {
+            "op": "allOf",
+            "conditions": [
+              {
+                "op": "env",
+                "name": "EMPTY_VAR",
+                "value": ""
+              },
+              {
+                "op": "env",
+                "name": "UNSET_VAR",
+                "value": ""
+              },
+              {
+                "op": "env",
+                "name": "LITERAL_FALSE",
+                "value": "false"
+              },
+              {
+                "op": "env",
+                "name": "LITERAL_ZERO",
+                "value": "0"
+              },
+              {
+                "op": "env",
+                "name": "LITERAL_NULL",
+                "value": "null"
+              },
+              {
+                "op": "env",
+                "name": "lower_case_var",
+                "value": "ExactCase"
+              },
+              {
+                "op": "anyOf",
+                "conditions": [
+                  {
+                    "op": "env",
+                    "name": "MISSING",
+                    "value": "nope"
+                  },
+                  {
+                    "op": "not",
+                    "condition": {
+                      "op": "env",
+                      "name": "LOWER_CASE_VAR",
+                      "value": "exactcase"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "stage": "ExplicitOverride",
+          "source_line": 51,
+          "eligible": true,
+          "condition": {
+            "op": "env",
+            "name": "TARGET",
+            "value": "step_override"
+          }
+        },
+        {
+          "stage": "OneTimeNoOverride",
+          "source_line": 60,
+          "eligible": true,
+          "condition": {
+            "op": "env",
+            "name": "ONE_TIME_VAR",
+            "value": "keep"
+          }
+        }
+      ]
+    }
+  ],
+  "workspace_contract": {
+    "required": false,
+    "supplied": false,
+    "status": "not_required",
+    "expected_contract": {
+      "schema_version": 1,
+      "isolated_jobs_acknowledged": true,
+      "jobs": {}
+    }
+  },
+  "credentials": {
+    "map_supplied": false,
+    "setup_acknowledged": false,
+    "bindings": [],
+    "required_secrets": [],
+    "checklist": []
+  },
+  "libraries": {
+    "map_supplied": true,
+    "conversion_deferred": false,
+    "loaded": [
+      {
+        "name": "when-live-lib",
+        "path": "when-live-lib",
+        "revision": null,
+        "discovered_vars": [
+          "helperNote"
+        ],
+        "vars": [
+          "helperNote"
+        ]
+      }
+    ],
+    "calls": [
+      {
+        "name": "helperNote",
+        "status": "resolved",
+        "source_path": "examples/when-live/when-success/Jenkinsfile",
+        "line": 46,
+        "col": 17,
+        "chain": [
+          "examples/when-live/when-success/Jenkinsfile:helperNote@46:17"
+        ]
+      },
+      {
+        "name": "postNote",
+        "status": "resolved",
+        "source_path": "examples/when-live/when-success/Jenkinsfile",
+        "line": 47,
+        "col": 17,
+        "chain": [
+          "examples/when-live/when-success/Jenkinsfile:postNote@47:17"
+        ]
+      }
+    ]
+  },
+  "validation": {
+    "yaml_parse": {
+      "ok": true,
+      "error": null,
+      "note": "yaml.safe_load"
+    },
+    "actionlint": {
+      "available": true,
+      "ok": true,
+      "exit_code": 0,
+      "output": "",
+      "version": "1.7.12",
+      "shellcheck_notes": null,
+      "structural_errors": null
+    },
+    "runtime": {
+      "performed": false,
+      "note": "Not performed: pipebridge does not execute generated workflows. YAML parsing and actionlint are static checks only; validate at runtime by dispatching the workflow manually."
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "isolated_jobs_acknowledged": true,
+  "jobs": {
+    "seed": {
+      "produces_stashes": ["seed"],
+      "consumes_stashes": []
+    },
+    "fanout-branchskipped": {
+      "produces_stashes": [],
+      "consumes_stashes": []
+    },
+    "fanout-branchactive": {
+      "produces_stashes": [],
+      "consumes_stashes": []
+    },
+    "matrixbuild": {
+      "produces_stashes": [],
+      "consumes_stashes": ["seed"]
+    },
+    "afterfanout": {
+      "produces_stashes": [],
+      "consumes_stashes": []
+    }
+  }
+}

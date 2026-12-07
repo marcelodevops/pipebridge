@@ -1,0 +1,77 @@
+@Library('when-live-lib') _
+pipeline {
+    agent any
+    environment {
+        TARGET = 'job_val'
+        ONE_TIME_VAR = 'keep'
+        EMPTY_VAR = ''
+        LITERAL_FALSE = 'false'
+        LITERAL_ZERO = '0'
+        LITERAL_NULL = 'null'
+        LOWER_CASE_VAR = 'ExactCase'
+        RUN_SKIPPED = 'no'
+    }
+    stages {
+        stage('Prepare') {
+            steps {
+                sh 'echo "TARGET=from_github_env" >> "$GITHUB_ENV"'
+                sh 'echo "prepare_ok" > prepare.txt'
+            }
+        }
+        stage('SkippedFalse') {
+            when {
+                allOf {
+                    environment name: 'RUN_SKIPPED', value: 'yes'
+                    environment name: 'LITERAL_FALSE', value: 'true'
+                }
+            }
+            steps {
+                sh 'echo "should_not_exist" > skipped_sentinel.txt'
+            }
+        }
+        stage('ComplexTrue') {
+            when {
+                environment name: 'EMPTY_VAR', value: ''
+                environment name: 'UNSET_VAR', value: ''
+                environment name: 'LITERAL_FALSE', value: 'false'
+                environment name: 'LITERAL_ZERO', value: '0'
+                environment name: 'LITERAL_NULL', value: 'null'
+                environment name: 'lower_case_var', value: 'ExactCase'
+                anyOf {
+                    environment name: 'MISSING', value: 'nope'
+                    not { environment name: 'LOWER_CASE_VAR', value: 'exactcase' }
+                }
+            }
+            steps {
+                helperNote('from-lib')
+                postNote('from-postlude')
+                sh 'echo "complex_true" > complex_true.txt'
+            }
+        }
+        stage('ExplicitOverride') {
+            when { environment name: 'TARGET', value: 'step_override' }
+            environment {
+                TARGET = 'step_override'
+            }
+            steps {
+                sh 'echo "explicit_override_ok" > explicit_override.txt'
+            }
+        }
+        stage('OneTimeNoOverride') {
+            when { environment name: 'ONE_TIME_VAR', value: 'keep' }
+            steps {
+                sh 'echo "ONE_TIME_VAR=flipped" >> "$GITHUB_ENV"'
+                sh 'echo "one_time_no_override_ok" > one_time_no_override.txt'
+            }
+        }
+        stage('AfterSkipped') {
+            steps {
+                sh 'echo "after_skipped_ok" > after_skipped.txt'
+            }
+        }
+    }
+}
+
+def postNote(msg) {
+    echo "postlude:${msg}"
+}
