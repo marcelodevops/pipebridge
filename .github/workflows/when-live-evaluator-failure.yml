@@ -40,7 +40,14 @@ jobs:
         env:
           conflict_var: beta_synthetic
         run: |2-
-          python3 'examples/when-live/when-evaluator-failure/migration/scripts/pipebridge_when.py' '{"op":"env","name":"CONFLICT_VAR","value":"alpha_synthetic"}'
+          set +e
+          python3 'examples/when-live/when-evaluator-failure/migration/scripts/pipebridge_when.py' '{"op":"env","name":"CONFLICT_VAR","value":"alpha_synthetic"}' 2> "${{ runner.temp }}/eval_stderr.txt" > "${{ runner.temp }}/eval_stdout.txt"
+          rc=$?
+          set -e
+          echo "${rc}" > "${{ runner.temp }}/eval_rc.txt"
+          cat "${{ runner.temp }}/eval_stderr.txt" >&2
+          cat "${{ runner.temp }}/eval_stdout.txt"
+          exit "${rc}"
       - name: ConflictStage
         if: steps.pb_when_conflictstage.outputs.run == 'true'
         env:
@@ -58,6 +65,36 @@ jobs:
         if: always()
         run: |2-
           python3 -c 'import os, pathlib; p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "pipebridge-stash"; assert not p.exists(), f"stash root not removed: {p}"'
+      - name: "Capture evaluator diagnostic evidence"
+        if: always()
+        env:
+          DECISION_OUT: "${{ steps.pb_when_conflictstage.outputs.run }}"
+        run: |2-
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          rt = Path(os.environ["RUNNER_TEMP"])
+          rc_file = rt / "eval_rc.txt"
+          stderr_file = rt / "eval_stderr.txt"
+          stdout_file = rt / "eval_stdout.txt"
+          evidence = {
+              "exit_code": int(rc_file.read_text(encoding="utf-8").strip()) if rc_file.exists() else None,
+              "stderr": stderr_file.read_text(encoding="utf-8") if stderr_file.exists() else "",
+              "stdout": stdout_file.read_text(encoding="utf-8") if stdout_file.exists() else "",
+              "decision_output": os.environ.get("DECISION_OUT", ""),
+          }
+          Path("eval-evidence.json").write_text(json.dumps(evidence), encoding="utf-8")
+          PY
+      - name: "Upload evaluator diagnostic evidence"
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 (pinned to full commit SHA)
+        with:
+          name: live-when-failure-evidence
+          path: eval-evidence.json
+          retention-days: 1
+          if-no-files-found: error
 
   observe-when-failure:
     name: Observe evaluator failure outcomes (live probe)
@@ -66,6 +103,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Download evaluator diagnostic evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 (pinned to full commit SHA)
+        with:
+          name: live-when-failure-evidence
+          path: evidence
       - name: Verify intended evaluator failure and cleanup via Actions Jobs API
         env:
           PIPELINE_RESULT: "${{ needs.migrated-pipeline.result }}"
@@ -77,10 +119,23 @@ jobs:
           import json
           import os
           import urllib.request
+          from pathlib import Path
 
           assert os.environ["PIPELINE_RESULT"] == "failure", (
               f"INCONCLUSIVE: expected migrated-pipeline=failure, got {os.environ['PIPELINE_RESULT']!r}"
           )
+
+          ev_path = Path("evidence/eval-evidence.json")
+          assert ev_path.exists(), "INCONCLUSIVE: missing evaluator diagnostic evidence artifact"
+          evidence = json.loads(ev_path.read_text(encoding="utf-8"))
+          assert evidence.get("exit_code") == 1, f"expected evaluator exit_code=1, got {evidence.get('exit_code')!r}"
+          stderr = evidence.get("stderr", "")
+          stdout = evidence.get("stdout", "")
+          assert "conflicting case-variant environment variables" in stderr, f"unexpected stderr: {stderr!r}"
+          assert "CONFLICT_VAR" in stderr and "conflict_var" in stderr, f"missing conflicting key names in stderr: {stderr!r}"
+          for leaked in ("alpha_synthetic", "beta_synthetic"):
+              assert leaked not in stderr and leaked not in stdout, "synthetic value leaked in evaluator output"
+          assert evidence.get("decision_output", "") == "", f"unexpected decision output: {evidence.get('decision_output')!r}"
 
           repo = os.environ["GITHUB_REPOSITORY"]
           run_id = os.environ["GITHUB_RUN_ID"]
@@ -115,6 +170,8 @@ jobs:
               "AfterConflict": "skipped",
               "Remove pipebridge stash": "success",
               "Verify always() cleanup removed populated stash root": "success",
+              "Capture evaluator diagnostic evidence": "success",
+              "Upload evaluator diagnostic evidence": "success",
           }
           for step_name, expected_conc in expected.items():
               assert steps.get(step_name) == expected_conc, (

@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 10
     env:
       TARGET: job_val
+      ONE_TIME_VAR: keep
       EMPTY_VAR: ""
       LITERAL_FALSE: "false"
       LITERAL_ZERO: "0"
@@ -63,24 +64,30 @@ jobs:
         if: steps.pb_when_complextrue.outputs.run == 'true'
         run: |2-
           echo "complex_true" > complex_true.txt
-      - name: "Evaluate when (OneTimeAndOverride)"
-        id: pb_when_onetimeandoverride
+      - name: "Evaluate when (ExplicitOverride)"
+        id: pb_when_explicitoverride
         env:
           TARGET: step_override
         run: |2-
           python3 'examples/when-live/when-success/migration/scripts/pipebridge_when.py' '{"op":"env","name":"TARGET","value":"step_override"}'
-      - name: OneTimeAndOverride
-        if: steps.pb_when_onetimeandoverride.outputs.run == 'true'
+      - name: ExplicitOverride
+        if: steps.pb_when_explicitoverride.outputs.run == 'true'
         env:
           TARGET: step_override
         run: |2-
-          echo "TARGET=mutated_mid_stage" >> "$GITHUB_ENV"
-      - name: "OneTimeAndOverride (step 2)"
-        if: steps.pb_when_onetimeandoverride.outputs.run == 'true'
-        env:
-          TARGET: step_override
+          echo "explicit_override_ok" > explicit_override.txt
+      - name: "Evaluate when (OneTimeNoOverride)"
+        id: pb_when_onetimenooverride
         run: |2-
-          echo "one_time_step2_ok" > one_time_step2.txt
+          python3 'examples/when-live/when-success/migration/scripts/pipebridge_when.py' '{"op":"env","name":"ONE_TIME_VAR","value":"keep"}'
+      - name: OneTimeNoOverride
+        if: steps.pb_when_onetimenooverride.outputs.run == 'true'
+        run: |2-
+          echo "ONE_TIME_VAR=flipped" >> "$GITHUB_ENV"
+      - name: "OneTimeNoOverride (step 2)"
+        if: steps.pb_when_onetimenooverride.outputs.run == 'true'
+        run: |2-
+          echo "one_time_no_override_ok" > one_time_no_override.txt
       - name: AfterSkipped
         run: |2-
           echo "after_skipped_ok" > after_skipped.txt
@@ -88,7 +95,8 @@ jobs:
         env:
           OUT_SKIPPED: "${{ steps.pb_when_skippedfalse.outputs.run }}"
           OUT_COMPLEX: "${{ steps.pb_when_complextrue.outputs.run }}"
-          OUT_ONETIME: "${{ steps.pb_when_onetimeandoverride.outputs.run }}"
+          OUT_OVERRIDE: "${{ steps.pb_when_explicitoverride.outputs.run }}"
+          OUT_ONETIME: "${{ steps.pb_when_onetimenooverride.outputs.run }}"
         run: |2-
           python3 - <<'PY'
           import os
@@ -96,11 +104,13 @@ jobs:
 
           assert os.environ["OUT_SKIPPED"] == "false", os.environ["OUT_SKIPPED"]
           assert os.environ["OUT_COMPLEX"] == "true", os.environ["OUT_COMPLEX"]
+          assert os.environ["OUT_OVERRIDE"] == "true", os.environ["OUT_OVERRIDE"]
           assert os.environ["OUT_ONETIME"] == "true", os.environ["OUT_ONETIME"]
           assert not Path("skipped_sentinel.txt").exists(), "SkippedFalse sentinel should not exist"
           assert Path("prepare.txt").read_text(encoding="utf-8").strip() == "prepare_ok"
           assert Path("complex_true.txt").read_text(encoding="utf-8").strip() == "complex_true"
-          assert Path("one_time_step2.txt").read_text(encoding="utf-8").strip() == "one_time_step2_ok"
+          assert Path("explicit_override.txt").read_text(encoding="utf-8").strip() == "explicit_override_ok"
+          assert Path("one_time_no_override.txt").read_text(encoding="utf-8").strip() == "one_time_no_override_ok"
           assert Path("after_skipped.txt").read_text(encoding="utf-8").strip() == "after_skipped_ok"
           PY
 
@@ -156,9 +166,11 @@ jobs:
               "ComplexTrue": "success",
               "ComplexTrue (step 2)": "success",
               "ComplexTrue (step 3)": "success",
-              "Evaluate when (OneTimeAndOverride)": "success",
-              "OneTimeAndOverride": "success",
-              "OneTimeAndOverride (step 2)": "success",
+              "Evaluate when (ExplicitOverride)": "success",
+              "ExplicitOverride": "success",
+              "Evaluate when (OneTimeNoOverride)": "success",
+              "OneTimeNoOverride": "success",
+              "OneTimeNoOverride (step 2)": "success",
               "AfterSkipped": "success",
               "Verify sentinel files and outputs": "success",
           }
