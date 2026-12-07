@@ -21,6 +21,49 @@ class Span:
 
 
 @dataclass(frozen=True)
+class ToolOwner:
+    """A source stage identity; names alone are not unique."""
+
+    name: str
+    span: Span
+    scope: str
+
+
+@dataclass(frozen=True)
+class ToolDeclaration:
+    """Source evidence only, independent of executable steps and target maps."""
+
+    tool_type: str | None
+    installation: str | None
+    span: Span
+    name_span: Span | None
+    section_span: Span
+    source_path: str | None
+    scope: str
+    owners: tuple[ToolOwner, ...]
+    syntax: Literal["literal", "unsupported"]
+    issues: tuple[str, ...] = ()
+    status: Literal["blocked"] = "blocked"
+
+
+@dataclass(frozen=True)
+class ToolSection:
+    span: Span
+    source_path: str | None
+    scope: str
+    owners: tuple[ToolOwner, ...]
+    issues: tuple[str, ...] = ()
+
+
+@dataclass
+class ToolInventory:
+    """Persistent source-ordered section/declaration evidence, never resolution."""
+
+    sections: list[ToolSection] = field(default_factory=list)
+    entries: list[ToolDeclaration] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class EnvVar:
     name: str
     value: str
@@ -580,6 +623,7 @@ class ParseResult:
     findings: list[Finding]
     credential_inventory: CredentialInventory = field(default_factory=CredentialInventory)
     library_inventory: LibraryInventory = field(default_factory=LibraryInventory)
+    tool_inventory: ToolInventory = field(default_factory=ToolInventory)
 
     @property
     def has_blockers(self) -> bool:

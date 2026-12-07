@@ -29,6 +29,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, replace
+from contextlib import contextmanager
 from pathlib import Path
 
 from .credentials import (
@@ -93,6 +94,10 @@ from .model import (
     Span,
     Stage,
     Step,
+    ToolDeclaration,
+    ToolInventory,
+    ToolOwner,
+    ToolSection,
     WhenAllOf,
     WhenAnyOf,
     WhenCondition,
@@ -209,6 +214,9 @@ class _Parser:
         self._diag_depth = 0
         self.pipeline: Pipeline | None = None
         self.inventory = CredentialInventory()
+        self.tool_inventory = ToolInventory()
+        self._tool_owners: list[ToolOwner] = []
+        self._tool_sections_seen: set[tuple] = set()
         self.library_inventory = LibraryInventory(map_supplied=library_map is not None)
         self._resolved_libraries: dict[str, LoadedLibrary] = {}
         self._library_load_failed = False
@@ -458,6 +466,7 @@ class _Parser:
                 pipeline=self.pipeline,
                 findings=self._findings,
                 credential_inventory=self.inventory,
+                tool_inventory=self.tool_inventory,
                 library_inventory=self.library_inventory,
             )
 
@@ -495,6 +504,7 @@ class _Parser:
             findings=self._findings,
             credential_inventory=self.inventory,
             library_inventory=self.library_inventory,
+            tool_inventory=self.tool_inventory,
         )
 
     def _validate_job_stashes(self) -> None:
@@ -1307,6 +1317,164 @@ class _Parser:
                 return "function definition after the pipeline block"
         return "Groovy content after the pipeline block"
 
+    # ---- tools source inventory (never translation or map resolution) ----
+
+    @contextmanager
+    def _tool_owner(self, name: str, span: Span, scope: str):
+        self._tool_owners.append(ToolOwner(name, span, scope))
+        try:
+            yield
+        finally:
+            self._tool_owners.pop()
+
+    def _tool_section_boundary(self) -> bool:
+        """An unmistakable sibling section cannot be a tool installation call."""
+        tok = self._peek()
+        return (
+            tok.kind == IDENT
+            and tok.value in {"agent", "environment", "steps", "stages", "stage", "parallel", "matrix",
+                              "when", "input", "post", "options", "parameters", "triggers"}
+            and (self._peek(1).kind == LBRACE or (tok.value == "stage" and self._peek(1).kind == LPAREN))
+        )
+
+    def _skip_tool_tail(self) -> None:
+        """Skip one rejected argument, keeping braced expressions opaque.
+
+        An unmatched call may recover on a newline, but a closure is always
+        skipped as a whole. Never consume the tools section's closing brace.
+        """
+        stack: list[str] = []
+        closers = {LPAREN: RPAREN, LBRACKET: RBRACKET, LBRACE: RBRACE}
+        checked_multiline = False
+        while True:
+            tok = self._peek()
+            if tok.kind == EOF:
+                return
+            if tok.kind in (NEWLINE, SEMI) and not stack:
+                return
+            if tok.kind == RBRACE and RBRACE not in stack:
+                return
+            if (tok.kind in (NEWLINE, SEMI) and stack and RBRACE not in stack
+                    and not checked_multiline):
+                # Recover an unclosed non-braced argument only when no matching
+                # delimiter remains before the section's enclosing brace.
+                remaining = list(stack)
+                index = self._pos + 1
+                while index < len(self._tokens):
+                    kind = self._tokens[index].kind
+                    if kind in (RBRACE, EOF):
+                        break
+                    if kind in closers:
+                        remaining.append(closers[kind])
+                    elif remaining and kind == remaining[-1]:
+                        remaining.pop()
+                        if not remaining:
+                            break
+                    index += 1
+                if remaining:
+                    return
+                checked_multiline = True
+            if tok.kind in closers:
+                stack.append(closers[tok.kind])
+            elif stack and tok.kind == stack[-1]:
+                stack.pop()
+            self._advance()
+
+    def _parse_tools(self, header, scope: str | None = None) -> None:
+        """Consume a known Declarative tools boundary and retain blocked evidence.
+
+        The caller already emitted PB-TOOLS and consumed the `tools` token.
+        Ordinary literal arguments alone are decoded; partial string prefixes
+        are not mistaken for installation names. Opaque closures are not mined.
+        """
+        owners = tuple(self._tool_owners)
+        scope = scope or (owners[-1].scope if owners else "pipeline")
+        section_span = Span(header.line, header.col)
+        identity = (scope, owners)
+        section_issues = []
+        if identity in self._tool_sections_seen:
+            section_issues.append("duplicate_section")
+        self._tool_sections_seen.add(identity)
+        while self._peek().kind == NEWLINE:
+            self._advance()
+        if self._peek().kind != LBRACE:
+            section_issues.append("missing_block")
+            if not self._tool_section_boundary():
+                self._skip_tool_tail()
+                # A detached closure is still opaque, never a second section.
+                saved = self._pos
+                self._skip_newlines()
+                if self._peek().kind == LBRACE:
+                    self._skip_balanced(LBRACE, RBRACE)
+                else:
+                    self._pos = saved
+            self.tool_inventory.sections.append(ToolSection(
+                section_span, self.source_path, scope, owners, tuple(section_issues)))
+            return
+        self._advance()
+        count = 0
+        seen_types: set[str] = set()
+        while True:
+            self._skip_newlines()
+            tok = self._peek()
+            if tok.kind == RBRACE:
+                self._advance()
+                break
+            if tok.kind == EOF or self._tool_section_boundary():
+                section_issues.append("unterminated_section")
+                self._add(PB_SYNTAX, "tools section", "Unterminated tools section.",
+                          header.line, header.col, "Close the tools block before sibling sections.")
+                break
+            issues = list(section_issues)
+            if scope != "pipeline":
+                issues.append("unsupported_scope")
+            tool_type = tok.value if tok.kind == IDENT else None
+            if tool_type != "jdk":
+                issues.append("unsupported_type")
+            if tool_type is not None:
+                if tool_type in seen_types:
+                    issues.append("duplicate_type")
+                seen_types.add(tool_type)
+            if tool_type is not None:
+                self._advance()
+            name = self._peek()
+            installation = None
+            name_span = None
+            syntax = "unsupported"
+            if tool_type is not None and name.kind in (STRING_SQ, STRING_DQ):
+                name_span = Span(name.line, name.col)
+                decoded = self._decode_step_string(name, "tools declaration")
+                self._advance()
+                if decoded is None:
+                    issues.append("interpolation")
+                else:
+                    installation = decoded.value
+                    syntax = "literal"
+                    if installation == "":
+                        issues.append("empty_name")
+                if self._peek().kind not in (NEWLINE, SEMI, RBRACE, EOF):
+                    issues.append("trailing_tokens")
+                    installation = None
+                    syntax = "unsupported"
+                    self._skip_tool_tail()
+            elif name.kind in (NEWLINE, SEMI, RBRACE, EOF):
+                issues.append("missing_name")
+            else:
+                if name.kind in (STRING_TS, STRING_TD):
+                    name_span = Span(name.line, name.col)
+                    issues.append("unsupported_string")
+                else:
+                    issues.append("unsupported_argument")
+                self._skip_tool_tail()
+            self.tool_inventory.entries.append(ToolDeclaration(
+                tool_type, installation, Span(tok.line, tok.col), name_span,
+                section_span, self.source_path, scope, owners, syntax, tuple(issues)))
+            count += 1
+        if count == 0:
+            section_issues.append("empty_section")
+        self.tool_inventory.sections.append(ToolSection(
+            section_span, self.source_path, scope, owners, tuple(section_issues)))
+
     # ---- grammar -------------------------------------------------------
 
     def _validate_required_structure(self) -> None:
@@ -1522,7 +1690,7 @@ class _Parser:
                 )
                 self._mark_pipeline_blocked()
                 self._advance()
-                self._skip_step_tail()
+                self._parse_tools(tok)
             elif name == "library":
                 self._add(
                     PB_LIB,
@@ -2120,15 +2288,13 @@ class _Parser:
             self._skip_statement()
             return
 
-        if self.pipeline.blocked:
-            # Pipeline-level blocker: keep the stage name for the skeleton
-            # report, but do not traverse its body for steps. Diagnosis is
-            # still useful: the findings list is the migration checklist.
-            self._advance()  # '{'
-            self._diagnose_stage_body(stage.name)
-            return
-
-        self._parse_stage_body(stage)
+        with self._tool_owner(stage.name, stage.span, "stage"):
+            if self.pipeline.blocked:
+                # Keep diagnostic evidence even when executable steps are opaque.
+                self._advance()  # '{'
+                self._diagnose_stage_body(stage.name)
+                return
+            self._parse_stage_body(stage)
 
     def _parse_stage_body(self, stage: Stage) -> None:
         self._current_stage = stage
@@ -2409,7 +2575,10 @@ class _Parser:
                 )
                 self._mark_stage_blocked(stage)
                 self._advance()
-                self._skip_step_tail()
+                if name == "tools":
+                    self._parse_tools(tok)
+                else:
+                    self._skip_step_tail()
             else:
                 self._add(
                     PB_SYNTAX,
@@ -2943,6 +3112,14 @@ class _Parser:
                 self._parse_parallel_branch(parent_stage, header, seen_branch_names)
                 continue
 
+            if tok.kind == IDENT and tok.value == "tools":
+                self._advance()
+                self._add(PB_TOOLS, "parallel tools", "Parallel container tools remain blocked.",
+                          tok.line, tok.col, "Move tools to a reviewed supported scope.")
+                self._mark_stage_blocked(parent_stage)
+                self._parse_tools(tok, scope="parallel")
+                continue
+
             # Non-stage token inside parallel { ... }
             if not parent_stage.branches:
                 parent_stage.is_parallel = False
@@ -3119,7 +3296,8 @@ class _Parser:
         saved_stage = getattr(self, "_current_stage", None)
         self._current_stage = branch
         try:
-            self._parse_parallel_branch_body(parent_stage, branch)
+            with self._tool_owner(branch.name, branch.span, "parallel-branch"):
+                self._parse_parallel_branch_body(parent_stage, branch)
         finally:
             self._current_stage = saved_stage
 
@@ -3346,7 +3524,10 @@ class _Parser:
                 )
                 self._mark_stage_blocked(branch)
                 self._advance()
-                self._skip_step_tail()
+                if name == "tools":
+                    self._parse_tools(tok)
+                else:
+                    self._skip_step_tail()
             else:
                 self._add(
                     PB_SYNTAX,
@@ -3509,7 +3690,10 @@ class _Parser:
                 )
                 matrix_invalid = True
                 self._advance()
-                self._skip_step_tail()
+                if name == "tools":
+                    self._parse_tools(tok, scope="matrix")
+                else:
+                    self._skip_step_tail()
             else:
                 self._add(
                     PB_SYNTAX,
@@ -4374,7 +4558,8 @@ class _Parser:
         prev_stage = self._current_stage
         self._current_stage = inner_stage
         try:
-            self._parse_matrix_inner_stage_body(parent_stage, inner_stage)
+            with self._tool_owner(inner_stage.name, inner_stage.span, "matrix-inner"):
+                self._parse_matrix_inner_stage_body(parent_stage, inner_stage)
         finally:
             self._current_stage = prev_stage
         return inner_stage
@@ -4544,7 +4729,10 @@ class _Parser:
                 )
                 self._mark_stage_blocked(inner)
                 self._advance()
-                self._skip_step_tail()
+                if name == "tools":
+                    self._parse_tools(tok)
+                else:
+                    self._skip_step_tail()
             else:
                 self._add(
                     PB_SYNTAX,
@@ -5751,7 +5939,7 @@ class _Parser:
                 section.col,
                 "Install the tools explicitly in the workflow.",
             )
-            self._skip_opaque_body()
+            self._parse_tools(section)
         elif name == "post":
             self._add_scoped(
                 PB_POST,
@@ -6174,6 +6362,12 @@ class _Parser:
                 header = self._advance()
                 self._diagnose_stage_directive(header, "parallel branch")
                 continue
+            if tok.kind == IDENT and tok.value == "tools":
+                self._advance()
+                self._add_scoped(PB_TOOLS, "parallel tools", "Parallel container tools remain blocked.",
+                                 tok.line, tok.col, "Move tools to a reviewed supported scope.")
+                self._parse_tools(tok, scope="parallel")
+                continue
             self._add_scoped(
                 PB_SYNTAX,
                 "parallel block",
@@ -6226,7 +6420,13 @@ class _Parser:
                 continue
             if tok.kind == IDENT and tok.value == "stages":
                 self._advance()
-                self._diagnose_stages_block()
+                self._diagnose_stages_block(tools_scope="matrix-inner")
+                continue
+            if tok.kind == IDENT and tok.value == "tools":
+                self._advance()
+                self._add_scoped(PB_TOOLS, "matrix tools", "Matrix tools remain blocked.",
+                                 tok.line, tok.col, "Migrate tools deliberately.")
+                self._parse_tools(tok, scope="matrix")
                 continue
             self._add_scoped(
                 PB_SYNTAX,
@@ -6240,7 +6440,7 @@ class _Parser:
             self._skip_rest_of_block()
             return
 
-    def _diagnose_stages_block(self) -> None:
+    def _diagnose_stages_block(self, tools_scope: str = "nested-stage") -> None:
         if self._peek().kind != LBRACE:
             tok = self._peek()
             self._add_scoped(
@@ -6272,7 +6472,7 @@ class _Parser:
                 return
             if tok.kind == IDENT and tok.value == "stage":
                 header = self._advance()
-                self._diagnose_stage_directive(header, "nested stage")
+                self._diagnose_stage_directive(header, "nested stage", tools_scope=tools_scope)
                 continue
             self._add_scoped(
                 PB_SYNTAX,
@@ -6286,7 +6486,7 @@ class _Parser:
             self._skip_rest_of_block()
             return
 
-    def _diagnose_stage_directive(self, header, label_kind: str) -> None:
+    def _diagnose_stage_directive(self, header, label_kind: str, tools_scope: str = "parallel-branch") -> None:
         """Diagnose `stage('Name') { ... }` without creating a model Stage."""
         self._skip_newlines()
         name = "<unparsed stage>"
@@ -6357,7 +6557,8 @@ class _Parser:
         self._advance()  # '{'
         self._scope.append(f"{label_kind} '{name}'")
         try:
-            self._diagnose_stage_sections(name)
+            with self._tool_owner(name, Span(header.line, header.col), tools_scope):
+                self._diagnose_stage_sections(name)
         finally:
             self._scope.pop()
 

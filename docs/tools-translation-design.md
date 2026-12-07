@@ -3,8 +3,10 @@
 Status: **translation remains planned and blocked**. `tools` remains `PB-TOOLS`.
 Slice 1 implements only the standalone [local tool-map loader](../src/pipebridge/toolmap.py)
 and [no-tools compatibility baselines](../tests/baselines/tools-slice1/README.md).
-There is no CLI flag, declaration parsing, setup emission or tool enablement.
-All later-slice behavior and runtime gates below remain proposed and unverified.
+Slice 2 adds bounded tools-section parsing and persistent **internal, blocked**
+source inventory. There is no CLI tool-map flag, map resolution, inventory report
+field, setup emission or tool enablement. Later-slice behavior and runtime gates
+below remain proposed and unverified.
 Reviewed 2026-12-07 against `origin/main` at
 `a938daec5a6e41ab5e23ce3fd5ce15bfc0934a32` (v0.7.0 source).
 This design specializes the [remaining blocker roadmap](remaining-blocker-roadmap.md#4-tools-resolve-installation-intent-explicitly).
@@ -176,6 +178,72 @@ existing emitted `runs-on`; it cannot change it. A mismatch blocks rather than
 selecting another runner. `ubuntu-latest` is the existing explicit assumption,
 not a pinned image. Runtime OS/architecture checks must fail if it drifts outside
 Linux x64. Changing runner selection belongs to a separate explicit design.
+
+### Slice 2 internal inventory contract (implemented, not reporting)
+
+`ParseResult.tool_inventory` and `AnalysisResult.tool_inventory` reference the
+same `ToolInventory` object. Its source-ordered `sections` and `entries` lists
+live outside `Stage.steps`, so clearing a stage, parallel/matrix graph, or whole
+pipeline does not erase evidence. No inventory is serialized yet; existing
+report fields remain unchanged. Source paths are the supplied path verbatim
+(or `None`), not a controller lookup or normalized filesystem identity.
+
+- `ToolSection`: tools-keyword `span`, `source_path`, `scope`, ordered `owners`,
+  and `issues`. Empty, duplicate, missing-block and unterminated sections remain
+  visible even when there is no declaration to record.
+- `ToolDeclaration`: exact identifier spelling `tool_type` (or `None` for an
+  unsupported statement), decoded `installation` (or `None` when not a complete
+  ordinary literal argument), declaration `span`, opening-quote `name_span`
+  where available, `section_span`, `source_path`, `scope`, `owners`, `syntax`,
+  `issues`, and invariant `status="blocked"`. All spans are existing one-based
+  `Span(line, col)` starts. A dynamic alias or literal prefix of a concatenation
+  is never presented as a resolved installation name. Empty literal names are
+  retained as `""` with `empty_name`.
+- Each `ToolOwner` contains the exact decoded stage `name`, stage-header `span`,
+  and scope kind. The full outer-to-inner tuple, plus source path, distinguishes
+  repeated names and stages sharing a line. Diagnostic stages need not exist
+  in the executable `Stage` model to have a source owner identity.
+- Scopes are `pipeline`, `stage`, `parallel-branch`, `matrix-inner`, diagnostic
+  `nested-stage`, and direct container `parallel` / `matrix`. A tools directive
+  on an enclosing fan-out stage still has scope `stage`; it is not silently
+  inherited by branches or cells. No overrides, effective toolsets, job/cell
+  assignment or map eligibility are computed.
+- `syntax="literal"` means exactly one ordinary single/double string was
+  decoded, not that Jenkins accepts or Pipebridge translates the declaration.
+  `issues` are internal classification strings: `unsupported_scope`,
+  `unsupported_type`, `duplicate_section`, `duplicate_type`, `empty_name`,
+  `missing_name`, `interpolation`, `unsupported_argument`, `unsupported_string`,
+  and `trailing_tokens`. Section issues additionally include `empty_section`,
+  `missing_block` and `unterminated_section`. Later duplicates are flagged and
+  **all** records remain blocked; there is no winning declaration.
+
+The existing `Span` model and tool-map field vocabulary are reused. A source
+record deliberately does not reuse `ToolEntry`: that record requires a valid
+JDK target version/adapter, while this inventory must retain Maven, Gradle,
+unknown tool types, malformed arguments and unresolved aliases without inventing
+those fields. No tool-map loader is invoked during parsing/analysis.
+
+Extraction runs only at recognized Declarative section boundaries in normal
+and bounded diagnostic traversal. Unknown argument closures/lists/calls are
+skipped, never interpreted as nested declarations. Script bodies, arbitrary
+Groovy, shared-library/postlude bodies, `when` expressions and unrelated
+closures remain opaque. Existing diagnostic depth limits still apply; opaque
+argument skipping uses iterative delimiter tracking without Groovy evaluation.
+Newlines/semicolons separate declarations, and trailing tokens invalidate the
+whole argument. Unclosed non-braced arguments can recover at a statement break;
+a clearly recognized sibling section can end an unterminated tools block.
+Enclosing closing braces are left to their owner. Irrecoverable structures and
+lexer failures are not repaired or exposed as a successful partial conversion.
+
+Intentional diagnostic changes for tools inputs: ordinary interpolated aliases
+now additionally produce `PB-INTERP` at the interpolation position; an
+unterminated tools section produces `PB-SYNTAX` at its header. Direct tools in
+parallel/matrix containers now produce `PB-TOOLS` and allow bounded collection
+of later stage evidence instead of stopping at a generic unexpected-section
+finding. Unsupported argument details otherwise remain internal; no new finding
+codes or report fields are introduced. Recoverable tools errors remain blocked
+analysis (exit 2); existing lexer/required-structure errors still exit 1. Every
+generated job stays disabled. Slice 1 no-tools output baselines are unchanged.
 
 ## 4. Proposed adapter and activation order
 
