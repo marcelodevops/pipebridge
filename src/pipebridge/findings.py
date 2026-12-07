@@ -52,6 +52,7 @@ PB_WORKSPACE_CONTRACT_UNUSED = "PB-WORKSPACE-CONTRACT-UNUSED"
 PB_ASSUME_ARTIFACT_STASH = "PB-ASSUME-ARTIFACT-STASH"
 PB_STASH_MISSING = "PB-STASH-MISSING"
 PB_STASH_AMBIGUOUS = "PB-STASH-AMBIGUOUS"
+PB_STASH_CONDITIONAL = "PB-STASH-CONDITIONAL"
 
 REGISTRY: dict[str, tuple[str, str]] = {
     PB_ASSUME_ARTIFACT_STASH: (SEVERITY_INFO, "Stash transported as a retained GitHub Actions artifact"),
@@ -110,6 +111,10 @@ REGISTRY: dict[str, tuple[str, str]] = {
     PB_STASH_AMBIGUOUS: (
         SEVERITY_BLOCKER,
         "Duplicate stash name produced across stages or jobs",
+    ),
+    PB_STASH_CONDITIONAL: (
+        SEVERITY_BLOCKER,
+        "Unstash depends on a conditional stash producer",
     ),
 }
 

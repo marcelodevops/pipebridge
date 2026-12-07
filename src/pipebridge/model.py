@@ -243,6 +243,9 @@ class Stage:
     agent_label_span: Span | None = None
     fail_fast: bool | None = None
     when: WhenCondition | None = None
+    when_gated_only: bool = False
+    stash_analysis_steps: list[Step] = field(default_factory=list)
+    matrix_analysis_stages: list["Stage"] = field(default_factory=list)
 
 
 @dataclass
@@ -275,6 +278,7 @@ class JobNode:
     stashes_consumed: list[str] = field(default_factory=list)
     cross_job_stashes_produced: list[str] = field(default_factory=list)
     cross_job_stashes_consumed: list[str] = field(default_factory=list)
+    matrix_analysis_stages: list[Stage] = field(default_factory=list)
 
 
 @dataclass
@@ -494,6 +498,7 @@ def build_job_graph(pipeline: Pipeline | None) -> JobGraph:
                 stages=inner_stages,
                 matrix=stage.matrix,
                 blocked=matrix_blocked,
+                matrix_analysis_stages=list(stage.matrix_analysis_stages),
             )
             jobs.append(node)
             frontier = [job_id]

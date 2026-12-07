@@ -388,9 +388,11 @@ class _Parser:
         touched here. Clearing steps must not erase a binding record.
         """
         stage.blocked = True
+        stage.when_gated_only = False
         stage.steps.clear()
         for branch in stage.branches:
             branch.blocked = True
+            branch.when_gated_only = False
             branch.steps.clear()
 
     def _mark_pipeline_blocked(self) -> None:
@@ -2494,7 +2496,11 @@ class _Parser:
             when_tok.col,
             "Conditional execution will be enabled once `when` evaluator emission lands.",
         )
+        target_stage.stash_analysis_steps = [
+            s for s in target_stage.steps if s.kind in ("stash", "unstash")
+        ]
         self._mark_stage_blocked(target_stage)
+        target_stage.when_gated_only = True
 
     def _handle_stage_when_section(self, target_stage: Stage, scope_label: str, tok, saw_when_tok):
         """Parse or diagnose a ``when { ... }`` section on a stage."""
@@ -3574,6 +3580,8 @@ class _Parser:
                             matrix_invalid = True
 
         if matrix_invalid or any(st.blocked for st in stages_list):
+            if not matrix_invalid and all(not st.blocked or st.when_gated_only for st in stages_list):
+                parent_stage.matrix_analysis_stages = list(stages_list)
             self._mark_stage_blocked(parent_stage)
             return
 
@@ -4226,7 +4234,7 @@ class _Parser:
                 st = self._parse_matrix_inner_stage(parent_stage, header, seen_names)
                 if st is not None:
                     inner_stages.append(st)
-                    if st.blocked:
+                    if st.blocked and not st.when_gated_only:
                         ok = False
                 else:
                     ok = False
