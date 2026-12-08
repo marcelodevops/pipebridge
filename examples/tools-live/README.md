@@ -5,3 +5,11 @@ Generated drafts use the existing positive postlude-helper and unavailable-versi
 The separate branch-scoped CI probe copies their steps, removes the job guard **only in the disposable probe**, disables checkout credential persistence, and adds timeout and positive assertions for workspace continuity, default Maven settings preservation, isolated settings and generated toolchain location. It repeats the exact generated JDK verifier after both consumers. The unavailable-release job intentionally expects failure before the verifier and consumers; inspect job step conclusions, not just the run result. A failure during checkout/runner verification is inconclusive. The setup-action pin and inputs are unchanged.
 
 This initial probe does not establish signature-failure injection, network-failure behavior, shared-library expansion or credential isolation. Those remain separate evidence gates, even if positive and unavailable-release cases succeed. No generated tools workflow is enabled.
+
+## First live result — 2026-12-08
+
+[Run 48180701136](https://github.com/marcelodevops/pipebridge/actions/runs/48180701136), head `1de7d6a07afef9b8b8eb581482bbade8bf5fbdc1`:
+
+- Positive postlude job: checkout, runner contract and settings snapshot succeeded; setup-java rejected `21.0.5+11` with `No matching version found for SemVer`. Its own catalog listed `21.0.5+11.0.LTS`. Verifier and all consumers were skipped. This is a real adapter compatibility blocker, not successful runtime verification.
+- Unavailable job: setup-java rejected `21.0.999+999` with the same no-matching-version diagnostic; verifier and consumers skipped. This establishes the intended unavailable-version failure path only, not signature or network failure.
+- No download verification or Maven/workspace assertions reached in the positive job. Do not enable tools. Next: investigate exact catalog normalization and verify the selected version/build from actual runtime metadata without permitting fallback or weakening signature requirements.
