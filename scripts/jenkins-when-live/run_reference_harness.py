@@ -135,17 +135,19 @@ def _build_fresh_wheel_venv(tmp_root: Path) -> tuple[Path, Path]:
         check=True,
         capture_output=True,
         text=True,
+        timeout=120,
     )
     wheels = list(dist_dir.glob("pipebridge-*.whl"))
     if len(wheels) != 1:
         raise RuntimeError(f"Expected 1 wheel in {dist_dir}, found {wheels}")
-    subprocess.run([sys.executable, "-m", "venv", str(venv_dir)], check=True)
+    subprocess.run([sys.executable, "-m", "venv", str(venv_dir)], check=True, timeout=60)
     pip_bin = venv_dir / "bin" / "pip"
     subprocess.run(
         [str(pip_bin), "install", "-q", str(wheels[0])],
         check=True,
         capture_output=True,
         text=True,
+        timeout=120,
     )
     return venv_dir / "bin" / "pipebridge", venv_dir / "bin" / "python"
 
@@ -167,6 +169,7 @@ def _eval_with_pipebridge_script(
         capture_output=True,
         text=True,
         check=True,
+        timeout=30,
     )
     _ = proc
     line = gh_out.read_text(encoding="utf-8").strip()
@@ -195,6 +198,7 @@ def main() -> int:
         subprocess.run(
             [runtime, "build", "-t", IMAGE_TAG, "-f", str(HARNESS_DIR / "Containerfile"), str(HARNESS_DIR)],
             check=True,
+            timeout=300,
         )
 
     tmp_root = Path(tempfile.mkdtemp(prefix="pb-when-ref-"))
@@ -203,12 +207,59 @@ def main() -> int:
     jenkins_home.mkdir()
     bootstrap_dir.mkdir()
     container_name = f"pb-jenkins-when-ref-{os.getpid()}"
+    container_started = False
     port = _free_port()
     base_url = f"http://127.0.0.1:{port}/jenkins"
 
-    def cleanup() -> None:
-        subprocess.run([runtime, "rm", "-f", container_name], capture_output=True, text=True)
-        shutil.rmtree(tmp_root, ignore_errors=True)
+    def cleanup() -> list[str]:
+        errors: list[str] = []
+        if container_started:
+            try:
+                rm_proc = subprocess.run(
+                    [runtime, "rm", "-f", container_name],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                if rm_proc.returncode != 0:
+                    errors.append(
+                        f"failed to remove container {container_name}: rc={rm_proc.returncode} {rm_proc.stderr.strip()}"
+                    )
+            except (OSError, subprocess.SubprocessError) as exc:
+                errors.append(f"container removal error for {container_name}: {exc}")
+
+            try:
+                ps_check = subprocess.run(
+                    [
+                        runtime,
+                        "ps",
+                        "-a",
+                        "--filter",
+                        f"name=^{container_name}$",
+                        "--format",
+                        "{{.Names}}",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                if ps_check.returncode != 0:
+                    errors.append(
+                        f"container absence check failed: rc={ps_check.returncode} {ps_check.stderr.strip()}"
+                    )
+                elif container_name in ps_check.stdout.splitlines():
+                    errors.append(f"disposable container still present after removal: {container_name}")
+            except (OSError, subprocess.SubprocessError) as exc:
+                errors.append(f"container absence verification error: {exc}")
+
+        if tmp_root.exists():
+            try:
+                shutil.rmtree(tmp_root, ignore_errors=False)
+            except OSError as exc:
+                errors.append(f"failed to remove temporary directory {tmp_root}: {exc}")
+            if tmp_root.exists():
+                errors.append(f"temporary directory still exists after removal: {tmp_root}")
+        return errors
 
     def handle_signal(signum, _frame) -> None:
         cleanup()
@@ -223,7 +274,12 @@ def main() -> int:
         pb_cli, venv_py = _build_fresh_wheel_venv(tmp_root)
         env_no_py = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
         ver_proc = subprocess.run(
-            [str(pb_cli), "--version"], env=env_no_py, capture_output=True, text=True, check=True
+            [str(pb_cli), "--version"],
+            env=env_no_py,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
         )
         print(f"Installed CLI: {ver_proc.stdout.strip()}")
 
@@ -243,6 +299,7 @@ def main() -> int:
             check=True,
             capture_output=True,
             text=True,
+            timeout=30,
         )
         eval_script = sample_dir / "out" / "scripts" / "pipebridge_when.py"
         if not eval_script.is_file():
@@ -274,7 +331,9 @@ def main() -> int:
             check=True,
             capture_output=True,
             text=True,
+            timeout=60,
         )
+        container_started = True
 
         _wait_for_jenkins(base_url, bootstrap_dir / "ready", timeout_sec=150.0)
         auth_data = json.loads((bootstrap_dir / "auth.json").read_text(encoding="utf-8"))
@@ -451,13 +510,20 @@ def main() -> int:
 
         print("==> Differential condition comparison:")
         mismatches = []
+        inconclusive = []
         for idx, (cid, stage_name, marker, ast_obj, env_snap, expected_exec) in enumerate(cases):
             jenkins_marker_present = marker in sem_log
             jenkins_stage_status = sem_stages.get(stage_name)
+            if jenkins_stage_status is None:
+                inconclusive.append(f"{cid}: missing wfapi stage status for {stage_name!r}")
+                print(
+                    f"  - {cid}: INCONCLUSIVE (missing wfapi stage status for {stage_name!r})"
+                )
+                continue
             jenkins_executed = jenkins_marker_present and jenkins_stage_status == "SUCCESS"
             if not expected_exec:
                 jenkins_skipped = (not jenkins_marker_present) and (
-                    jenkins_stage_status in ("NOT_EXECUTED", "SKIPPED", None)
+                    jenkins_stage_status in ("NOT_EXECUTED", "SKIPPED")
                 )
             else:
                 jenkins_skipped = False
@@ -474,10 +540,16 @@ def main() -> int:
             if not matched:
                 mismatches.append(cid)
 
+        if inconclusive:
+            raise RuntimeError(
+                "INCONCLUSIVE differential evidence: " + "; ".join(inconclusive)
+            )
+
         print("==> Parallel, sequential isolation, one-time mutation, and matrix inner-stage checks:")
+        after_mut_status = sem_stages.get("AfterMutationSeesNewValue")
         print(f"  - AfterSkippedStage ran: {'MARKER_AFTER_SKIPPED_STAGE' in sem_log}")
         print(f"  - OneTimeMutation step 2 ran: {'MARKER_ONETIME_STEP2_RAN' in sem_log}")
-        print(f"  - AfterMutationSeesNewValue skipped: {'MARKER_AFTER_MUTATION_OLD' not in sem_log} (status={sem_stages.get('AfterMutationSeesNewValue')})")
+        print(f"  - AfterMutationSeesNewValue skipped: {'MARKER_AFTER_MUTATION_OLD' not in sem_log} (status={after_mut_status})")
         print(f"  - BranchSkipped skipped: {'MARKER_BRANCH_SKIPPED' not in pm_log}")
         print(f"  - BranchActive ran: {'MARKER_BRANCH_ACTIVE' in pm_log}")
         print(f"  - AfterFanout ran: {'MARKER_AFTER_FANOUT' in pm_log}")
@@ -488,6 +560,9 @@ def main() -> int:
 
         assert "MARKER_AFTER_SKIPPED_STAGE" in sem_log, "AfterSkippedStage did not run"
         assert "MARKER_ONETIME_STEP2_RAN" in sem_log, "OneTimeMutation step 2 did not run"
+        assert after_mut_status in ("NOT_EXECUTED", "SKIPPED"), (
+            f"INCONCLUSIVE: missing/unexpected AfterMutationSeesNewValue wfapi status={after_mut_status!r}"
+        )
         assert "MARKER_AFTER_MUTATION_OLD" not in sem_log, "AfterMutationSeesNewValue should be skipped"
         assert "MARKER_BRANCH_SKIPPED" not in pm_log, "BranchSkipped should be skipped"
         assert "MARKER_BRANCH_ACTIVE" in pm_log, "BranchActive did not run"
@@ -509,16 +584,12 @@ def main() -> int:
     finally:
         signal.signal(signal.SIGINT, prev_int)
         signal.signal(signal.SIGTERM, prev_term)
-        cleanup()
-        ps_check = subprocess.run(
-            [runtime, "ps", "-a", "--filter", f"name={container_name}", "--format", "{{.Names}}"],
-            capture_output=True,
-            text=True,
-        )
-        if ps_check.stdout.strip():
-            print(f"ERROR: disposable container not cleaned up: {ps_check.stdout.strip()}", file=sys.stderr)
+        cleanup_errors = cleanup()
+        if cleanup_errors:
+            for err in cleanup_errors:
+                print(f"ERROR: {err}", file=sys.stderr)
             return 1
-        print(f"==> Verified disposable container {container_name} and temp dir removed")
+        print(f"==> Verified disposable container {container_name} and temp dir {tmp_root} removed")
 
 
 if __name__ == "__main__":
