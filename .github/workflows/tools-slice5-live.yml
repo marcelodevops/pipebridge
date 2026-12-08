@@ -1,0 +1,135 @@
+# Disposable validation only; generated migration artifacts remain disabled.
+name: Tools Slice 5 - bounded JDK runtime probe
+'on':
+  workflow_dispatch: {}
+  push:
+    branches:
+    - ci/tools-slice-5-runtime-probe
+permissions:
+  contents: read
+jobs:
+  postlude:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Verify tool runner contract
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-live/postlude/migration/scripts/pipebridge_tools.py
+    - name: Snapshot default Maven settings
+      run: |-
+        if test -f "$HOME/.m2/settings.xml"; then
+          sha256sum "$HOME/.m2/settings.xml" > "$RUNNER_TEMP/pb-settings-before"
+        else
+          printf 'absent
+        ' > "$RUNNER_TEMP/pb-settings-before"
+        fi
+        printf 'workspace marker
+        ' > "$GITHUB_WORKSPACE/pb-tools-marker"
+    - name: Set up Temurin JDK (v6.0.0)
+      id: pipebridge_setup_java
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 21.0.5+11
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'true'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id
+          }}-${{ github.run_attempt }}
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Verify selected Temurin JDK
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-live/postlude/migration/scripts/pipebridge_tools.py
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipebridge_setup_java.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipebridge_setup_java.outputs.version }}
+        PIPEBRIDGE_EXPECTED_JAVA: 21.0.5+11
+    - name: Build
+      run: bash --noprofile --norc -eo pipefail 'examples/tools-live/postlude/migration/scripts/_jenkinsfile/checkJava-1.sh'
+    - name: Test
+      run: javac -version
+    - name: Reverify JDK after consumers
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-live/postlude/migration/scripts/pipebridge_tools.py
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipebridge_setup_java.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipebridge_setup_java.outputs.version }}
+        PIPEBRIDGE_EXPECTED_JAVA: 21.0.5+11
+    - name: Assert workspace and Maven isolation
+      env:
+        SETTINGS_DIR: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id
+          }}-${{ github.run_attempt }}
+      run: |-
+        grep -qx 'workspace marker' "$GITHUB_WORKSPACE/pb-tools-marker"
+        if test -f "$HOME/.m2/settings.xml"; then
+          sha256sum "$HOME/.m2/settings.xml" > "$RUNNER_TEMP/pb-settings-after"
+        else
+          printf 'absent
+        ' > "$RUNNER_TEMP/pb-settings-after"
+        fi
+        cmp "$RUNNER_TEMP/pb-settings-before" "$RUNNER_TEMP/pb-settings-after"
+        test -f "$SETTINGS_DIR/settings.xml"
+        python3 - <<'EOF'
+        import os, pathlib, xml.etree.ElementTree as ET
+        path = pathlib.Path.home()/'.m2/toolchains.xml'
+        root = ET.parse(path).getroot()
+        homes = [e.text for e in root.iter() if e.tag.split('}')[-1] == 'jdkHome']
+        assert any(pathlib.Path(h).resolve() == pathlib.Path(os.environ['JAVA_HOME']).resolve() for h in homes if h)
+        EOF
+    timeout-minutes: 12
+  unavailable:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Verify tool runner contract
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-live/unavailable/migration/scripts/pipebridge_tools.py
+    - name: Set up Temurin JDK (v6.0.0)
+      id: pipebridge_setup_java
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 21.0.999+999
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'true'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id
+          }}-${{ github.run_attempt }}
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Verify selected Temurin JDK
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-live/unavailable/migration/scripts/pipebridge_tools.py
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipebridge_setup_java.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipebridge_setup_java.outputs.version }}
+        PIPEBRIDGE_EXPECTED_JAVA: 21.0.999+999
+    - name: Build
+      run: java -version
+    - name: Test
+      run: javac -version
+    timeout-minutes: 12
