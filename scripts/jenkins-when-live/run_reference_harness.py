@@ -207,13 +207,14 @@ def main() -> int:
     jenkins_home.mkdir()
     bootstrap_dir.mkdir()
     container_name = f"pb-jenkins-when-ref-{os.getpid()}"
-    container_started = False
+    container_launch_attempted = False
     port = _free_port()
     base_url = f"http://127.0.0.1:{port}/jenkins"
 
     def cleanup() -> list[str]:
         errors: list[str] = []
-        if container_started:
+        if container_launch_attempted:
+            rm_detail = ""
             try:
                 rm_proc = subprocess.run(
                     [runtime, "rm", "-f", container_name],
@@ -222,9 +223,7 @@ def main() -> int:
                     timeout=30,
                 )
                 if rm_proc.returncode != 0:
-                    errors.append(
-                        f"failed to remove container {container_name}: rc={rm_proc.returncode} {rm_proc.stderr.strip()}"
-                    )
+                    rm_detail = f" (rm rc={rm_proc.returncode}: {rm_proc.stderr.strip()})"
             except (OSError, subprocess.SubprocessError) as exc:
                 errors.append(f"container removal error for {container_name}: {exc}")
 
@@ -248,7 +247,9 @@ def main() -> int:
                         f"container absence check failed: rc={ps_check.returncode} {ps_check.stderr.strip()}"
                     )
                 elif container_name in ps_check.stdout.splitlines():
-                    errors.append(f"disposable container still present after removal: {container_name}")
+                    errors.append(
+                        f"disposable container still present after removal: {container_name}{rm_detail}"
+                    )
             except (OSError, subprocess.SubprocessError) as exc:
                 errors.append(f"container absence verification error: {exc}")
 
@@ -307,6 +308,7 @@ def main() -> int:
 
         # 2. Start disposable loopback-only Jenkins container
         print(f"==> Starting disposable Jenkins container {container_name} on 127.0.0.1:{port}")
+        container_launch_attempted = True
         subprocess.run(
             [
                 runtime,
@@ -333,7 +335,6 @@ def main() -> int:
             text=True,
             timeout=60,
         )
-        container_started = True
 
         _wait_for_jenkins(base_url, bootstrap_dir / "ready", timeout_sec=150.0)
         auth_data = json.loads((bootstrap_dir / "auth.json").read_text(encoding="utf-8"))
