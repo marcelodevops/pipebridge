@@ -339,7 +339,6 @@ def test_sequential_stage_isolation_one_time_eval_and_env_precedence(
         """pipeline {
     agent any
     environment {
-        TARGET = 'job_val'
         FLAG = 'initial'
     }
     stages {
@@ -356,13 +355,13 @@ def test_sequential_stage_isolation_one_time_eval_and_env_precedence(
             }
         }
         stage('OneTimeAndOverride') {
-            when { environment name: 'TARGET', value: 'step_override' }
+            when { environment name: 'TARGET', value: 'from_github_env' }
             environment {
                 TARGET = 'step_override'
             }
             steps {
                 sh 'echo "TARGET=mutated_mid_stage" >> "$GITHUB_ENV"'
-                sh 'echo "STEP2_AFTER_MUTATION"'
+                sh 'test "$TARGET" = step_override && echo "STEP2_AFTER_MUTATION"'
             }
         }
     }
@@ -429,6 +428,44 @@ def test_sequential_stage_isolation_one_time_eval_and_env_precedence(
     assert outcomes_err["OneTimeAndOverride"]["status"] == "skipped"
 
 
+@pytest.mark.parametrize("condition, expected", [
+    ("environment name: 'TARGET', value: 'pipeline_val'", True),
+    ("environment name: 'TARGET', value: 'stage_val'", False),
+    ("environment name: 'STAGE_ONLY', value: ''", True),
+    ("environment name: 'STAGE_ONLY', value: 'visible_in_body'", False),
+])
+def test_when_excludes_own_stage_environment(tmp_path, monkeypatch, condition, expected):
+    monkeypatch.chdir(tmp_path)
+    jf = tmp_path / "Jenkinsfile"
+    jf.write_text(
+        f"""pipeline {{
+    agent any
+    environment {{ TARGET = 'pipeline_val' }}
+    stages {{
+        stage('Deploy') {{
+            environment {{
+                TARGET = 'stage_val'
+                STAGE_ONLY = 'visible_in_body'
+            }}
+            when {{ {condition} }}
+            steps {{ sh 'test "$TARGET" = stage_val && test "$STAGE_ONLY" = visible_in_body' }}
+        }}
+    }}
+}}
+""", encoding="utf-8")
+    out = Path("out")
+    assert main(["convert", str(jf), "--output", str(out)]) == 0
+    job = yaml.safe_load((out / "workflow.yml").read_text())["jobs"]["migrated-pipeline"]
+    steps = job["steps"]
+    assert "env" not in steps[1]
+    assert steps[2]["env"] == {"TARGET": "stage_val", "STAGE_ONLY": "visible_in_body"}
+    outcomes = _run_generated_steps_locally(
+        steps, work_dir=tmp_path / "run", job_env=job["env"], scripts_dir=out / "scripts"
+    )
+    assert outcomes["Evaluate when (Deploy)"]["outputs"]["run"] == str(expected).lower()
+    assert outcomes["Deploy"]["status"] == ("passed" if expected else "skipped")
+
+
 # ---------------------------------------------------------------------------
 # 3. Parallel, matrix inner stages, helpers, credentials, stash & actionlint
 # ---------------------------------------------------------------------------
@@ -453,6 +490,7 @@ def test_parallel_and_matrix_inner_stage_gating_and_actionlint(
             parallel {
                 stage('BranchA') {
                     when { environment name: 'RUN_A', value: 'yes' }
+                    environment { RUN_A = 'yes' }
                     steps { sh 'echo branch-a' }
                 }
                 stage('BranchB') {
@@ -468,6 +506,7 @@ def test_parallel_and_matrix_inner_stage_gating_and_actionlint(
                 stages {
                     stage('OnlyLinux') {
                         when { environment name: 'TARGET', value: 'linux' }
+                        environment { INNER_ONLY = 'body' }
                         steps {
                             unstash 'seed'
                             sh 'echo linux-only'
@@ -515,12 +554,15 @@ def test_parallel_and_matrix_inner_stage_gating_and_actionlint(
     assert branch_a["steps"][0]["name"] == "Checkout source (implicit)"
     assert "if" not in branch_a["steps"][0]
     assert branch_a["steps"][1]["id"] == "pb_when_brancha"
+    assert "env" not in branch_a["steps"][1]
+    assert branch_a["steps"][2]["env"]["RUN_A"] == "yes"
     assert branch_a["steps"][2]["if"] == "steps.pb_when_brancha.outputs.run == 'true'"
 
     # Downstream matrix & final jobs preserve needs: without job-level if:
     matrix_job = wf["jobs"]["matrixbuild"]
     assert "if" not in matrix_job
     m_steps = matrix_job["steps"]
+    assert "env" not in next(s for s in m_steps if s.get("id") == "pb_when_onlylinux")
     # Both Download stash seed AND OnlyLinux unstash step must be gated by pb_when_onlylinux
     dl_step = next(s for s in m_steps if s["name"] == "Download stash seed")
     unstash_step = next(s for s in m_steps if s["name"] == "OnlyLinux")
@@ -632,11 +674,11 @@ def postStep(x) {
     assert steps[0]["name"] == "Checkout source (implicit)"
     assert "if" not in steps[0]
 
-    # Evaluator has NON_SECRET, NEVER has TOK / secrets.GH_TOK
+    # Evaluator excludes own stage environment and credential bindings
     eval_step = steps[1]
     assert eval_step["name"] == "Evaluate when (Deploy)"
-    assert eval_step["env"] == {"NON_SECRET": "visible"}
-    assert "TOK" not in eval_step["env"]
+    assert "env" not in eval_step
+    assert steps[2]["env"]["NON_SECRET"] == "visible"
     assert "secrets." not in json.dumps(eval_step)
 
     # Every owned step (explicit checkout scm, lib helper, postlude helper, cred step, stash, unstash)

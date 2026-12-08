@@ -6,13 +6,15 @@
 
 This document records the manual-dispatch (`workflow_dispatch`) live validation workflows under `.github/workflows/`, the synthetic fixtures and wheel-generated migration artifacts under [`examples/when-live/`](../examples/when-live/), documented generated-versus-live adjustments, expected outcomes, and dispatch/evidence procedures.
 
-> **Important scope boundary:** These workflows validate GitHub Actions runtime behavior for Pipebridge-generated `when` workflows (`scripts/pipebridge_when.py`, one-time stage evaluation, step gating, `GITHUB_ENV` vs. explicit stage `env:` precedence, parallel/matrix step gating, and `always()` cleanup). They do **not** establish Jenkins runtime equivalence.
+> **Important scope boundary:** These workflows validate GitHub Actions runtime behavior for Pipebridge-generated `when` workflows (`scripts/pipebridge_when.py`, one-time stage evaluation, step gating, `GITHUB_ENV` vs. exclusion of same-stage `env:` from evaluation, parallel/matrix step gating, and `always()` cleanup). They do **not** establish Jenkins runtime equivalence.
 
 ---
 
+> The expectations below have been corrected for same-stage environment ordering; a new live Actions run is required. Historical runs remain recorded separately.
+
 ## 1. Artifact Generation Commands (Fresh Installed Wheel, `PYTHONPATH` Unset)
 
-All migration outputs under `examples/when-live/*/migration/` were generated using a freshly built wheel from `4129d9835084922e9a2b9e6f219bdfef0cd2cb97` installed into a clean venv outside the source checkout with `PYTHONPATH` unset:
+The original migration outputs under `examples/when-live/*/migration/` were generated using a freshly built wheel from `4129d9835084922e9a2b9e6f219bdfef0cd2cb97` installed into a clean venv outside the source checkout with `PYTHONPATH` unset:
 
 ```sh
 pipebridge --version
@@ -43,8 +45,8 @@ All three workflows use `on: workflow_dispatch:`, `permissions: { contents: read
    - **Base source**: [`examples/when-live/when-success/Jenkinsfile`](../examples/when-live/when-success/Jenkinsfile) + [`migration/workflow.yml`](../examples/when-live/when-success/migration/workflow.yml), with shared-library helper [`helperNote.groovy`](../examples/when-live/when-success/when-live-lib/vars/helperNote.groovy) and Jenkinsfile postlude helper `postNote`.
    - **Documented adjustments**:
      - `name` set to `Live validation - when success and stage isolation`; `timeout-minutes: 10` added; `permissions` includes `actions: read`.
-     - Adds `Verify sentinel files and outputs` at the end of `migrated-pipeline` to assert `pb_when_*` outputs (`false`, `true`, `true`, `true`), presence of `prepare.txt`, `complex_true.txt`, `explicit_override.txt`, `one_time_no_override.txt` (proving one-time evaluation in `OneTimeNoOverride` without a stage override after `ONE_TIME_VAR=flipped` is written to `$GITHUB_ENV` in step 1), `after_skipped.txt`, and absence of `skipped_sentinel.txt`.
-     - Adds `observe-when-success` (`needs: migrated-pipeline`, `if: always()`) querying the Actions Jobs API to prove `SkippedFalse` actually concluded `skipped` (not merely absent) while `Prepare`, `ComplexTrue` (including library and postlude helper steps), `ExplicitOverride`, `OneTimeNoOverride` (including step 2 after mid-stage `$GITHUB_ENV` mutation), and `AfterSkipped` concluded `success`.
+     - Adds `Verify sentinel files and outputs` at the end of `migrated-pipeline` to assert `pb_when_*` outputs (`false`, `true`, `false`, `true`), presence of `prepare.txt`, `complex_true.txt`, `one_time_no_override.txt` (proving one-time evaluation in `OneTimeNoOverride` without a stage override after `ONE_TIME_VAR=flipped` is written to `$GITHUB_ENV` in step 1), `after_skipped.txt`, and absence of `skipped_sentinel.txt` and `explicit_override.txt`.
+     - Adds `observe-when-success` (`needs: migrated-pipeline`, `if: always()`) querying the Actions Jobs API to prove `SkippedFalse` and `ExplicitOverride` actually conclude `skipped` (not merely absent), while `Prepare`, `ComplexTrue` (including library and postlude helper steps), `OneTimeNoOverride` (including step 2 after mid-stage `$GITHUB_ENV` mutation), and `AfterSkipped` concluded `success`.
    - **Expected outcome**: Both `migrated-pipeline` and `observe-when-success` conclude `success`.
 
 2. **[`.github/workflows/when-live-parallel-matrix.yml`](../.github/workflows/when-live-parallel-matrix.yml)** (`Live validation - when parallel and matrix`)

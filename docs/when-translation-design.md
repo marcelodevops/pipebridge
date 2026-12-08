@@ -103,7 +103,7 @@ Precedence on the `Evaluate when (<stage>)` step follows the actual emitted GitH
 1. **Base workflow / runner environment** (Note: GitHub Actions does **not** expose Jenkins runtime variables such as `BRANCH_NAME`, `CHANGE_ID`, `BUILD_NUMBER`, `GIT_COMMIT`; no GitHub context is assumed to synthesize Jenkins runtime state).
 2. **Job-level `env:`** (`pipeline.env`, `parent_env` when emitted at job level, and `matrix.<AXIS>` coordinates on matrix jobs; collision checks in `parser.py` already forbid `pipeline.env`, `parent_env`, and `stage.env` from colliding with matrix axis names).
 3. **`$GITHUB_ENV`** (runtime-created or updated values written by earlier stages/steps in the same job, overriding job-level `env:`—including `parent_env` and `matrix.<AXIS>` if written to `$GITHUB_ENV`).
-4. **Explicit step-level `env:`** on `Evaluate when (<stage>)` (`stage.env`—and `parent_env` if emitted at step level—overriding `$GITHUB_ENV` and job-level `env:`).
+4. **The stage’s own environment is excluded** from `Evaluate when (<stage>)`. It is applied only to the gated body steps. The Jenkins reference harness demonstrated this ordering. Earlier runtime values still follow the emitted GitHub Actions scope; Jenkins pipeline-environment shadowing of runtime writes remains a separate equivalence limitation (see reference validation).
 
 > **Security invariant:** Step-scoped `withCredentials` secret bindings (`${{ secrets.MAPPED }}`) are **never** attached to the `Evaluate when` step's `env:`.
 
@@ -119,8 +119,6 @@ Because native GitHub Actions `if:` expressions cannot preserve case sensitivity
   ```yaml
   - name: "Evaluate when (Deploy)"
     id: pb_when_deploy
-    env:
-      # stage.env entries (if any), never withCredentials secrets
     run: python3 scripts/pipebridge_when.py '<json-ast>'
   ```
   - The JSON AST is passed via `_expr_safe_shell_quote(escape_github_expressions(json_ast))` as a single `argv[1]` argument—never evaluated as shell code and never containing unescaped `${{ ... }}`.
@@ -192,7 +190,7 @@ Fixtures live in [`tests/fixtures/when/`](../tests/fixtures/when/).
 | Category | Fixture / Scenario | Expected Outcome & Assertions |
 |---|---|---|
 | **Positive — literal & combinators** | `tests/fixtures/when/positive/env-literal-and-combinators.Jenkinsfile` | Exit `0`; `allOf`, `anyOf`, `not`, implicit `allOf`, `"false"`, `"0"`, `"null"`, `""` (both unset and explicit empty), case-insensitive name lookup (`LOWER_CASE_VAR` vs `lower_case_var`), same-valued vs. conflicting case-variant keys (same-valued aliases agree; conflicting values fail closed with diagnostic without printing values), case-sensitive value comparison, quotes, backslashes, Unicode; `pipebridge_when.py` emitted; one-time eval per stage; `actionlint` passes; executing evaluator under `python3` verifies exact semantics. |
-| **Positive — sequential isolation & precedence** | `tests/fixtures/when/positive/sequential-stage-isolation.Jenkinsfile` | Exit `0`; false `when` in Stage 2 skips only Stage 2 steps; Stage 3 remains eligible; Stage 1 failure skips Stage 2 & 3; `Checkout source (implicit)` ungated; conflicting values where Stage 1 writes `$GITHUB_ENV` and Stage 3's explicit `stage.env` overrides `$GITHUB_ENV` on `Evaluate when`. |
+| **Positive — sequential isolation & precedence** | `tests/fixtures/when/positive/sequential-stage-isolation.Jenkinsfile` | Exit `0`; false `when` in Stage 2 skips only Stage 2 steps; Stage 3 remains eligible; Stage 1 failure skips Stage 2 & 3; `Checkout source (implicit)` ungated; conflicting values where Stage 1 writes `$GITHUB_ENV` and Stage 3's explicit `stage.env` is excluded from `Evaluate when` and applied only to body steps. |
 | **Positive — helpers, credentials & local stash** | `tests/fixtures/when/positive/helpers-creds-stash.Jenkinsfile` | Exit `0` with `--library-map`, `--credential-map`, `--secrets-ready`; helper `.sh` steps, `withCredentials` steps, and same-stage `stash`/`unstash` gated by `steps.<id>.outputs.run == 'true'`; `Evaluate when` has no secret `env:`; `always()` cleanup ungated. |
 | **Positive — matrix inner stage** | `tests/fixtures/when/positive/matrix-inner-when.Jenkinsfile` | Exit `0` with `--workspace-contract`; `Evaluate when` runs per cell seeing `matrix.<AXIS>`; false cell skips steps and exits `0` without triggering `fail-fast`; `always()` cleanup runs. |
 | **Negative — unsupported conditions** | `tests/fixtures/when/negative/unsupported-conditions.Jenkinsfile` | Exit `2`; `PB-WHEN` blockers with exact `(line, col)` for `branch`, `tag`, `changeRequest`, `expression`, `beforeAgent`; all jobs `if: false`. |

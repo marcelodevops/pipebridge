@@ -496,8 +496,8 @@ def main() -> int:
                 "StageEnvOverridesPipelineEnv",
                 "MARKER_STAGE_OVERRIDE",
                 {"op": "env", "name": "OVERRIDE_VAR", "value": "stage_val"},
-                {**base_env, "OVERRIDE_VAR": "stage_val"},
-                True,
+                base_env,
+                False,
             ),
             (
                 "false_sequential_stage_skipped",

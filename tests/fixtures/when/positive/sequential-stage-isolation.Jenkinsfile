@@ -22,10 +22,10 @@ pipeline {
                 STAGE_VAR = 'from-stage'
             }
             when {
-                environment name: 'STAGE_VAR', value: 'from-stage'
+                environment name: 'STAGE_VAR', value: 'from-runtime'
             }
             steps {
-                sh 'echo third-still-eligible'
+                sh 'test "$STAGE_VAR" = from-stage && echo third-still-eligible'
             }
         }
     }

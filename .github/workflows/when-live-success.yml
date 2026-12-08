@@ -66,8 +66,6 @@ jobs:
           echo "complex_true" > complex_true.txt
       - name: "Evaluate when (ExplicitOverride)"
         id: pb_when_explicitoverride
-        env:
-          TARGET: step_override
         run: |2-
           python3 'examples/when-live/when-success/migration/scripts/pipebridge_when.py' '{"op":"env","name":"TARGET","value":"step_override"}'
       - name: ExplicitOverride
@@ -104,12 +102,12 @@ jobs:
 
           assert os.environ["OUT_SKIPPED"] == "false", os.environ["OUT_SKIPPED"]
           assert os.environ["OUT_COMPLEX"] == "true", os.environ["OUT_COMPLEX"]
-          assert os.environ["OUT_OVERRIDE"] == "true", os.environ["OUT_OVERRIDE"]
+          assert os.environ["OUT_OVERRIDE"] == "false", os.environ["OUT_OVERRIDE"]
           assert os.environ["OUT_ONETIME"] == "true", os.environ["OUT_ONETIME"]
           assert not Path("skipped_sentinel.txt").exists(), "SkippedFalse sentinel should not exist"
           assert Path("prepare.txt").read_text(encoding="utf-8").strip() == "prepare_ok"
           assert Path("complex_true.txt").read_text(encoding="utf-8").strip() == "complex_true"
-          assert Path("explicit_override.txt").read_text(encoding="utf-8").strip() == "explicit_override_ok"
+          assert not Path("explicit_override.txt").exists(), "own stage environment must not enable the stage"
           assert Path("one_time_no_override.txt").read_text(encoding="utf-8").strip() == "one_time_no_override_ok"
           assert Path("after_skipped.txt").read_text(encoding="utf-8").strip() == "after_skipped_ok"
           PY
@@ -167,7 +165,7 @@ jobs:
               "ComplexTrue (step 2)": "success",
               "ComplexTrue (step 3)": "success",
               "Evaluate when (ExplicitOverride)": "success",
-              "ExplicitOverride": "success",
+              "ExplicitOverride": "skipped",
               "Evaluate when (OneTimeNoOverride)": "success",
               "OneTimeNoOverride": "success",
               "OneTimeNoOverride (step 2)": "success",
