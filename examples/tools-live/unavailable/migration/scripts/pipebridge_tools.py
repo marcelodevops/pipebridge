@@ -49,8 +49,9 @@ def verify_jdk():
     expected = os.environ.get('PIPEBRIDGE_EXPECTED_JAVA', '')
     require(re.fullmatch(r'(?:17|21)\.0\.[0-9]{1,3}\+[0-9]{1,3}', expected),
             'invalid exact JDK request')
-    # setup-java's semver output must retain the requested build verbatim.
-    require(os.environ.get('PIPEBRIDGE_JAVA_VERSION') == expected,
+    # The pinned Temurin catalog appends .0.LTS to the exact build.
+    # Accept only the canonical request or that literal representation.
+    require(os.environ.get('PIPEBRIDGE_JAVA_VERSION') in (expected, expected + '.0.LTS'),
             'setup-java version/build mismatch')
     home = absolute_directory(os.environ.get('PIPEBRIDGE_JAVA_PATH', ''))
     require(absolute_directory(os.environ.get('JAVA_HOME', '')) == home,

@@ -57,7 +57,7 @@ def test_tools_conversion_emits_disabled_candidate_in_checkout_order(tmp_path, m
     setup = next(i for i,s in enumerate(steps) if s.get('uses','').startswith('actions/setup-java@'))
     assert len(checkouts) == 2 and checkouts[0] < setup < checkouts[1]
     assert steps[setup]['uses'] == 'actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c'
-    assert steps[setup]['with']['java-version'] == '21.0.5+11'
+    assert steps[setup]['with']['java-version'] == '21.0.5+11.0.LTS'
     assert Path('out/scripts/pipebridge_tools.py').is_file()
     report = json.loads(Path('out/migration-report.json').read_text())
     assert report['exit_code'] == 2 and report['tools']['runtime_verification'] == 'not_performed'

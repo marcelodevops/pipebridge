@@ -2,7 +2,7 @@
 
 - **Source:** `docs/tools-translation/fixtures/positive/postlude-helper.Jenkinsfile` (sha256 `6828daef91fcc820b4a8662d36ba7e6596e0549e0e2bc84ab2659427acaf4b35`)
 - **Tool:** pipebridge 0.7.0
-- **Generated:** 2026-12-08T22:49:45Z
+- **Generated:** 2026-12-08T23:28:24Z
 - **Result:** converted **with 1 blocker(s)** — the generated job is DISABLED (`if: false`)
 - **Exit code:** 2
 

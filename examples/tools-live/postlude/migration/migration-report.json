@@ -3,7 +3,7 @@
     "name": "pipebridge",
     "version": "0.7.0"
   },
-  "generated_at": "2026-12-08T22:49:45Z",
+  "generated_at": "2026-12-08T23:28:24Z",
   "source": {
     "path": "docs/tools-translation/fixtures/positive/postlude-helper.Jenkinsfile",
     "sha256": "6828daef91fcc820b4a8662d36ba7e6596e0549e0e2bc84ab2659427acaf4b35"
