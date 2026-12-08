@@ -548,17 +548,12 @@ def _emit_when_eval_step(
         f"python3 {_expr_safe_shell_quote(helper_ref)} "
         f"{_expr_safe_shell_quote(ast_json)}"
     )
+    # Jenkins evaluates when before applying this stage’s own environment.
     lines = [
         f"      - name: {_yaml_scalar(escape_github_expressions(f'Evaluate when ({stage.name})'))}",
         f"        id: {eval_id}",
+        f"        run: {_render_block(command, indent=8)}",
     ]
-    if stage.env:
-        lines.append("        env:")
-        for var in stage.env:
-            lines.append(
-                f"          {var.name}: {_yaml_scalar(escape_github_expressions(var.value))}"
-            )
-    lines.append(f"        run: {_render_block(command, indent=8)}")
     return eval_id, lines
 
 

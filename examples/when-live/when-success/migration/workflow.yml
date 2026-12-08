@@ -60,8 +60,6 @@ jobs:
           echo "complex_true" > complex_true.txt
       - name: "Evaluate when (ExplicitOverride)"
         id: pb_when_explicitoverride
-        env:
-          TARGET: step_override
         run: |2-
           python3 'examples/when-live/when-success/migration/scripts/pipebridge_when.py' '{"op":"env","name":"TARGET","value":"step_override"}'
       - name: ExplicitOverride

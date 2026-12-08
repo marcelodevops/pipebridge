@@ -93,6 +93,10 @@ Separated from pure condition-comparison checks:
 
 ---
 
+## Correction candidate
+
+The translator now excludes same-stage environment from the evaluation step; the reference harness expects the stage to be skipped. The historical table above describes the original run, not validation of the corrected translator. Fresh Jenkins and GitHub Actions evidence is still required before release. Runtime writes shadowed by Jenkins pipeline environment remain a separate documented limitation.
+
 ## 5. Untested Boundaries
 
 - Conflicting POSIX case-variant environment keys (`DEPLOY` vs. `deploy` with different values) are a Pipebridge target-environment safety policy (`WhenEvaluationError`, exit `1`) and were not reproduced in Jenkins `hudson.EnvVars` (which stores case-insensitive keys).
