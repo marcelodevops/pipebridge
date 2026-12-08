@@ -372,7 +372,7 @@ def test_diagnostics_never_echo_user_keys_or_values(tmp_path, raw, capsys):
     assert capsys.readouterr() == ("", "")
 
 
-def test_tools_stays_blocked_and_cli_has_no_tool_map_option(tmp_path, capsys):
+def test_tools_stays_blocked_with_static_cli_map_review(tmp_path, capsys):
     from pipebridge.analysis import analyze_source
     from pipebridge.cli import main
 
@@ -381,5 +381,9 @@ def test_tools_stays_blocked_and_cli_has_no_tool_map_option(tmp_path, capsys):
     analysis = analyze_source(source.read_text())
     assert analysis.conversion_blocked
     assert any(f.code == "PB-TOOLS" for f in analysis.findings)
-    assert main(["analyze", str(source), "--tool-map", str(EXAMPLES / "jdk.json")]) == 1
-    assert "unrecognized arguments" in capsys.readouterr().err
+    assert main(["analyze", str(source), "--tool-map", str(EXAMPLES / "jdk.json"), "--format", "json"]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["tools"]["static_eligible"]
+    assert not any(issue["reason"] == "incomplete_analysis" for issue in report["tools"]["issues"])
+    assert report["tools"]["runtime_verification"] == "not_performed"
+    assert report["tools"]["conversion_enabled"] is False

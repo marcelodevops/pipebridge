@@ -12,6 +12,8 @@ import json
 import re
 from pathlib import Path
 
+import yaml
+
 from . import __version__
 from .analysis import AnalysisResult, models_implicit_checkout
 from .errors import PipebridgeError
@@ -167,6 +169,7 @@ def generate_workflow(
                 library_deferred=library_deferred,
                 inventory=analysis.credential_inventory,
                 output_dir=output_dir,
+                tool_resolution=analysis.tool_resolution,
             )
         )
     else:
@@ -193,6 +196,7 @@ def _render_legacy_single_job(
     library_deferred: bool,
     inventory: CredentialInventory | None,
     output_dir: Path | None,
+    tool_resolution=None,
 ) -> list[str]:
     lines: list[str] = ["  migrated-pipeline:"]
     if blockers:
@@ -221,7 +225,7 @@ def _render_legacy_single_job(
             lines.append(f"      {var.name}: {_yaml_scalar(escape_github_expressions(var.value))}")
 
     steps = _generate_steps(
-        pipeline, blockers, inventory, output_dir=output_dir
+        pipeline, blockers, inventory, output_dir=output_dir, tool_resolution=tool_resolution
     )
     if not blockers and library_deferred:
         steps = [
@@ -562,6 +566,7 @@ def _generate_steps(
     blockers,
     inventory: CredentialInventory | None = None,
     output_dir: Path | None = None,
+    tool_resolution=None,
 ) -> list[str]:
     steps: list[str] = []
     used_step_ids: set[str] = set()
@@ -570,6 +575,19 @@ def _generate_steps(
         # stage regardless of explicit 'checkout scm' steps, which are kept
         # as-is (a later checkout can change workspace state).
         steps.extend(_checkout_step_lines("Checkout source (implicit)"))
+    if tool_resolution is not None and tool_resolution.static_eligible:
+        from .tooladapter import adapter_steps
+
+        script = (output_dir / "scripts/pipebridge_tools.py").as_posix() if output_dir is not None else "scripts/pipebridge_tools.py"
+        # Adapter fields are code-owned or strictly validated target values;
+        # source aliases/paths are never interpolated into action expressions.
+        adapter = adapter_steps(tool_resolution, script)
+        for step in adapter:
+            env = step.get("env", {})
+            if "PIPEBRIDGE_TOOL_SCRIPT" in env:
+                env["PIPEBRIDGE_TOOL_SCRIPT"] = escape_github_expressions(env["PIPEBRIDGE_TOOL_SCRIPT"])
+        rendered = yaml.safe_dump(adapter, sort_keys=False, width=1000)
+        steps.extend("      " + line for line in rendered.rstrip().splitlines())
     for index, stage in enumerate(pipeline.stages):
         if pipeline.blocked:
             continue

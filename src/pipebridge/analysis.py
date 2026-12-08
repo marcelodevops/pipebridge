@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import re
 from pathlib import Path
@@ -18,6 +19,7 @@ from .findings import (
     PB_MATRIX,
     PB_SINGLE_JOB,
     PB_TRIGGER_MANUAL,
+    PB_TOOLS,
     SEVERITY_BLOCKER,
 )
 from .credentials import CredentialMap, resolve_credentials
@@ -35,6 +37,7 @@ from .model import (
 from .parser import parse
 from .stash import validate_graph_stashes
 from .workspace import WorkspaceContract, validate_workspace_contract
+from .toolmap import ToolMap
 
 # Jenkins-specific environment variables that have no value on GitHub
 # Actions runners. Referenced shell variables are preserved as-is but
@@ -85,6 +88,7 @@ class AnalysisResult:
         workspace_contract_report: dict | None = None,
         tool_inventory: ToolInventory | None = None,
     ) -> None:
+        self.tool_resolution = None
         self.findings = findings
         self.pipeline = pipeline
         self.source_sha256 = source_sha256
@@ -129,6 +133,7 @@ def analyze_source(
     library_map: LibraryMap | None = None,
     source_path: str | Path | None = None,
     workspace_contract: WorkspaceContract | None = None,
+    tool_map: ToolMap | None = None,
 ) -> AnalysisResult:
     """Parse and analyze a Jenkinsfile, producing ordered findings.
 
@@ -157,7 +162,7 @@ def analyze_source(
 
     findings = _dedupe(findings)
     findings.sort(key=lambda f: (f.line, f.col, f.code))
-    return AnalysisResult(
+    result = AnalysisResult(
         findings=findings,
         pipeline=pipeline,
         source_sha256=sha,
@@ -169,6 +174,21 @@ def analyze_source(
         workspace_contract_report=ws_report,
         tool_inventory=parsed.tool_inventory,
     )
+
+    if result.tool_inventory.sections or result.tool_inventory.entries:
+        from .toolresolver import resolve_tools
+
+        # Mapping never changes source inventory or clears existing blockers.
+        result.tool_resolution = resolve_tools(result, tool_map)
+        result.findings = [
+            replace(f, message=(
+                "Tools execution remains blocked: adapter runtime validation/enablement "
+                "is pending. Static mapping and operator acknowledgements do not "
+                "verify installation, downloads or runtime behavior."
+            ), suggestion="Review tools inventory and remaining runtime enablement gates; keep every job disabled.")
+            if f.code == PB_TOOLS else f for f in result.findings
+        ]
+    return result
 
 
 def models_implicit_checkout(pipeline: Pipeline) -> bool:

@@ -41,7 +41,7 @@ class FixedTime(datetime.datetime):
         return cls(2026, 12, 7, 0, 0, 0, tzinfo=datetime.timezone.utc)
 
 
-def capture_case(name, tmp_path, monkeypatch):
+def capture_case(name, tmp_path, monkeypatch, tool_map=None):
     """Run the real CLI in a disposable workspace and collect every artifact."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(reporting.datetime, "datetime", FixedTime)
@@ -49,6 +49,8 @@ def capture_case(name, tmp_path, monkeypatch):
     monkeypatch.setattr(validation.shutil, "which", lambda _: None)
     source, contract, expected_exit = CASES[name]
     args = ["convert", "Jenkinsfile", "--output", "migration"]
+    if tool_map is not None:
+        args += ["--tool-map", str(tool_map)]
     if source:
         shutil.copyfile(ROOT / source, "Jenkinsfile")
     if contract:
@@ -125,7 +127,10 @@ def test_no_tools_conversion_bytes(name, load_unused_map, tmp_path, monkeypatch)
         from pipebridge.toolmap import load_tool_map
 
         load_tool_map(ROOT / "docs/tools-translation/maps/jdk.json")
-    code, artifacts = capture_case(name, tmp_path, monkeypatch)
+    code, artifacts = capture_case(
+        name, tmp_path, monkeypatch,
+        tool_map=ROOT / "docs/tools-translation/maps/jdk.json" if load_unused_map else None,
+    )
     baseline = BASELINES / name
     expected = {
         p.relative_to(baseline).as_posix(): p.read_bytes()

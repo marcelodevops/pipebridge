@@ -35,6 +35,7 @@ from .validation import validate_generated_workflow
 from .wheneval import WHEN_HELPER_SOURCE
 from .workflow import generate_workflow
 from .workspace import load_workspace_contract
+from .toolmap import load_tool_map
 
 
 class _UsageError(PipebridgeError):
@@ -70,6 +71,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_credential_args(p_analyze)
     _add_library_arg(p_analyze)
     _add_workspace_contract_arg(p_analyze)
+    _add_tool_map_arg(p_analyze)
 
     p_convert = sub.add_parser(
         "convert", help="generate workflow.yml and migration reports"
@@ -86,6 +88,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_credential_args(p_convert)
     _add_library_arg(p_convert)
     _add_workspace_contract_arg(p_convert)
+    _add_tool_map_arg(p_convert)
 
     p_discover = sub.add_parser(
         "discover-credentials",
@@ -192,6 +195,17 @@ def _add_workspace_contract_arg(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_tool_map_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--tool-map", help="Strict local JSON tool map for static review only; tools jobs remain disabled."
+    )
+
+
+def _load_tool_map(args):
+    path = getattr(args, "tool_map", None)
+    return load_tool_map(Path(path)) if path is not None else None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     try:
@@ -258,6 +272,7 @@ def _load_workspace_contract(args):
 def _cmd_analyze(args) -> int:
     credential_map = _load_credential_map(args)
     library_map = _load_library_map(args)
+    tool_map = _load_tool_map(args)
     workspace_contract = _load_workspace_contract(args)
     path, text = _read_source(args.jenkinsfile)
     analysis = analyze_source(
@@ -267,6 +282,7 @@ def _cmd_analyze(args) -> int:
         library_map=library_map,
         source_path=str(path),
         workspace_contract=workspace_contract,
+        tool_map=tool_map,
     )
     report = build_report(analysis, source_path=str(path), validation=None)
     if args.format == "json":
@@ -287,7 +303,7 @@ _DISCOVERY_OUTPUT_FILES = (
 
 def _collect_protected_inputs(args, jenkinsfile_path: Path) -> list[Path]:
     protected: list[Path] = [jenkinsfile_path]
-    for attr in ("jenkins_auth_file", "credential_map", "library_map", "ca_bundle"):
+    for attr in ("jenkins_auth_file", "credential_map", "library_map", "ca_bundle", "workspace_contract", "tool_map"):
         val = getattr(args, attr, None)
         if val:
             protected.append(Path(val))
@@ -414,6 +430,7 @@ def _cmd_convert(args) -> int:
     # Structural map errors must fail before any artifact is written.
     credential_map = _load_credential_map(args)
     library_map = _load_library_map(args)
+    tool_map = _load_tool_map(args)
     workspace_contract = _load_workspace_contract(args)
     path, text = _read_source(args.jenkinsfile)
     analysis = analyze_source(
@@ -423,12 +440,14 @@ def _cmd_convert(args) -> int:
         library_map=library_map,
         source_path=str(path),
         workspace_contract=workspace_contract,
+        tool_map=tool_map,
     )
     output_dir = Path(args.output)
     if output_dir.exists() and not output_dir.is_dir():
         raise PipebridgeError(f"output path exists and is not a directory: {output_dir}")
 
     script_items = _collect_library_scripts(analysis, output_dir)
+    script_items.extend(_collect_tool_scripts(analysis, output_dir))
     workflow_text = generate_workflow(
         analysis, source_name=path.name, output_dir=output_dir
     )
@@ -436,12 +455,8 @@ def _cmd_convert(args) -> int:
     targets = [output_dir / name for name in _OUTPUT_FILES] + [
         target for target, _content in script_items
     ]
-    existing = [t for t in targets if t.exists()]
-    if existing and not args.force:
-        listing = ", ".join(str(t) for t in existing)
-        raise PipebridgeError(
-            f"refusing to overwrite existing file(s): {listing}. Use --force to replace them."
-        )
+    protected_inputs = _collect_protected_inputs(args, path)
+    _check_output_targets(targets, force=bool(args.force), protected_inputs=protected_inputs)
 
     # Validate the fully rendered workflow BEFORE creating anything, so a
     # failed conversion never leaves a partial set of artifacts. The
@@ -484,7 +499,7 @@ def _cmd_convert(args) -> int:
             (targets[2], json_text),
             *script_items,
         ],
-        protected=path,
+        protected=protected_inputs,
     )
 
     summary = report["summary"]
@@ -506,6 +521,30 @@ def _cmd_convert(args) -> int:
             "shared-library script emission is deferred."
         )
     return int(report["exit_code"])
+
+
+def _collect_tool_scripts(analysis, output_dir: Path) -> list[tuple[Path, str]]:
+    from .tooladapter import adapter_scripts
+
+    scripts = adapter_scripts(analysis.tool_resolution)
+    if not scripts:
+        return []
+    if output_dir.is_absolute() or ".." in output_dir.parts:
+        raise PipebridgeError("--output must be a relative path under the working directory when tool scripts are emitted.")
+    resolved_out = output_dir.resolve()
+    try:
+        resolved_out.relative_to(Path.cwd().resolve())
+    except ValueError as exc:
+        raise PipebridgeError("tool output directory escapes working directory") from exc
+    items = []
+    for rel, content in scripts.items():
+        target = output_dir / rel
+        try:
+            target.resolve().relative_to(resolved_out)
+        except ValueError as exc:
+            raise PipebridgeError("tool script path escapes output directory") from exc
+        items.append((target, content))
+    return items
 
 
 def _collect_library_scripts(analysis, output_dir: Path) -> list[tuple[Path, str]]:

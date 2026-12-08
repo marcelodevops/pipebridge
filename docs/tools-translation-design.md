@@ -5,9 +5,11 @@ Slice 1 implements only the standalone [local tool-map loader](../src/pipebridge
 and [no-tools compatibility baselines](../tests/baselines/tools-slice1/README.md).
 Slice 2 adds bounded tools-section parsing and persistent **internal, blocked**
 source inventory. Slice 3 adds the standalone [static resolver](../src/pipebridge/toolresolver.py)
-for exact mapping and conservative M1 eligibility checks. There is no CLI tool-map
-flag, report expansion, setup emission or tool enablement. Later-slice behavior
-and runtime gates below remain proposed and unverified.
+for exact mapping and conservative M1 eligibility checks. Slice 4 adds local CLI/map
+integration, tools-only reports, retained collision evidence, and a pinned disabled
+adapter with fixed verifiers. **Every tools conversion still exits 2 and every job
+has literal `if: false`.** No tool enablement or real JDK runtime verification has
+been performed. Later runtime gates below remain proposed and unverified.
 Reviewed 2026-12-07 against `origin/main` at
 `a938daec5a6e41ab5e23ce3fd5ce15bfc0934a32` (v0.7.0 source).
 This design specializes the [remaining blocker roadmap](remaining-blocker-roadmap.md#4-tools-resolve-installation-intent-explicitly).
@@ -119,7 +121,7 @@ blocked even if their aliases or mappings are identical; no last-wins policy.
 Pipeline/stage shadowing is deferred rather than resolved by a guessed order.
 
 Proposed new option for both commands: `--tool-map <local-json-file>`.
-This option does not exist yet. Omission retains today's tools blocker. No
+Slice 4 implements this option. Omission retains the tools blocker. No
 Jenkins credentials, discovery command or network lookup is involved.
 
 [jdk.json](tools-translation/maps/jdk.json) is the canonical example:
@@ -253,7 +255,7 @@ already loaded `ToolMap` (or `None`). It does not read source/map files, reparse
 Groovy, inspect shell text, modify findings/inventories or run any subprocess,
 network request, version probe or installation. Source declarations remain
 immutable and `status="blocked"`; separate frozen result records carry mapping
-and eligibility evidence. No caller in analyze/convert is wired to this API.
+and eligibility evidence. Slice 4 attaches its separate result as `AnalysisResult.tool_resolution` for tools inputs only.
 
 - `ToolResolution.entries` preserves declaration order. Each `ResolvedTool`
   retains the original declaration with spans/qualified owners, the exact
@@ -324,6 +326,63 @@ scopes, rejected credential variable provenance and bounded helper analysis
 through clearing before those cases can qualify. This slice does not alter
 parser.py, workflow.py, stash.py, credentials.py, wheneval.py or when tests to
 fill that gap. Opaque source stays opaque and existing blockers stay active.
+
+### Slice 4 CLI, reports and disabled adapter contract
+
+Both `analyze` and `convert` accept `--tool-map`. The strict loader validates every
+explicit map before output creation or replacement, even without tools. Convert
+protects the map and other explicit local inputs against resolved output aliases.
+No-tools workflows, scripts, reports, findings and CLI exits remain byte-identical
+with or without a valid unused map; no empty tools report section is added.
+
+`AnalysisResult.tool_resolution` retains a separate static result for tools inputs.
+Reports add `tools` with source sections/declarations, exact decoded names and
+qualified owners/spans; source/map hashes and original JSON entry pointers;
+requested targets, action SHA/tag, issues, collision names/provenance and unused
+valid mappings. Acknowledgements are operator assertions. Runtime verification is
+`not_performed`, conversion is disabled, and actual download availability is not
+inferred. Markdown escapes source values independently of lossless JSON encoding.
+Source aliases are never embedded in adapter commands or action expressions.
+
+Tools findings no longer clear executable steps solely because a tools section
+was encountered. This permits ordinary bounded stage/environment/helper analysis
+regardless of section order, without removing PB-TOOLS or other blockers. Names
+are captured separately at recognized environment/header boundaries before stage
+clearing; rejected known literal credential headers retain names without becoming
+valid credential bindings. Qualified owners distinguish repeated same-line stages.
+Diagnostic traversal remains explicitly incomplete and cannot yield an eligible
+adapter. Unknown bodies remain opaque. Source blockers and tools eligibility
+remain separate; passing static mapping never authorizes conversion.
+
+Eligible M1 drafts add implicit checkout, runner verification, full-SHA setup-java,
+JDK verification, then existing explicit checkouts and consumers in source order.
+The code-owned verifier is emitted as `scripts/pipebridge_tools.py`; it joins the
+same containment, overwrite refusal/force, protected-input and transactional
+rollback handling as other generated scripts. Unsupported candidates emit neither
+setup nor a plausible replacement. No credential binding is attached to setup or
+verifier steps. Paths travel through quoted environment transport; GitHub
+expression syntax in an output directory is escaped before YAML emission.
+
+The verifier compares setup-java's version output verbatim to the exact request.
+It canonicalizes setup path/JAVA_HOME and requires PATH's actual `java` and `javac`
+to resolve inside that same JDK. Java properties must identify exact
+`java.runtime.version`, `java.vendor = Eclipse Adoptium`, `os.arch = amd64` and
+matching `java.home`. `javac -version` and release `JAVA_VERSION` must match the
+patch; release `JAVA_RUNTIME_VERSION` must retain the exact build. The sole
+version normalization removes one exact trailing `-LTS` from runtime metadata;
+it does not normalize action output, aliases, whitespace or other suffixes.
+Missing metadata or executable/process failure fails closed before consumers.
+Fake JDK tests establish verifier behavior only, not real upstream/release behavior.
+
+The reviewed pin exposes the fixed download/signature/cache/settings inputs and
+uses exact build comparison for full semver requests. Its Temurin source throws
+for unavailable versions, missing required signature URLs and signature failures.
+This is static source evidence, not proof of the bundled action's behavior in a
+disposable run. Checksum metadata omissions, strict download verification, GPG
+failure handling, actual settings/toolchain effects and unavailable-release
+behavior still require the Slice 5 runtime evidence and explicit review. A pin
+identifies action code, not downloaded archive bytes. No fallback, force or
+acknowledgement flag bypasses PB-TOOLS; tools/when remains ineligible.
 
 ## 4. Proposed adapter and activation order
 

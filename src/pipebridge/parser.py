@@ -95,6 +95,7 @@ from .model import (
     Stage,
     Step,
     ToolDeclaration,
+    ToolEnvironmentEvidence,
     ToolInventory,
     ToolOwner,
     ToolSection,
@@ -1687,7 +1688,6 @@ class _Parser:
                     tok.col,
                     "Install the tools in the workflow (setup actions or package manager).",
                 )
-                self._mark_pipeline_blocked()
                 self._advance()
                 self._parse_tools(tok)
             elif name == "library":
@@ -2028,6 +2028,10 @@ class _Parser:
                 self._skip_statement()
                 continue
             self._advance()  # '='
+            self.tool_inventory.environment.append(ToolEnvironmentEvidence(
+                name_tok.value, "environment", Span(name_tok.line, name_tok.col),
+                self.source_path, tuple(self._tool_owners),
+            ))
             if name_tok.value.upper().startswith("PIPEBRIDGE_"):
                 add(
                     PB_ENVVAL,
@@ -2289,7 +2293,7 @@ class _Parser:
 
         with self._tool_owner(stage.name, stage.span, "stage"):
             if self.pipeline.blocked:
-                # Keep diagnostic evidence even when executable steps are opaque.
+                # Non-tools pipeline blockers retain diagnostic-only evidence.
                 self._advance()  # '{'
                 self._diagnose_stage_body(stage.name)
                 return
@@ -2570,7 +2574,8 @@ class _Parser:
                     tok.col,
                     "Migrate the construct deliberately (see documentation).",
                 )
-                self._mark_stage_blocked(stage)
+                if name != "tools":
+                    self._mark_stage_blocked(stage)
                 self._advance()
                 if name == "tools":
                     self._parse_tools(tok)
@@ -3512,7 +3517,8 @@ class _Parser:
                     tok.col,
                     "Migrate the construct deliberately (see documentation).",
                 )
-                self._mark_stage_blocked(branch)
+                if name != "tools":
+                    self._mark_stage_blocked(branch)
                 self._advance()
                 if name == "tools":
                     self._parse_tools(tok)
@@ -4709,7 +4715,8 @@ class _Parser:
                     tok.col,
                     "Migrate this directive manually or move failFast to the enclosing matrix stage.",
                 )
-                self._mark_stage_blocked(inner)
+                if name != "tools":
+                    self._mark_stage_blocked(inner)
                 self._advance()
                 if name == "tools":
                     self._parse_tools(tok)
@@ -4803,6 +4810,7 @@ class _Parser:
                 self._advance()
                 self._parse_checkout(stage, span)
             elif name == "script":
+                self.tool_inventory.incomplete_analysis = True
                 self._add(
                     PB_SCRIPT,
                     "script block",
@@ -5028,6 +5036,11 @@ class _Parser:
         cred_collision = False
         for cred in res.credentials:
             binding_id = self._alloc_binding_id()
+            self.tool_inventory.credential_owners[binding_id] = tuple(self._tool_owners)
+            names = (cred.variable,) if cred.variable else self._tool_library_credential_names(cred)
+            self._retain_tool_credential_names(
+                names, binding_id, cred.span, stage.name, cred.source_path, cred.call_chain,
+            )
             binding_ids.append(binding_id)
             status = cred.status
             reason = cred.reason
@@ -5305,6 +5318,77 @@ class _Parser:
         """
         return match_credential_header(self._tokens, self._pos)
 
+    @staticmethod
+    def _tool_credential_names(tokens, start: int) -> tuple[str, ...]:
+        """Names from a complete known literal header, never from its body.
+
+        Credential validation intentionally rejects some of these headers. This
+        tools-only evidence neither resolves nor repairs a credential binding.
+        """
+        header = [t for t in tokens[start:start + 128] if t.kind != NEWLINE]
+        if len(header) < 10 or [t.kind for t in header[:2]] != [LPAREN, LBRACKET]:
+            return ()
+        specs = {
+            "string": (("variable",), ()),
+            "file": (("variable",), ()),
+            "usernamePassword": (("usernameVariable", "passwordVariable"), ()),
+            "sshUserPrivateKey": (("keyFileVariable",), ("usernameVariable", "passphraseVariable")),
+        }
+        if header[2].kind != IDENT or header[2].value not in specs or header[3].kind != LPAREN:
+            return ()
+        required, optional = specs[header[2].value]
+        args = {}
+        i = 4
+        while i + 3 < len(header):
+            key, colon, value = header[i:i + 3]
+            if (key.kind != IDENT or key.value in args or colon.kind != COLON
+                    or value.kind not in (STRING_SQ, STRING_DQ)):
+                return ()
+            decoded = decode_string(value.value, value.kind, value.line, value.col)
+            if decoded.has_interpolation or decoded.value is None:
+                return ()
+            args[key.value] = decoded.value
+            i += 3
+            if header[i].kind != COMMA:
+                break
+            i += 1
+        if [t.kind for t in header[i:i + 4]] != [RPAREN, RBRACKET, RPAREN, LBRACE]:
+            return ()
+        if (not {"credentialsId", *required}.issubset(args)
+                or not set(args).issubset({"credentialsId", *required, *optional})):
+            return ()
+        return tuple(dict.fromkeys(
+            args[key] for key in (*required, *optional) if key in args
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", args[key])
+        ))
+
+    def _tool_library_credential_names(self, cred) -> tuple[str, ...]:
+        # The body resolver already identified this exact credential boundary.
+        # Look up only its recorded token in cached definitions; discover no
+        # additional credentials or declarations in opaque helper source.
+        resolver = self._library_resolver
+        variables = list(resolver.vars.values())
+        if resolver.local_var is not None:
+            variables.append(resolver.local_var)
+        for var in variables:
+            if str(var.path) != cred.source_path:
+                continue
+            for definition in var.definitions:
+                for index, tok in enumerate(definition.body):
+                    if (tok.line == cred.span.line and tok.col == cred.span.col
+                            and tok.kind == IDENT and tok.value == "withCredentials"):
+                        return self._tool_credential_names(definition.body, index + 1)
+        return ()
+
+    def _retain_tool_credential_names(
+        self, names, binding_id, span, stage_name, source_path, call_chain=(),
+    ) -> None:
+        for name in names:
+            self.tool_inventory.environment.append(ToolEnvironmentEvidence(
+                name, "credential", span, source_path, tuple(self._tool_owners),
+                binding_id, call_chain, stage_name,
+            ))
+
     def _append_binding(
         self,
         binding_id: str,
@@ -5317,6 +5401,7 @@ class _Parser:
         span: Span,
         variables: tuple[str, ...] = (),
     ) -> None:
+        self.tool_inventory.credential_owners[binding_id] = tuple(self._tool_owners)
         self.inventory.append(
             CredentialBinding(
                 binding_id=binding_id,
@@ -5336,6 +5421,10 @@ class _Parser:
         """Translate one withCredentials step, or block it without mining an opaque body."""
         binding_id = self._alloc_binding_id()
         header = self._look_ahead_credential_header()
+        self._retain_tool_credential_names(
+            self._tool_credential_names(self._tokens, self._pos),
+            binding_id, span, stage.name, self.source_path,
+        )
         if not header.accepted or header.body_pos is None or header.variable is None:
             self._append_binding(
                 binding_id,
@@ -5646,8 +5735,13 @@ class _Parser:
     def _register_diagnosed_credential(self, stage_name: str, tok) -> None:
         """Record one unsupported entry. Do not enter the body or resolve it."""
         header = self._look_ahead_credential_header()
+        binding_id = self._alloc_binding_id()
+        self._retain_tool_credential_names(
+            self._tool_credential_names(self._tokens, self._pos),
+            binding_id, Span(tok.line, tok.col), stage_name, self.source_path,
+        )
         self._append_binding(
-            self._alloc_binding_id(),
+            binding_id,
             header.binding_type,
             header.credential_id,
             header.variable if header.accepted else None,
@@ -5832,6 +5926,7 @@ class _Parser:
             self._scope.pop()
 
     def _diagnose_stage_sections(self, stage_name: str) -> None:
+        self.tool_inventory.incomplete_analysis = True
         if self._depth_limited():
             return
         self._diag_depth += 1
@@ -6053,6 +6148,7 @@ class _Parser:
         self._diagnose_steps_body(stage_name)
 
     def _diagnose_steps_body(self, stage_name: str) -> None:
+        self.tool_inventory.incomplete_analysis = True
         if self._depth_limited():
             return
         self._diag_depth += 1
