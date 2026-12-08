@@ -22,14 +22,14 @@ jobs:
         PIPEBRIDGE_TOOL_SCRIPT: examples/tools-live/postlude/migration/scripts/pipebridge_tools.py
     - name: Snapshot default Maven settings
       run: |-
-        if test -f "$HOME/.m2/settings.xml"; then
-          sha256sum "$HOME/.m2/settings.xml" > "$RUNNER_TEMP/pb-settings-before"
-        else
-          printf 'absent
-        ' > "$RUNNER_TEMP/pb-settings-before"
-        fi
-        printf 'workspace marker
-        ' > "$GITHUB_WORKSPACE/pb-tools-marker"
+        for file in settings.xml toolchains.xml; do
+          if test -f "$HOME/.m2/$file"; then
+            sha256sum "$HOME/.m2/$file" > "$RUNNER_TEMP/pb-$file-before"
+          else
+            printf '%s\n' absent > "$RUNNER_TEMP/pb-$file-before"
+          fi
+        done
+        printf '%s\n' 'workspace marker' > "$GITHUB_WORKSPACE/pb-tools-marker"
     - name: Set up Temurin JDK (v6.0.0)
       id: pipebridge_setup_java
       uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
@@ -74,17 +74,18 @@ jobs:
           }}-${{ github.run_attempt }}
       run: |-
         grep -qx 'workspace marker' "$GITHUB_WORKSPACE/pb-tools-marker"
-        if test -f "$HOME/.m2/settings.xml"; then
-          sha256sum "$HOME/.m2/settings.xml" > "$RUNNER_TEMP/pb-settings-after"
-        else
-          printf 'absent
-        ' > "$RUNNER_TEMP/pb-settings-after"
-        fi
-        cmp "$RUNNER_TEMP/pb-settings-before" "$RUNNER_TEMP/pb-settings-after"
-        test -f "$SETTINGS_DIR/settings.xml"
+        for file in settings.xml toolchains.xml; do
+          if test -f "$HOME/.m2/$file"; then
+            sha256sum "$HOME/.m2/$file" > "$RUNNER_TEMP/pb-$file-after"
+          else
+            printf '%s\n' absent > "$RUNNER_TEMP/pb-$file-after"
+          fi
+          cmp "$RUNNER_TEMP/pb-$file-before" "$RUNNER_TEMP/pb-$file-after"
+          test -f "$SETTINGS_DIR/$file"
+        done
         python3 - <<'EOF'
         import os, pathlib, xml.etree.ElementTree as ET
-        path = pathlib.Path.home()/'.m2/toolchains.xml'
+        path = pathlib.Path(os.environ['SETTINGS_DIR'])/'toolchains.xml'
         root = ET.parse(path).getroot()
         homes = [e.text for e in root.iter() if e.tag.split('}')[-1] == 'jdkHome']
         assert any(pathlib.Path(h).resolve() == pathlib.Path(os.environ['JAVA_HOME']).resolve() for h in homes if h)
