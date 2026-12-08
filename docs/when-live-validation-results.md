@@ -71,3 +71,17 @@
 - Live runs exercised synthetic Jenkinsfiles and synthetic non-secret environment variables (`actions: read` used only for observer Jobs API verification; no repository secrets were created or used).
 - `when` translation remains bounded to literal `environment` conditions and `allOf`/`anyOf`/`not` composition (depth ≤ 20, ≤ 10,000 AST nodes, ≤ 65,536 serialized AST bytes) on sequential stages, `parallel` branches, and `matrix` inner stages; `branch`, `tag`, `changeRequest`, `expression`, `beforeAgent`/`beforeInput`/`beforeOptions`, enclosing `parallel`/`matrix` `when` (`PB-WHEN`), and cross-stage/cross-job conditional `stash` consumers (`PB-STASH-CONDITIONAL`) remain blocked.
 - GitHub Actions runtime validation confirms GitHub runner execution only and does **not** establish Jenkins runtime equivalence.
+
+## 4. Post-fix runtime regression (2026-12-08)
+
+The results above are historical and predate the corrected stage-environment ordering. The following fresh runs were independently inspected on merged main commit [`ec52a556892baf231853e2c77494510e45ad3a00`](https://github.com/marcelodevops/pipebridge/commit/ec52a556892baf231853e2c77494510e45ad3a00), after PRs #71 and #72.
+
+| Scenario | Run | Workflow conclusion | Observer conclusion |
+|---|---|---|---|
+| Sequential stage isolation | [48171175785](https://github.com/marcelodevops/pipebridge/actions/runs/48171175785) | success | success |
+| Parallel and matrix | [48171196623](https://github.com/marcelodevops/pipebridge/actions/runs/48171196623) | success | success |
+| Evaluator failure and cleanup | [48171218863](https://github.com/marcelodevops/pipebridge/actions/runs/48171218863) | failure (expected) | success |
+
+The corrected sequential observer and sentinel assertions passed, including exclusion of the same-stage environment from the `when` decision. The parallel/matrix observer passed after all four cells, both fanout branches and downstream execution succeeded. The negative probe failed at `Evaluate when (ConflictStage)` as intended; `ConflictStage` and `AfterConflict` were skipped, stash removal and cleanup verification passed, and the independent observer succeeded.
+
+These results validate the corrected GitHub-hosted runtime scenarios, not full Jenkins equivalence. The separate disposable Jenkins reference comparison is documented in [when-reference-validation.md](when-reference-validation.md). Tools enablement remains gated; these runs provide no JDK runtime evidence.
