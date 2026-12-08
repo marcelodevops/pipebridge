@@ -89,6 +89,7 @@ Separated from pure condition-comparison checks:
 - **Observed vs. Expected:**
   - **Expected by Pipebridge design (`docs/when-translation-design.md` §4.2) & Pipebridge runtime:** `Evaluate when (StageEnvOverridesPipelineEnv)` receives `stage.env` (`OVERRIDE_VAR=stage_val`), so `when` evaluates to **`True`** and the stage runs.
   - **Observed in Jenkins `2.541.3` (`pipeline-model-definition:2.2293.v6e7193cec599`):** `when` is evaluated *before* the stage's `environment { ... }` block takes effect, so Jenkins sees `OVERRIDE_VAR=pipeline_val`, evaluates `when` to **`False`**, and marks `StageEnvOverridesPipelineEnv` as **`NOT_EXECUTED`**.
+- **Historical GitHub validation caveat:** Prior GitHub Actions live validation results (`docs/when-live-validation-results.md`, run `47937582754` `ExplicitOverride`) validated the *emitted* Pipebridge workflow behavior under that precedence assumption. No release containing `when` should be published until this discrepancy is resolved in a separate translator fix.
 
 ---
 
