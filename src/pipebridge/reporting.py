@@ -15,6 +15,7 @@ from .model import (
     build_job_graph,
 )
 from .wheneval import serialize_when_ast
+from .toolreport import markdown_report_fields, markdown_tools, tools_section
 
 _TRUNCATE = 72
 
@@ -105,7 +106,7 @@ def build_report(analysis, source_path: str, validation: dict | None) -> dict:
     library_deferred = bool(getattr(analysis, "library_emission_deferred", False))
     conversion_blocked = bool(blockers) or library_deferred
 
-    return {
+    report = {
         "tool": {"name": "pipebridge", "version": __version__},
         "generated_at": datetime.datetime.now(datetime.timezone.utc)
         .replace(microsecond=0)
@@ -130,6 +131,11 @@ def build_report(analysis, source_path: str, validation: dict | None) -> dict:
         "libraries": _libraries_section(analysis),
         "validation": validation,
     }
+
+    tools = tools_section(analysis)
+    if tools is not None:
+        report["tools"] = tools
+    return report
 
 
 def _jobs_section(analysis, conversion_blocked: bool) -> list[dict]:
@@ -571,6 +577,8 @@ def render_json_report(report: dict) -> str:
 
 
 def render_markdown_report(report: dict) -> str:
+    if "tools" in report:
+        report = markdown_report_fields(report)
     lines: list[str] = []
     summary = report["summary"]
     src = report["source"]
@@ -630,6 +638,9 @@ def render_markdown_report(report: dict) -> str:
     if not had_stage:
         lines.append("| — | — | — | No declarative pipeline was parsed. |")
     lines.append("")
+
+    if "tools" in report:
+        lines.extend(markdown_tools(report["tools"]))
 
     cred_lines = _markdown_credentials(report.get("credentials") or {})
     if cred_lines:

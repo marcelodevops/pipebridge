@@ -227,15 +227,18 @@ def test_helper_credentials_use_persistent_provenance(tmp_path, route):
 
 
 def test_diagnostic_scopes_are_not_assumed_collision_free(tmp_path):
-    analysis=analyze(source(tools_first=True, stages="stage('B') { environment { JAVA_HOME = '/custom' }; steps { echo 'b' } }"))
-    assert analysis.pipeline.stages[0].env == []
+    analysis=analyze(source(tools_first=True, before="post { always { echo 'unsupported' } }", stages="stage('B') { environment { JAVA_HOME = '/custom' }; steps { echo 'b' } }"))
     result=resolve(analysis,mapped(tmp_path))
+    collision, = result.collisions
+    assert collision.name == 'JAVA_HOME'
+    assert collision.kind == 'environment'
+    assert collision.owners[-1].span == analysis.pipeline.stages[0].span
     assert 'incomplete_analysis' in reasons(result)
     assert not result.static_eligible
 
 
 def test_known_collision_is_kept_even_when_remaining_analysis_is_incomplete(tmp_path):
-    analysis=analyze(source(tools_first=True, stages="stage('B') { steps { withCredentials([string(credentialsId: 'demo', variable: 'JAVA_HOME')]) { echo 'b' } } }"))
+    analysis=analyze(source(tools_first=True, before="parameters { string(name: 'MODE', defaultValue: 'x') }", stages="stage('B') { steps { withCredentials([string(credentialsId: 'demo', variable: 'JAVA_HOME')]) { echo 'b' } } }"))
     result=resolve(analysis,mapped(tmp_path))
     assert [c.name for c in result.collisions] == ['JAVA_HOME']
     assert 'incomplete_analysis' in reasons(result)

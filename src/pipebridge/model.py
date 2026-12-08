@@ -61,6 +61,23 @@ class ToolInventory:
 
     sections: list[ToolSection] = field(default_factory=list)
     entries: list[ToolDeclaration] = field(default_factory=list)
+    environment: list[ToolEnvironmentEvidence] = field(default_factory=list)
+    credential_owners: dict[str, tuple[ToolOwner, ...]] = field(default_factory=dict)
+    incomplete_analysis: bool = False
+
+
+@dataclass(frozen=True)
+class ToolEnvironmentEvidence:
+    """Names only, captured at recognized boundaries before executable clearing."""
+
+    name: str
+    kind: Literal["environment", "credential"]
+    span: Span
+    source_path: str | None
+    owners: tuple[ToolOwner, ...]
+    binding_id: str | None = None
+    call_chain: tuple[str, ...] = ()
+    stage_name: str | None = None
 
 
 @dataclass(frozen=True)

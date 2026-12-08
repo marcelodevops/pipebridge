@@ -188,9 +188,12 @@ def test_survives_step_clearing_and_analysis_late_blockers():
     source = pipeline('', "stage('A') { steps { echo 'before' }; tools { jdk 'A' } }; stage('B') { tools { jdk 'B' }; steps { echo 'after' } }")
     parsed = parse(source)
     assert [e.installation for e in parsed.tool_inventory.entries] == ['A', 'B']
-    assert all(s.blocked and not s.steps for s in parsed.pipeline.stages)
+    assert all(not s.blocked and s.end_line is not None and s.steps for s in parsed.pipeline.stages)
+    assert parsed.pipeline.blocked is False
     analyzed = analyze_source(source + "\ndef unused() { echo 'unused' }")
+    # The unrelated unsupported postlude still blocks the pipeline.
     assert analyzed.pipeline.blocked
+    assert all(not s.steps for s in analyzed.pipeline.stages)
     assert [e.installation for e in analyzed.tool_inventory.entries] == ['A', 'B']
 
 
@@ -210,7 +213,8 @@ def test_interpolation_diagnostic_uses_source_position():
 def test_no_report_fields_or_cli_resolution(tmp_path, capsys):
     source = pipeline("tools { jdk 'A' }")
     report = build_report(analyze_source(source), 'Jenkinsfile', None)
-    assert 'tools' not in report and 'tool_inventory' not in report
+    assert report['tools']['entries'][0]['status'] == 'missing_mapping'
+    assert 'tool_inventory' not in report
     path = tmp_path / 'Jenkinsfile'
     path.write_text(source)
     assert main(['analyze', str(path), '--format', 'json']) == 2
@@ -220,8 +224,10 @@ def test_no_report_fields_or_cli_resolution(tmp_path, capsys):
     workflow = yaml.safe_load((tmp_path / 'out/workflow.yml').read_text())
     assert all(j['if'] is False for j in workflow['jobs'].values())
     assert not any('setup-java' in s.get('uses', '') for j in workflow['jobs'].values() for s in j['steps'])
-    assert main(['analyze', str(path), '--tool-map', 'map.json']) == 1
-    assert 'unrecognized arguments' in capsys.readouterr().err
+    assert main(['analyze', str(path), '--tool-map', str(Path(__file__).resolve().parents[1] / 'docs/tools-translation/maps/jdk.json'), '--format', 'json']) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result['tools']['runtime_verification'] == 'not_performed'
+    assert result['tools']['conversion_enabled'] is False
 
 
 def test_unrelated_tools_closures_stay_opaque_and_keep_siblings():

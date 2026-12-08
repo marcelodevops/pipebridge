@@ -406,9 +406,14 @@ def test_parameters_triggers_tools_options_block_pipeline():
         )
         result = parse(source)
         assert blocker_codes(result) == [code], f"directive {directive}"
-        assert result.pipeline.blocked is True
-        # Pipeline-level blocker: no steps are translated at all.
-        assert result.pipeline.stages[0].steps == []
+        # Tools retain bounded source steps for disabled adapter review; the
+        # PB-TOOLS finding still prevents conversion.
+        if directive == "tools":
+            assert not result.pipeline.blocked
+            assert result.pipeline.stages[0].steps
+        else:
+            assert result.pipeline.blocked is True
+            assert result.pipeline.stages[0].steps == []
 
 
 def test_library_annotation_is_blocker_and_pipeline_still_parses():

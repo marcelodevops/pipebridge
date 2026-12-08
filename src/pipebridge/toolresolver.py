@@ -113,14 +113,19 @@ def _reserved(name: str) -> bool:
 
 
 def _collisions(analysis: AnalysisResult, stages) -> tuple[ToolEnvironmentCollision, ...]:
-    found = []
+    found = [ToolEnvironmentCollision(
+        e.name, e.kind, e.span, e.source_path, e.owners,
+        e.binding_id, e.call_chain, e.stage_name,
+    ) for e in analysis.tool_inventory.environment if _reserved(e.name)]
     source_paths = {s.source_path for s in analysis.tool_inventory.sections}
     source_path = next(iter(source_paths)) if len(source_paths) == 1 else None
     scopes = [(analysis.pipeline.env, ())] if analysis.pipeline is not None else []
     scopes.extend((stage.env, owners) for stage, owners in stages)
+    retained_env = {(e.name, e.owners) for e in analysis.tool_inventory.environment
+                    if e.kind == "environment"}
     for env, owners in scopes:
         for var in env:
-            if _reserved(var.name):
+            if _reserved(var.name) and (var.name, owners) not in retained_env:
                 found.append(ToolEnvironmentCollision(var.name, "environment", var.span, source_path, owners))
     for stage, owners in stages:
         if stage.matrix is not None:
@@ -130,7 +135,8 @@ def _collisions(analysis: AnalysisResult, stages) -> tuple[ToolEnvironmentCollis
     owners_by_stage = {id(stage): owners for stage, owners in stages}
     for binding in analysis.credential_inventory.entries:
         stage = find_stage_for_binding(analysis.pipeline, binding)
-        owners = owners_by_stage.get(id(stage), ())
+        owners = analysis.tool_inventory.credential_owners.get(
+            binding.binding_id, owners_by_stage.get(id(stage), ()))
         names = (*binding.variables, *((binding.variable,) if binding.variable else ()))
         for name in dict.fromkeys(names):
             if _reserved(name):
@@ -219,9 +225,9 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None) -> ToolRes
     collisions = _collisions(analysis, stages) if has_tools else ()
     if collisions:
         gate("environment_collision", "reserved_environment_name")
-    # Diagnostic traversal does not retain env vars or expand helper bodies.
-    # Do not mistake cleared/opaque scopes for a complete collision analysis.
-    if has_tools and (any(s.end_line is None for s, _ in stages)
+    # Retained names prove collisions, never completeness of diagnostic scopes.
+    if has_tools and (inventory.incomplete_analysis
+                      or any(s.end_line is None for s, _ in stages)
                       or any(c.status != "resolved" for c in analysis.library_inventory.calls)
                       or any(op.pending for op in analysis.library_inventory.operations)
                       or any(not b.variable and not b.variables for b in analysis.credential_inventory.entries)
