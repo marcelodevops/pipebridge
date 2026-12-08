@@ -13,3 +13,7 @@ This initial probe does not establish signature-failure injection, network-failu
 - Positive postlude job: checkout, runner contract and settings snapshot succeeded; setup-java rejected `21.0.5+11` with `No matching version found for SemVer`. Its own catalog listed `21.0.5+11.0.LTS`. Verifier and all consumers were skipped. This is a real adapter compatibility blocker, not successful runtime verification.
 - Unavailable job: setup-java rejected `21.0.999+999` with the same no-matching-version diagnostic; verifier and consumers skipped. This establishes the intended unavailable-version failure path only, not signature or network failure.
 - No download verification or Maven/workspace assertions reached in the positive job. Do not enable tools. Next: investigate exact catalog normalization and verify the selected version/build from actual runtime metadata without permitting fallback or weakening signature requirements.
+
+### Diagnostic follow-up
+
+Only the disposable positive probe's setup input is changed to the exact catalog spelling `21.0.5+11.0.LTS`; the generated draft, original canonical expected version, verifier, strict signature policy and unavailable case remain unchanged. This intentionally tests whether catalog spelling alone reaches download/setup and whether the unmodified verifier accepts the actual outputs. It does not approve normalization for production.
