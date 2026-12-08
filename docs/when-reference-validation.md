@@ -95,7 +95,7 @@ Separated from pure condition-comparison checks:
 
 ## Correction candidate
 
-The translator now excludes same-stage environment from the evaluation step; the reference harness expects the stage to be skipped. The historical table above describes the original run, not validation of the corrected translator. Fresh Jenkins and GitHub Actions evidence is still required before release. Runtime writes shadowed by Jenkins pipeline environment remain a separate documented limitation.
+The translator now excludes same-stage environment from the evaluation step; the reference harness expects the stage to be skipped. The historical table above describes the original run, not validation of the corrected translator. On 2026-12-08 the corrected candidate was tested using the existing disposable Jenkins 2.541.3 image with pinned pipeline-model-definition 2.2293.v6e7193cec599, a freshly installed Pipebridge wheel, and the updated expected environment snapshot. All 10 differential condition cases matched, including the stage-environment regression (Jenkins NOT_EXECUTED, helper false). Sequential isolation, one-time mutation, parallel skip and four matrix-cell observations passed; the container and temporary directory were verified removed. This compares the helper against Jenkins; generated-step regression tests separately exercise emitted workflow behavior. A fresh live GitHub Actions run is still required before release. Runtime writes shadowed by Jenkins pipeline environment remain a separate documented limitation.
 
 ## 5. Untested Boundaries
 
