@@ -181,9 +181,9 @@ def analyze_source(
         from .toolresolver import resolve_tools
 
         # Static mapping never changes source inventory.
-        result.tool_resolution = resolve_tools(result, tool_map)
+        result.tool_resolution = resolve_tools(result, tool_map, allow_graph=enable_tools is True)
         # Only clear the single pipeline tools finding after explicit opt-in,
-        # complete static eligibility, and an otherwise runnable legacy job.
+        # complete static eligibility, and an otherwise runnable job graph.
         # The original source blocker remains in the resolution provenance.
         blockers = [f for f in result.findings if f.is_blocker]
         section = result.tool_inventory.sections[0] if len(result.tool_inventory.sections) == 1 else None
@@ -196,7 +196,8 @@ def analyze_source(
                 and all(not stage.blocked for stage in pipeline.stages)
                 and models_implicit_checkout(pipeline)
                 and not result.library_emission_deferred
-                and all(not job.blocked for job in result.job_graph.jobs)):
+                and all(not job.blocked and any(stage.steps for stage in job.stages)
+                        for job in result.job_graph.jobs)):
             result.findings = [f for f in result.findings if f is not blockers[0]]
             result.tools_enabled = True
             return result

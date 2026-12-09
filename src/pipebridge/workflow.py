@@ -182,6 +182,7 @@ def generate_workflow(
                     library_deferred=library_deferred,
                     inventory=analysis.credential_inventory,
                     output_dir=output_dir,
+                    tool_resolution=analysis.tool_resolution if analysis.tools_enabled else None,
                 )
             )
 
@@ -324,6 +325,7 @@ def _render_graph_job(
     library_deferred: bool,
     inventory: CredentialInventory | None,
     output_dir: Path | None,
+    tool_resolution=None,
 ) -> list[str]:
     lines: list[str] = [f"  {job.id}:"]
     lines.append(f"    name: {_yaml_scalar(escape_github_expressions(job.name))}")
@@ -379,6 +381,7 @@ def _render_graph_job(
         blockers=blockers,
         inventory=inventory,
         output_dir=output_dir,
+        tool_resolution=tool_resolution,
     )
     if not blockers and library_deferred:
         steps = [
@@ -561,6 +564,23 @@ def _emit_when_eval_step(
     return eval_id, lines
 
 
+def _render_tool_steps(tool_resolution, output_dir: Path | None, *, matrix: bool = False) -> list[str]:
+    if tool_resolution is None or not tool_resolution.static_eligible:
+        return []
+    from .tooladapter import adapter_steps
+
+    script = (output_dir / "scripts/pipebridge_tools.py").as_posix() if output_dir is not None else "scripts/pipebridge_tools.py"
+    adapter = adapter_steps(tool_resolution, script)
+    for step in adapter:
+        env = step.get("env", {})
+        if "PIPEBRIDGE_TOOL_SCRIPT" in env:
+            env["PIPEBRIDGE_TOOL_SCRIPT"] = escape_github_expressions(env["PIPEBRIDGE_TOOL_SCRIPT"])
+        if matrix and "settings-path" in step.get("with", {}):
+            step["with"]["settings-path"] += "-${{ strategy.job-index }}"
+    rendered = yaml.safe_dump(adapter, sort_keys=False, width=1000)
+    return ["      " + line for line in rendered.rstrip().splitlines()]
+
+
 def _generate_steps(
     pipeline: Pipeline,
     blockers,
@@ -575,19 +595,7 @@ def _generate_steps(
         # stage regardless of explicit 'checkout scm' steps, which are kept
         # as-is (a later checkout can change workspace state).
         steps.extend(_checkout_step_lines("Checkout source (implicit)"))
-    if tool_resolution is not None and tool_resolution.static_eligible:
-        from .tooladapter import adapter_steps
-
-        script = (output_dir / "scripts/pipebridge_tools.py").as_posix() if output_dir is not None else "scripts/pipebridge_tools.py"
-        # Adapter fields are code-owned or strictly validated target values;
-        # source aliases/paths are never interpolated into action expressions.
-        adapter = adapter_steps(tool_resolution, script)
-        for step in adapter:
-            env = step.get("env", {})
-            if "PIPEBRIDGE_TOOL_SCRIPT" in env:
-                env["PIPEBRIDGE_TOOL_SCRIPT"] = escape_github_expressions(env["PIPEBRIDGE_TOOL_SCRIPT"])
-        rendered = yaml.safe_dump(adapter, sort_keys=False, width=1000)
-        steps.extend("      " + line for line in rendered.rstrip().splitlines())
+    steps.extend(_render_tool_steps(tool_resolution, output_dir))
     for index, stage in enumerate(pipeline.stages):
         if pipeline.blocked:
             continue
@@ -724,12 +732,14 @@ def _generate_job_steps(
     blockers: list,
     inventory: CredentialInventory | None = None,
     output_dir: Path | None = None,
+    tool_resolution=None,
 ) -> list[str]:
     stash_root_expr = _stash_root_expr(job)
     steps: list[str] = []
     used_step_ids: set[str] = set()
     if not pipeline.blocked and any(not stage.blocked and stage.steps for stage in job.stages):
         steps.extend(_checkout_step_lines("Checkout source (implicit)"))
+        steps.extend(_render_tool_steps(tool_resolution, output_dir, matrix=job.kind == "matrix"))
 
     for stage in job.stages:
         if pipeline.blocked:

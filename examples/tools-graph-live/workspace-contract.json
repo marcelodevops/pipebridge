@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "isolated_jobs_acknowledged": true,
+  "jobs": {
+    "prepare": {
+      "produces_stashes": [],
+      "consumes_stashes": []
+    },
+    "fanout-a": {
+      "produces_stashes": [],
+      "consumes_stashes": []
+    },
+    "fanout-b": {
+      "produces_stashes": [],
+      "consumes_stashes": []
+    },
+    "cells": {
+      "produces_stashes": [],
+      "consumes_stashes": []
+    },
+    "finish": {
+      "produces_stashes": [],
+      "consumes_stashes": []
+    }
+  }
+}
