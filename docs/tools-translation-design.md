@@ -84,7 +84,8 @@ two need more evidence. M1 blocks them instead of pretending cleanup is scope.
 - At the candidate immutable setup-java revision, authentication settings and
   Maven toolchains are configured even for JDK installation. `overwrite-settings:
   false` preserves an existing settings file but still creates a missing one;
-  `settings-path` redirects settings, not toolchains. `show-download-progress:
+  `settings-path` redirects both settings and toolchains at the pinned revision,
+  as verified on hosted runners in live run 48187226358. `show-download-progress:
   true` avoids the default Maven progress suppression; `problem-matcher: false`
   avoids added matcher annotations. These are observable extra effects, not
   Jenkins equivalence. [A1, A3, A4]
@@ -399,8 +400,9 @@ validated entry, never the installation name. Fixed settings:
   custom repository, credentials, Maven server input, or custom token injection.
 - `overwrite-settings: false`, `settings-path` a code-owned unique runner-temp
   directory; `show-download-progress: true`, `problem-matcher: false`.
-- Toolchain generation in the runner's Maven home remains disclosed and
-  explicitly accepted by the map. It is **not** prevented by settings-path.
+- Toolchain generation remains disclosed and explicitly accepted by the map.
+  Live hosted-runner evidence confirms both files are created under settings-path,
+  leaving the default Maven home files unchanged.
   Fresh hosted jobs only in M1; no persistent self-hosted home mutation allowed.
 
 Signature/checksum failure must fail before consumers. Inspected base-installer
