@@ -4,7 +4,7 @@ The parent owns checkout, workflow disabling, and placement before consumers.
 The reviewed action's strict signature/download behavior remains an enablement
 gate: fixed inputs and fake verifier tests are not upstream runtime evidence.
 Only the exact -LTS suffix is normalized in runtime versions; the pinned
-action uses the catalog suffix .0.LTS on the exact canonical build.
+action uses the observed catalog spelling for each supported JDK family.
 """
 from __future__ import annotations
 
@@ -67,7 +67,8 @@ def verify_jdk():
             'invalid exact JDK request')
     # The pinned Temurin catalog appends .0.LTS to the exact build.
     # Accept only the canonical request or that literal representation.
-    require(os.environ.get('PIPEBRIDGE_JAVA_VERSION') in (expected, expected + '.0.LTS'),
+    catalog = expected + '.0.LTS' if expected.startswith('21.') else expected
+    require(os.environ.get('PIPEBRIDGE_JAVA_VERSION') in (expected, catalog),
             'setup-java version/build mismatch')
     home = absolute_directory(os.environ.get('PIPEBRIDGE_JAVA_PATH', ''))
     require(absolute_directory(os.environ.get('JAVA_HOME', '')) == home,
@@ -155,7 +156,8 @@ def adapter_steps(resolution: ToolResolution | None, script_path: str) -> list[d
             'id': 'pipebridge_setup_java',
             'uses': 'actions/setup-java@' + SETUP_JAVA_PIN,
             'with': {
-                'java-version': requested.version + '.0.LTS',
+                'java-version': (requested.version + '.0.LTS'
+                                 if requested.version.startswith('21.') else requested.version),
                 'distribution': requested.distribution,
                 'java-package': requested.package,
                 'architecture': requested.architecture,

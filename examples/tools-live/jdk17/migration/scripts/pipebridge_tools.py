@@ -51,7 +51,8 @@ def verify_jdk():
             'invalid exact JDK request')
     # The pinned Temurin catalog appends .0.LTS to the exact build.
     # Accept only the canonical request or that literal representation.
-    require(os.environ.get('PIPEBRIDGE_JAVA_VERSION') in (expected, expected + '.0.LTS'),
+    catalog = expected + '.0.LTS' if expected.startswith('21.') else expected
+    require(os.environ.get('PIPEBRIDGE_JAVA_VERSION') in (expected, catalog),
             'setup-java version/build mismatch')
     home = absolute_directory(os.environ.get('PIPEBRIDGE_JAVA_PATH', ''))
     require(absolute_directory(os.environ.get('JAVA_HOME', '')) == home,

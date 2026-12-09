@@ -3,7 +3,7 @@
     "name": "pipebridge",
     "version": "0.7.0"
   },
-  "generated_at": "2026-12-08T23:28:24Z",
+  "generated_at": "2026-12-09T00:48:17Z",
   "source": {
     "path": "docs/tools-translation/fixtures/positive/pipeline-jdk.Jenkinsfile",
     "sha256": "1e6d301609b9ad03e39cfa6844d98e22a405bcd981cc0c3fad544fe885db03cc"

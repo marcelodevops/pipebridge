@@ -364,7 +364,7 @@ verifier steps. Paths travel through quoted environment transport; GitHub
 expression syntax in an output directory is escaped before YAML emission.
 
 The disabled adapter requests the pinned Temurin catalog spelling (canonical
-patch/build followed by literal `.0.LTS`). The verifier accepts only the exact
+patch/build followed by literal `.0.LTS` for JDK 21, canonical version for JDK 17). The verifier accepts only the exact
 canonical request or that exact catalog spelling, not another build or suffix.
 It canonicalizes setup path/JAVA_HOME and requires PATH's actual `java` and `javac`
 to resolve inside that same JDK. Java properties must identify exact

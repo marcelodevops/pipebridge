@@ -2,7 +2,7 @@
 
 - **Source:** `docs/tools-translation/fixtures/positive/pipeline-jdk.Jenkinsfile` (sha256 `1e6d301609b9ad03e39cfa6844d98e22a405bcd981cc0c3fad544fe885db03cc`)
 - **Tool:** pipebridge 0.7.0
-- **Generated:** 2026-12-08T23:28:24Z
+- **Generated:** 2026-12-09T00:48:17Z
 - **Result:** converted **with 1 blocker(s)** — the generated job is DISABLED (`if: false`)
 - **Exit code:** 2
 
