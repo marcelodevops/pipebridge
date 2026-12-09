@@ -29,7 +29,7 @@ def tools_section(analysis) -> dict | None:
         "action": dict(_ACTION),
         "static_eligible": resolution.static_eligible,
         "runtime_verification": "not_performed",
-        "conversion_enabled": False,
+        "conversion_enabled": analysis.tools_enabled,
         "issues": [asdict(issue) for issue in resolution.issues],
         "collisions": [asdict(collision) for collision in resolution.collisions],
         "unused_mappings": [asdict(mapping) for mapping in resolution.unused_mappings],
@@ -65,10 +65,15 @@ def markdown_tools(tools: dict) -> list[str]:
     """Render all retained evidence as escaped field/value tables."""
     lines = [
         '## Tools', '',
-        'Static mapping only. Runtime verification: not_performed. Conversion remains disabled.', '',
-        '**Next action:** Review declaration and section issues, supply exact mappings, '
-        'resolve collisions and acknowledge runner/Maven effects. Static eligibility '
-        'does not enable tools conversion in this slice.', '',
+        ('Explicit bounded tools opt-in. Runtime verification: not_performed. '
+         'Review the generated workflow and commit its verifier before execution.'
+         if tools['conversion_enabled'] else
+         'Static mapping only. Runtime verification: not_performed. Conversion remains disabled.'), '',
+        ('**Next action:** Review the requested JDK and run the workflow on the acknowledged runner.'
+         if tools['conversion_enabled'] else
+         '**Next action:** Review declaration and section issues, supply exact mappings, '
+         'resolve collisions and acknowledge runner/Maven effects. Static eligibility '
+         'does not enable tools conversion in this slice.'), '',
     ]
 
     def rows(value, path=''):

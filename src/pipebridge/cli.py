@@ -197,8 +197,10 @@ def _add_workspace_contract_arg(parser: argparse.ArgumentParser) -> None:
 
 def _add_tool_map_arg(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
-        "--tool-map", help="Strict local JSON tool map for static review only; tools jobs remain disabled."
+        "--tool-map", help="Strict local JSON tool map; tools jobs remain disabled unless explicitly enabled."
     )
+    parser.add_argument("--enable-tools", action="store_true",
+                        help="Opt in to bounded mapped JDK output; unsupported configurations remain blocked.")
 
 
 def _load_tool_map(args):
@@ -283,6 +285,7 @@ def _cmd_analyze(args) -> int:
         source_path=str(path),
         workspace_contract=workspace_contract,
         tool_map=tool_map,
+        enable_tools=bool(args.enable_tools),
     )
     report = build_report(analysis, source_path=str(path), validation=None)
     if args.format == "json":
@@ -441,6 +444,7 @@ def _cmd_convert(args) -> int:
         source_path=str(path),
         workspace_contract=workspace_contract,
         tool_map=tool_map,
+        enable_tools=bool(args.enable_tools),
     )
     output_dir = Path(args.output)
     if output_dir.exists() and not output_dir.is_dir():
