@@ -445,3 +445,20 @@ def test_python_map_cannot_bypass_installation_name_bounds(tmp_path,alias):
     # A single-quoted expression-looking name is literal source data, not Groovy.
     literal="'${{ secrets.NAME }}'" if alias.startswith('${{') else json.dumps(alias)
     assert not resolve(analyze(source(literal)),tool_map).static_eligible
+
+
+@pytest.mark.parametrize('name', [
+    'JAVA_TOOL_OPTIONS', 'jdk_java_options', '_JAVA_OPTIONS', 'CLASSPATH',
+    'BASH_ENV', 'ENV', 'PYTHONPATH', 'pythonhome', 'LD_PRELOAD',
+    'GNUPGHOME', 'NODE_OPTIONS', 'NODE_TLS_REJECT_UNAUTHORIZED',
+    'HTTPS_PROXY', 'SSL_CERT_FILE', 'GITHUB_WORKSPACE', 'PIPEBRIDGE_EXPECTED_JAVA',
+])
+@pytest.mark.parametrize('scope', ['pipeline', 'stage'])
+def test_adapter_interference_is_blocked_before_enablement(tmp_path, name, scope):
+    before = f"environment {{ {name} = 'literal' }}" if scope == 'pipeline' else ''
+    stages = (f"stage('Build') {{ environment {{ {name} = 'literal' }}; steps {{ echo 'b' }} }}"
+              if scope == 'stage' else "stage('Build') { steps { echo 'b' } }")
+    result = resolve(analyze(source(before=before, stages=stages)), mapped(tmp_path))
+    assert not result.static_eligible
+    assert 'reserved_environment_name' in reasons(result)
+    assert any(c.name == name for c in result.collisions)
