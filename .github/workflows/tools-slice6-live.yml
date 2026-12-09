@@ -1,0 +1,130 @@
+# Generated from actual opt-in CLI output; only job names and trigger differ.
+name: Tools Slice 6 - generated opt-in runtime
+'on':
+  workflow_dispatch: {}
+  push:
+    branches:
+    - feat/tools-slice-6-opt-in
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  jdk21-postlude:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Verify tool runner contract
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/jdk21-postlude/scripts/pipebridge_tools.py
+    - name: Set up Temurin JDK (v6.0.0)
+      id: pipebridge_setup_java
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 21.0.5+11.0.LTS
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'true'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Verify selected Temurin JDK
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/jdk21-postlude/scripts/pipebridge_tools.py
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipebridge_setup_java.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipebridge_setup_java.outputs.version }}
+        PIPEBRIDGE_EXPECTED_JAVA: 21.0.5+11
+    - name: Build
+      run: bash --noprofile --norc -eo pipefail 'examples/tools-opt-in/jdk21-postlude/scripts/_jenkinsfile/checkJava-1.sh'
+    - name: Test
+      run: javac -version
+  jdk17:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Verify tool runner contract
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/jdk17/scripts/pipebridge_tools.py
+    - name: Set up Temurin JDK (v6.0.0)
+      id: pipebridge_setup_java
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 17.0.13+11
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'true'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Verify selected Temurin JDK
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/jdk17/scripts/pipebridge_tools.py
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipebridge_setup_java.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipebridge_setup_java.outputs.version }}
+        PIPEBRIDGE_EXPECTED_JAVA: 17.0.13+11
+    - name: Build
+      run: java -version
+    - name: Test
+      run: javac -version
+  unavailable:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Verify tool runner contract
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/unavailable/scripts/pipebridge_tools.py
+    - name: Set up Temurin JDK (v6.0.0)
+      id: pipebridge_setup_java
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 21.0.999+999.0.LTS
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'true'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Verify selected Temurin JDK
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/unavailable/scripts/pipebridge_tools.py
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipebridge_setup_java.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipebridge_setup_java.outputs.version }}
+        PIPEBRIDGE_EXPECTED_JAVA: 21.0.999+999
+    - name: Build
+      run: java -version
+    - name: Test
+      run: javac -version

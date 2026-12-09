@@ -1,17 +1,17 @@
 # Bounded Declarative tools translation
 
-Status: **translation remains planned and blocked**. `tools` remains `PB-TOOLS`.
+Status: **bounded opt-in implementation**. Unsupported tools remain `PB-TOOLS`.
 Slice 1 implements only the standalone [local tool-map loader](../src/pipebridge/toolmap.py)
 and [no-tools compatibility baselines](../tests/baselines/tools-slice1/README.md).
 Slice 2 adds bounded tools-section parsing and persistent **internal, blocked**
 source inventory. Slice 3 adds the standalone [static resolver](../src/pipebridge/toolresolver.py)
 for exact mapping and conservative M1 eligibility checks. Slice 4 adds local CLI/map
 integration, tools-only reports, retained collision evidence, and a pinned disabled
-adapter with fixed verifiers. **Every tools conversion still exits 2 and every job
+adapter with fixed verifiers. **Without explicit opt-in, tools conversion exits 2 and every job
 has literal `if: false`.** Slice 5 completed bounded hosted-runtime probes in
 [PR #74](https://github.com/marcelodevops/pipebridge/pull/74). See the
 [enablement review](tools-enablement-review.md) for verified evidence and remaining
-product-enablement gates. No product tools enablement has occurred.
+product-enablement gates. The opt-in candidate preserves the disabled default and limits enablement to the reviewed scope.
 Reviewed 2026-12-07 against `origin/main` at
 `a938daec5a6e41ab5e23ce3fd5ce15bfc0934a32` (v0.7.0 source).
 This design specializes the [remaining blocker roadmap](remaining-blocker-roadmap.md#4-tools-resolve-installation-intent-explicitly).

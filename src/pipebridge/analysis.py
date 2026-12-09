@@ -89,6 +89,7 @@ class AnalysisResult:
         tool_inventory: ToolInventory | None = None,
     ) -> None:
         self.tool_resolution = None
+        self.tools_enabled = False
         self.findings = findings
         self.pipeline = pipeline
         self.source_sha256 = source_sha256
@@ -134,6 +135,7 @@ def analyze_source(
     source_path: str | Path | None = None,
     workspace_contract: WorkspaceContract | None = None,
     tool_map: ToolMap | None = None,
+    enable_tools: bool = False,
 ) -> AnalysisResult:
     """Parse and analyze a Jenkinsfile, producing ordered findings.
 
@@ -178,8 +180,26 @@ def analyze_source(
     if result.tool_inventory.sections or result.tool_inventory.entries:
         from .toolresolver import resolve_tools
 
-        # Mapping never changes source inventory or clears existing blockers.
+        # Static mapping never changes source inventory.
         result.tool_resolution = resolve_tools(result, tool_map)
+        # Only clear the single pipeline tools finding after explicit opt-in,
+        # complete static eligibility, and an otherwise runnable legacy job.
+        # The original source blocker remains in the resolution provenance.
+        blockers = [f for f in result.findings if f.is_blocker]
+        section = result.tool_inventory.sections[0] if len(result.tool_inventory.sections) == 1 else None
+        if (enable_tools is True and result.tool_resolution.static_eligible
+                and section is not None and len(blockers) == 1
+                and blockers[0].code == PB_TOOLS
+                and blockers[0].construct == "tools section"
+                and (blockers[0].line, blockers[0].col) == (section.span.line, section.span.col)
+                and pipeline is not None and not pipeline.blocked
+                and all(not stage.blocked for stage in pipeline.stages)
+                and models_implicit_checkout(pipeline)
+                and not result.library_emission_deferred
+                and all(not job.blocked for job in result.job_graph.jobs)):
+            result.findings = [f for f in result.findings if f is not blockers[0]]
+            result.tools_enabled = True
+            return result
         result.findings = [
             replace(f, message=(
                 "Tools execution remains blocked: adapter runtime validation/enablement "

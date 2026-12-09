@@ -94,19 +94,23 @@ interpreted as versions. Invalid explicit maps exit 1 before replacing outputs,
 even when the Jenkinsfile has no tools. Valid unused maps leave no-tools output
 unchanged. Map inputs are protected against output overwrite, including symlinks.
 
-**Every tools conversion remains blocked (`PB-TOOLS`), exits 2, and disables every
-job with literal `if: false`.** There is no acknowledgement or force option that
-enables execution. Only a statically eligible pipeline-level JDK on the existing
-hosted Linux x64 sequential path receives a reviewable pinned setup-java draft
-and `scripts/pipebridge_tools.py`. Unsupported or incompletely analyzed candidates
-receive no adapter substitute. Commit emitted scripts alongside the workflow;
-script output must be relative and contained under the working directory.
+By default tools conversion remains blocked (`PB-TOOLS`), exits 2 and disables
+every job with literal `if: false`. Explicit `--enable-tools` opts in only to
+the reviewed single pipeline-level exact Temurin JDK 17/21 mapping on a hosted
+Linux x64 sequential job with no other blockers:
+
+```sh
+pipebridge convert Jenkinsfile --tool-map tools.json --enable-tools --output migration
+```
+
+Unsupported or incompletely analyzed candidates remain disabled. Commit emitted
+scripts alongside the workflow; script output must be relative and contained
+under the working directory. Review the generated output before running it.
 
 Tools reports distinguish exact mapping, operator acknowledgements and requested
 runtime targets from runtime verification (not performed). They disclose generated
-Maven toolchain writes and isolated settings creation. Strict download verification,
-actual setup-java side effects, tools/when integration, disposable runtime evidence
-and explicit enablement review remain gates. No JDK is downloaded, installed or
+Maven toolchain writes and isolated settings creation. The pinned action and runtime verifier fail before consumers if installation or
+verification fails; tools/when integration remains unsupported. No JDK is downloaded, installed or
 probed during analysis/conversion. See the [tools design](docs/tools-translation-design.md).
 
 ### `pipebridge --version`
@@ -150,7 +154,7 @@ Malformed input and valid-but-unsupported input are deliberately distinguished: 
 | `credentials()`, other `withCredentials` forms, nested bindings, dynamic IDs | ❌ Blocked | `PB-CRED` — not migrated; unsupported bodies stay opaque |
 | Declarative `matrix { axes { ... } excludes { ... } stages { ... } }` | ⚠️ With `--workspace-contract` | Lowered to one `strategy.matrix` job with explicit `strategy.fail-fast` (`false` by default or `true` when `failFast true`), omitted `max-parallel`, quoted string axis names/values, expanded partial/multi-value `exclude:` entries, `4096` raw / `1–256` surviving caps (`PB-MATRIX-LIMIT`), runner selection independent of axis names/values, per-cell `strategy.job-index` temp roots, upstream non-matrix artifact fan-out, same-cell local `stash`/`unstash`, and expanded `matrix_cells` / `cell_count` reporting. Dynamic axes, `notValues`, inner `agent`, nested `parallel`/`matrix`, non-string credential bindings, axis/env/credential collisions, and matrix-produced cross-job stash consumers remain blocked (`PB-MATRIX`, `PB-AGENT`, `PB-CRED`, `PB-STASH-AMBIGUOUS`). See [`docs/matrix-implementation-plan.md`](docs/matrix-implementation-plan.md) and live validation results in [`docs/matrix-live-validation-results.md`](docs/matrix-live-validation-results.md) |
 | `failFast true` on `parallel` / `options { parallelsAlwaysFailFast() }` | ❌ Blocked | `PB-PARALLEL-FAILFAST` (`failFast true` is supported on `matrix` stages, not `parallel` stages) |
-| `tools` | ❌ Blocked | `PB-TOOLS`; [bounded tool-map design](docs/tools-translation-design.md); static CLI review and disabled adapter drafts only; execution remains blocked |
+| `tools` | ⚠️ Opt-in | Bounded pipeline-level Temurin JDK only with explicit map and enablement; all other configurations retain `PB-TOOLS` |
 | `when` | ⚠️ Bounded subset | Supports literal `environment name: '…', value: '…'` and recursive `allOf` / `anyOf` / `not` (plus implicit top-level conjunction, depth ≤ 20) on sequential stages, `parallel` branch stages, and `matrix` inner stages. Emits `scripts/pipebridge_when.py`, evaluates once per stage/cell (case-insensitive env-name lookup, case-sensitive value equality, unset matches `''`, conflicting case-variant keys fail closed), gates all owned steps via `steps.<id>.outputs.run == 'true'`, excludes the stage’s own environment from evaluation (applied only to body steps), never passes `withCredentials` secrets to the evaluator, and leaves implicit checkout and `always()` cleanup ungated. `branch`, `tag`, `changeRequest`, `expression`, `equals`, `beforeAgent`/`beforeInput`/`beforeOptions`, enclosing `parallel`/`matrix` `when` (`PB-WHEN`), and cross-stage/cross-job consumers of conditional `stash` producers (`PB-STASH-CONDITIONAL`) remain blocked; see [`docs/when-translation-design.md`](docs/when-translation-design.md) |
 | `parameters`, `triggers`, `input`, `post`, `options` | ❌ Blocked | `PB-PARAM`, `PB-TRIGGER`, `PB-INPUT`, `PB-POST`, `PB-SYNTAX` |
 | Unknown or arbitrary Groovy syntax | ❌ Blocked | `PB-SYNTAX` |
