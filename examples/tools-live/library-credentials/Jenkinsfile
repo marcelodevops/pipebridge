@@ -1,0 +1,22 @@
+@Library('tools-live-lib') _
+pipeline {
+    agent any
+    tools {
+        jdk 'Corporate Java'
+    }
+    stages {
+        stage('Build') {
+            steps {
+                checkJava()
+                withCredentials([string(credentialsId: 'demo-token', variable: 'PB_SYNTHETIC_TOKEN')]) {
+                    sh 'test -n "$PB_SYNTHETIC_TOKEN" && java -version'
+                }
+            }
+        }
+        stage('Test') {
+            steps {
+                sh 'test -z "${PB_SYNTHETIC_TOKEN+x}" && javac -version'
+            }
+        }
+    }
+}

@@ -84,7 +84,8 @@ two need more evidence. M1 blocks them instead of pretending cleanup is scope.
 - At the candidate immutable setup-java revision, authentication settings and
   Maven toolchains are configured even for JDK installation. `overwrite-settings:
   false` preserves an existing settings file but still creates a missing one;
-  `settings-path` redirects settings, not toolchains. `show-download-progress:
+  `settings-path` redirects both settings and toolchains at the pinned revision,
+  as verified on hosted runners in live run 48187226358. `show-download-progress:
   true` avoids the default Maven progress suppression; `problem-matcher: false`
   avoids added matcher annotations. These are observable extra effects, not
   Jenkins equivalence. [A1, A3, A4]
@@ -363,14 +364,16 @@ setup nor a plausible replacement. No credential binding is attached to setup or
 verifier steps. Paths travel through quoted environment transport; GitHub
 expression syntax in an output directory is escaped before YAML emission.
 
-The verifier compares setup-java's version output verbatim to the exact request.
+The disabled adapter requests the pinned Temurin catalog spelling (canonical
+patch/build followed by literal `.0.LTS` for JDK 21, canonical version for JDK 17). The verifier accepts only the exact
+canonical request or that exact catalog spelling, not another build or suffix.
 It canonicalizes setup path/JAVA_HOME and requires PATH's actual `java` and `javac`
 to resolve inside that same JDK. Java properties must identify exact
 `java.runtime.version`, `java.vendor = Eclipse Adoptium`, `os.arch = amd64` and
 matching `java.home`. `javac -version` and release `JAVA_VERSION` must match the
-patch; release `JAVA_RUNTIME_VERSION` must retain the exact build. The sole
-version normalization removes one exact trailing `-LTS` from runtime metadata;
-it does not normalize action output, aliases, whitespace or other suffixes.
+patch; release `JAVA_RUNTIME_VERSION` must retain the exact build. Runtime metadata normalization removes one exact trailing `-LTS`;
+action-output acceptance is limited to the two exact representations above,
+never aliases, whitespace or other suffixes.
 Missing metadata or executable/process failure fails closed before consumers.
 Fake JDK tests establish verifier behavior only, not real upstream/release behavior.
 
@@ -397,8 +400,9 @@ validated entry, never the installation name. Fixed settings:
   custom repository, credentials, Maven server input, or custom token injection.
 - `overwrite-settings: false`, `settings-path` a code-owned unique runner-temp
   directory; `show-download-progress: true`, `problem-matcher: false`.
-- Toolchain generation in the runner's Maven home remains disclosed and
-  explicitly accepted by the map. It is **not** prevented by settings-path.
+- Toolchain generation remains disclosed and explicitly accepted by the map.
+  Live hosted-runner evidence confirms both files are created under settings-path,
+  leaving the default Maven home files unchanged.
   Fresh hosted jobs only in M1; no persistent self-hosted home mutation allowed.
 
 Signature/checksum failure must fail before consumers. Inspected base-installer

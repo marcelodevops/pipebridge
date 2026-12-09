@@ -36,7 +36,7 @@ def test_draft_steps_contract(resolution):
     assert after['run'].endswith('" jdk')
     assert setup['uses'] == 'actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c'
     assert setup['with'] == {
-        'java-version': '21.0.5+11', 'distribution': 'temurin', 'java-package': 'jdk',
+        'java-version': '21.0.5+11.0.LTS', 'distribution': 'temurin', 'java-package': 'jdk',
         'architecture': 'x64', 'check-latest': 'false', 'set-default': 'true',
         'force-download': 'true', 'verify-signature': 'true', 'cache-jdk': 'false',
         'overwrite-settings': 'false',
@@ -90,7 +90,7 @@ def run(verifier, mode='jdk'):
     return subprocess.run([sys.executable, str(script), mode], env=env, capture_output=True, text=True)
 
 
-@pytest.mark.parametrize('runtime,action', [('21.0.5+11', '21.0.5+11'), ('21.0.5+11-LTS', '21.0.5+11')])
+@pytest.mark.parametrize('runtime,action', [('21.0.5+11', '21.0.5+11'), ('21.0.5+11-LTS', '21.0.5+11'), ('21.0.5+11-LTS', '21.0.5+11.0.LTS')])
 def test_fake_jdk_success(verifier, runtime, action):
     _, home, env = verifier
     env['PIPEBRIDGE_JAVA_VERSION'] = action
@@ -110,7 +110,7 @@ def test_fake_jdk_mismatch_fails(verifier, change):
     assert run(verifier).returncode != 0
 
 
-@pytest.mark.parametrize('key,value', [('PIPEBRIDGE_JAVA_VERSION', '21'), ('PIPEBRIDGE_JAVA_VERSION', '21.0.5+12'), ('PIPEBRIDGE_JAVA_PATH', 'relative'), ('JAVA_HOME', '/missing')])
+@pytest.mark.parametrize('key,value', [('PIPEBRIDGE_JAVA_VERSION', '21'), ('PIPEBRIDGE_JAVA_VERSION', '21.0.5+12'), ('PIPEBRIDGE_JAVA_VERSION', '21.0.5+12.0.LTS'), ('PIPEBRIDGE_JAVA_VERSION', '21.0.5+11.1.LTS'), ('PIPEBRIDGE_JAVA_VERSION', '21.0.5+11.0.LTS.extra'), ('PIPEBRIDGE_JAVA_VERSION', '21.0.5+11.0.lts'), ('PIPEBRIDGE_JAVA_VERSION', '21.0.5+11.0.LTS '), ('PIPEBRIDGE_JAVA_PATH', 'relative'), ('JAVA_HOME', '/missing')])
 def test_output_and_home_mismatch(verifier, key, value):
     fake_jdk(verifier[1])
     verifier[2][key] = value
@@ -218,3 +218,22 @@ def test_release_requires_runtime_build(verifier):
     fake_jdk(verifier[1])
     (verifier[1] / 'release').write_text('JAVA_VERSION="21.0.5"\n')
     assert run(verifier).returncode != 0
+
+
+def test_jdk17_catalog_contract(tmp_path):
+    path = tmp_path / 'map.json'
+    path.write_text(Path('docs/tools-translation/maps/jdk.json').read_text().replace('21.0.5+11', '17.0.13+11'))
+    analysis = analyze_source("pipeline { agent any; tools { jdk 'Corporate Java' }; stages { stage('Build') { steps { echo 'ok' } } } }")
+    result = resolve_tools(analysis, load_tool_map(path))
+    assert result.static_eligible
+    steps = adapter().adapter_steps(result, 'scripts/pipebridge_tools.py')
+    assert steps[1]['with']['java-version'] == '17.0.13+11'
+    assert steps[2]['env']['PIPEBRIDGE_EXPECTED_JAVA'] == '17.0.13+11'
+
+
+@pytest.mark.parametrize('action,ok', [('17.0.13+11', True), ('17.0.13+12', False), ('17.0.13+11.0.LTS', False)])
+def test_jdk17_exact_action_output(verifier, action, ok):
+    _, home, env = verifier
+    env.update(PIPEBRIDGE_EXPECTED_JAVA='17.0.13+11', PIPEBRIDGE_JAVA_VERSION=action)
+    fake_jdk(home, runtime='17.0.13+11', javac='17.0.13', release='17.0.13', release_runtime='17.0.13+11')
+    assert (run(verifier).returncode == 0) is ok
