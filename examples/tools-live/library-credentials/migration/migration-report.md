@@ -149,7 +149,7 @@ Static mapping only. Runtime verification: not_performed. Conversion remains dis
 | Field | Value |
 | --- | --- |
 | side&#95;effects.maven&#95;settings | Isolated runner-temp settings; overwrite-settings false preserves existing settings but creates a missing file. |
-| side&#95;effects.maven&#95;toolchain | Generated Maven toolchain writes to the runner Maven home; settings-path does not isolate toolchains. |
+| side&#95;effects.maven&#95;toolchain | At the reviewed action pin, toolchains.xml is generated under the isolated runner-temp settings-path; default Maven files were unchanged in hosted probes. |
 | side&#95;effects.acknowledgement | Each requested maven&#95;configuration acknowledges these effects; runner&#95;contract.acknowledged is an operator assertion, not runtime verification. |
 | side&#95;effects.availability | Runner, archive digest, vendor availability and installed version remain runtime unverified; the action pin establishes action identity only. |
 

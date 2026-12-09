@@ -271,7 +271,7 @@
     ],
     "side_effects": {
       "maven_settings": "Isolated runner-temp settings; overwrite-settings false preserves existing settings but creates a missing file.",
-      "maven_toolchain": "Generated Maven toolchain writes to the runner Maven home; settings-path does not isolate toolchains.",
+      "maven_toolchain": "At the reviewed action pin, toolchains.xml is generated under the isolated runner-temp settings-path; default Maven files were unchanged in hosted probes.",
       "acknowledgement": "Each requested maven_configuration acknowledges these effects; runner_contract.acknowledged is an operator assertion, not runtime verification.",
       "availability": "Runner, archive digest, vendor availability and installed version remain runtime unverified; the action pin establishes action identity only."
     }

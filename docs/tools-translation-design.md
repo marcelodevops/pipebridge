@@ -8,8 +8,10 @@ source inventory. Slice 3 adds the standalone [static resolver](../src/pipebridg
 for exact mapping and conservative M1 eligibility checks. Slice 4 adds local CLI/map
 integration, tools-only reports, retained collision evidence, and a pinned disabled
 adapter with fixed verifiers. **Every tools conversion still exits 2 and every job
-has literal `if: false`.** No tool enablement or real JDK runtime verification has
-been performed. Later runtime gates below remain proposed and unverified.
+has literal `if: false`.** Slice 5 completed bounded hosted-runtime probes in
+[PR #74](https://github.com/marcelodevops/pipebridge/pull/74). See the
+[enablement review](tools-enablement-review.md) for verified evidence and remaining
+product-enablement gates. No product tools enablement has occurred.
 Reviewed 2026-12-07 against `origin/main` at
 `a938daec5a6e41ab5e23ce3fd5ce15bfc0934a32` (v0.7.0 source).
 This design specializes the [remaining blocker roadmap](remaining-blocker-roadmap.md#4-tools-resolve-installation-intent-explicitly).

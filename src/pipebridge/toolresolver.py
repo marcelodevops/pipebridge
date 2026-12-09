@@ -22,6 +22,12 @@ ToolStatus = Literal[
 _RESERVED = frozenset({
     "path", "java_home", "home", "maven_args", "m2_home", "maven_home",
     "runner_temp", "runner_tool_cache",
+    "java_tool_options", "jdk_java_options", "_java_options", "classpath",
+    "bash_env", "env", "gpg_home", "gnupghome", "node_options", "node_path",
+    "github_workspace", "github_env", "github_path", "github_output",
+    "ssl_cert_file", "ssl_cert_dir", "node_extra_ca_certs",
+    "node_tls_reject_unauthorized", "curl_ca_bundle", "requests_ca_bundle",
+    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
 })
 
 
@@ -109,7 +115,9 @@ def _stage_owners(pipeline: Pipeline | None) -> list[tuple[Stage, tuple[ToolOwne
 
 def _reserved(name: str) -> bool:
     folded = name.casefold()
-    return folded in _RESERVED or folded.startswith("java_home_")
+    return folded in _RESERVED or folded.startswith(
+        ("java_home_", "python", "ld_", "dyld_", "pipebridge_")
+    )
 
 
 def _collisions(analysis: AnalysisResult, stages) -> tuple[ToolEnvironmentCollision, ...]:
