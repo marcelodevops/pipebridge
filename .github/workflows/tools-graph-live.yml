@@ -1,0 +1,265 @@
+# Actual opt-in generated job structures, with a separate expected-red matrix.
+name: Tools graph inheritance runtime
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  prepare:
+    name: Prepare
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Verify tool runner contract
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-graph-live/migration/scripts/pipebridge_tools.py
+    - name: Set up Temurin JDK (v6.0.0)
+      id: pipebridge_setup_java
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 21.0.5+11.0.LTS
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'true'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Verify selected Temurin JDK
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-graph-live/migration/scripts/pipebridge_tools.py
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipebridge_setup_java.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipebridge_setup_java.outputs.version }}
+        PIPEBRIDGE_EXPECTED_JAVA: 21.0.5+11
+    - name: Prepare
+      run: java -version; printf "first" > pb-graph-local-marker
+  fanout-a:
+    name: Fanout / A
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Verify tool runner contract
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-graph-live/migration/scripts/pipebridge_tools.py
+    - name: Set up Temurin JDK (v6.0.0)
+      id: pipebridge_setup_java
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 21.0.5+11.0.LTS
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'true'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Verify selected Temurin JDK
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-graph-live/migration/scripts/pipebridge_tools.py
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipebridge_setup_java.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipebridge_setup_java.outputs.version }}
+        PIPEBRIDGE_EXPECTED_JAVA: 21.0.5+11
+    - name: A
+      run: test ! -e pb-graph-local-marker && java -version && javac -version
+  fanout-b:
+    name: Fanout / B
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Verify tool runner contract
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-graph-live/migration/scripts/pipebridge_tools.py
+    - name: Set up Temurin JDK (v6.0.0)
+      id: pipebridge_setup_java
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 21.0.5+11.0.LTS
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'true'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Verify selected Temurin JDK
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-graph-live/migration/scripts/pipebridge_tools.py
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipebridge_setup_java.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipebridge_setup_java.outputs.version }}
+        PIPEBRIDGE_EXPECTED_JAVA: 21.0.5+11
+    - name: B
+      run: test ! -e pb-graph-local-marker && java -version && javac -version
+  cells:
+    name: Cells
+    needs:
+    - fanout-a
+    - fanout-b
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        TARGET:
+        - a
+        - b
+    env:
+      TARGET: ${{ matrix.TARGET }}
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Verify tool runner contract
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-graph-live/migration/scripts/pipebridge_tools.py
+    - name: Set up Temurin JDK (v6.0.0)
+      id: pipebridge_setup_java
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 21.0.5+11.0.LTS
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'true'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Verify selected Temurin JDK
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-graph-live/migration/scripts/pipebridge_tools.py
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipebridge_setup_java.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipebridge_setup_java.outputs.version }}
+        PIPEBRIDGE_EXPECTED_JAVA: 21.0.5+11
+    - name: Build
+      run: test ! -e pb-graph-local-marker && test -n "$TARGET" && java -version && printf "%s" "$TARGET" > pb-graph-local-marker
+    - name: Test
+      run: test "$(cat pb-graph-local-marker)" = "$TARGET" && javac -version
+  finish:
+    name: Finish
+    needs: cells
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Verify tool runner contract
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-graph-live/migration/scripts/pipebridge_tools.py
+    - name: Set up Temurin JDK (v6.0.0)
+      id: pipebridge_setup_java
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 21.0.5+11.0.LTS
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'true'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Verify selected Temurin JDK
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-graph-live/migration/scripts/pipebridge_tools.py
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipebridge_setup_java.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipebridge_setup_java.outputs.version }}
+        PIPEBRIDGE_EXPECTED_JAVA: 21.0.5+11
+    - name: Finish
+      run: test ! -e pb-graph-local-marker && java -version && javac -version
+  unavailable-cells:
+    name: Cells
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        TARGET:
+        - a
+        - b
+    env:
+      TARGET: ${{ matrix.TARGET }}
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Verify tool runner contract
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-graph-live/unavailable/migration/scripts/pipebridge_tools.py
+    - name: Set up Temurin JDK (v6.0.0)
+      id: pipebridge_setup_java
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 21.0.999+999.0.LTS
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'true'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Verify selected Temurin JDK
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-graph-live/unavailable/migration/scripts/pipebridge_tools.py
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipebridge_setup_java.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipebridge_setup_java.outputs.version }}
+        PIPEBRIDGE_EXPECTED_JAVA: 21.0.999+999
+    - name: Build
+      run: java -version
+'on':
+  workflow_dispatch: {}
+  push:
+    branches:
+    - feat/tools-graph-inheritance

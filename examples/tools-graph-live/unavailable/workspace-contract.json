@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "isolated_jobs_acknowledged": true,
+  "jobs": {
+    "cells": {
+      "produces_stashes": [],
+      "consumes_stashes": []
+    }
+  }
+}

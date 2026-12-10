@@ -97,11 +97,17 @@ unchanged. Map inputs are protected against output overwrite, including symlinks
 By default tools conversion remains blocked (`PB-TOOLS`), exits 2 and disables
 every job with literal `if: false`. Explicit `--enable-tools` opts in only to
 the reviewed single pipeline-level exact Temurin JDK 17/21 mapping on a hosted
-Linux x64 sequential job with no other blockers:
+Linux x64 job with no other blockers:
 
 ```sh
 pipebridge convert Jenkinsfile --tool-map tools.json --enable-tools --output migration
 ```
+
+Pipeline-level JDK inheritance also supports parallel and matrix jobs when the
+existing exact workspace-isolation contract is supplied. Setup and strict
+verification are repeated in each participating job and matrix cell; no runner
+filesystem is assumed to be shared. Stage-local tools and tools/when combinations
+remain blocked.
 
 Unsupported or incompletely analyzed candidates remain disabled. Commit emitted
 scripts alongside the workflow; script output must be relative and contained
@@ -154,7 +160,7 @@ Malformed input and valid-but-unsupported input are deliberately distinguished: 
 | `credentials()`, other `withCredentials` forms, nested bindings, dynamic IDs | ❌ Blocked | `PB-CRED` — not migrated; unsupported bodies stay opaque |
 | Declarative `matrix { axes { ... } excludes { ... } stages { ... } }` | ⚠️ With `--workspace-contract` | Lowered to one `strategy.matrix` job with explicit `strategy.fail-fast` (`false` by default or `true` when `failFast true`), omitted `max-parallel`, quoted string axis names/values, expanded partial/multi-value `exclude:` entries, `4096` raw / `1–256` surviving caps (`PB-MATRIX-LIMIT`), runner selection independent of axis names/values, per-cell `strategy.job-index` temp roots, upstream non-matrix artifact fan-out, same-cell local `stash`/`unstash`, and expanded `matrix_cells` / `cell_count` reporting. Dynamic axes, `notValues`, inner `agent`, nested `parallel`/`matrix`, non-string credential bindings, axis/env/credential collisions, and matrix-produced cross-job stash consumers remain blocked (`PB-MATRIX`, `PB-AGENT`, `PB-CRED`, `PB-STASH-AMBIGUOUS`). See [`docs/matrix-implementation-plan.md`](docs/matrix-implementation-plan.md) and live validation results in [`docs/matrix-live-validation-results.md`](docs/matrix-live-validation-results.md) |
 | `failFast true` on `parallel` / `options { parallelsAlwaysFailFast() }` | ❌ Blocked | `PB-PARALLEL-FAILFAST` (`failFast true` is supported on `matrix` stages, not `parallel` stages) |
-| `tools` | ⚠️ Opt-in | Bounded pipeline-level Temurin JDK only with explicit map and enablement; all other configurations retain `PB-TOOLS` |
+| `tools` | ⚠️ Opt-in | Bounded pipeline-level Temurin JDK with explicit map and enablement; parallel/matrix require a workspace contract; all other configurations retain `PB-TOOLS` |
 | `when` | ⚠️ Bounded subset | Supports literal `environment name: '…', value: '…'` and recursive `allOf` / `anyOf` / `not` (plus implicit top-level conjunction, depth ≤ 20) on sequential stages, `parallel` branch stages, and `matrix` inner stages. Emits `scripts/pipebridge_when.py`, evaluates once per stage/cell (case-insensitive env-name lookup, case-sensitive value equality, unset matches `''`, conflicting case-variant keys fail closed), gates all owned steps via `steps.<id>.outputs.run == 'true'`, excludes the stage’s own environment from evaluation (applied only to body steps), never passes `withCredentials` secrets to the evaluator, and leaves implicit checkout and `always()` cleanup ungated. `branch`, `tag`, `changeRequest`, `expression`, `equals`, `beforeAgent`/`beforeInput`/`beforeOptions`, enclosing `parallel`/`matrix` `when` (`PB-WHEN`), and cross-stage/cross-job consumers of conditional `stash` producers (`PB-STASH-CONDITIONAL`) remain blocked; see [`docs/when-translation-design.md`](docs/when-translation-design.md) |
 | `parameters`, `triggers`, `input`, `post`, `options` | ❌ Blocked | `PB-PARAM`, `PB-TRIGGER`, `PB-INPUT`, `PB-POST`, `PB-SYNTAX` |
 | Unknown or arbitrary Groovy syntax | ❌ Blocked | `PB-SYNTAX` |

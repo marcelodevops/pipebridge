@@ -30,6 +30,11 @@ def tools_section(analysis) -> dict | None:
         "static_eligible": resolution.static_eligible,
         "runtime_verification": "not_performed",
         "conversion_enabled": analysis.tools_enabled,
+        **({"job_replication": [
+            {"job_id": job.id, "kind": job.kind,
+             "instances": len(job.matrix.cells) if job.matrix is not None else 1}
+            for job in analysis.job_graph.jobs
+        ]} if analysis.tools_enabled and not analysis.job_graph.is_legacy_sequential else {}),
         "issues": [asdict(issue) for issue in resolution.issues],
         "collisions": [asdict(collision) for collision in resolution.collisions],
         "unused_mappings": [asdict(mapping) for mapping in resolution.unused_mappings],

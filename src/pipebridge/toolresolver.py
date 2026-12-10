@@ -159,7 +159,7 @@ def _collisions(analysis: AnalysisResult, stages) -> tuple[ToolEnvironmentCollis
     )))
 
 
-def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None) -> ToolResolution:
+def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_graph: bool = False) -> ToolResolution:
     """Resolve exact identities against a validated ToolMap, without changing inputs.
 
     Tools-only static eligibility ignores unrelated source blockers, which are
@@ -209,7 +209,15 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None) -> ToolRes
                 or any(f.code in (PB_PARALLEL, PB_MATRIX, PB_MATRIX_LIMIT) for f in analysis.findings)
                 or not graph.is_legacy_sequential or len(graph.jobs) != 1
                 or any(j.kind != "sequential" or j.needs for j in graph.jobs)):
-            gate("unsupported_scope", "non_legacy_execution")
+            if (allow_graph is not True or pipeline is None or graph.is_legacy_sequential
+                    or analysis.workspace_contract_report.get("status") != "satisfied"
+                    or not graph.jobs or any(j.blocked or not j.stages
+                            or not any(stage.steps for stage in j.stages)
+                            or j.kind not in ("sequential", "parallel-branch", "matrix")
+                            or (j.kind == "matrix" and (j.matrix is None or not j.matrix.cells)) for j in graph.jobs)
+                    or any(f.code in (PB_PARALLEL, PB_MATRIX, PB_MATRIX_LIMIT)
+                           and f.is_blocker for f in analysis.findings)):
+                gate("unsupported_scope", "non_legacy_execution")
         if (pipeline is None or not pipeline.has_agent_any or pipeline.agent_label is not None
                 or any(s.agent_span is not None or s.agent_label is not None for s, _ in stages)
                 or any(f.code == PB_AGENT and f.is_blocker for f in analysis.findings)

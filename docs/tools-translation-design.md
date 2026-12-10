@@ -11,7 +11,7 @@ adapter with fixed verifiers. **Without explicit opt-in, tools conversion exits 
 has literal `if: false`.** Slice 5 completed bounded hosted-runtime probes in
 [PR #74](https://github.com/marcelodevops/pipebridge/pull/74). See the
 [enablement review](tools-enablement-review.md) for verified evidence and remaining
-product-enablement gates. The opt-in candidate preserves the disabled default and limits enablement to the reviewed scope.
+product-enablement gates. The opt-in candidate preserves the disabled default and limits enablement to the reviewed scope. The graph inheritance extension repeats the pipeline JDK setup in every hosted job and matrix cell only with an explicit satisfied workspace contract; stage-local declarations and tools/when remain blocked.
 Reviewed 2026-12-07 against `origin/main` at
 `a938daec5a6e41ab5e23ce3fd5ce15bfc0934a32` (v0.7.0 source).
 This design specializes the [remaining blocker roadmap](remaining-blocker-roadmap.md#4-tools-resolve-installation-intent-explicitly).
