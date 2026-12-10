@@ -1,0 +1,168 @@
+# Disposable research only: no production stage-tools enablement.
+name: Tools stage scope research
+'on':
+  workflow_dispatch: {}
+  push:
+    branches:
+    - ci/tools-stage-scope-review
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  stage-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - &id001
+      name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - &id002
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/jdk17/scripts/pipebridge_tools.py
+      name: Verify tool runner contract
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      shell: bash
+    - &id003
+      name: Snapshot inherited environment and workspace
+      run: 'python3 - <<''PY2''
+
+        import json, os, pathlib
+
+        names = [''JAVA_HOME'', ''PATH'', ''JAVA_HOME_21_X64'']
+
+        pathlib.Path(os.environ[''RUNNER_TEMP''], ''pb-stage-baseline.json'').write_text(json.dumps({k: os.environ.get(k) for k in names}))
+
+        pathlib.Path(''pb-stage-marker'').write_text(''workspace continuity'')
+
+        PY2'
+    - &id004
+      id: scoped_jdk
+      name: Install stage JDK without setting default
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        architecture: x64
+        cache-jdk: 'false'
+        check-latest: 'false'
+        distribution: temurin
+        force-download: 'true'
+        java-package: jdk
+        java-version: 21.0.5+11.0.LTS
+        overwrite-settings: 'false'
+        problem-matcher: 'false'
+        set-default: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-stage
+        show-download-progress: 'true'
+        verify-signature: 'true'
+    - &id005
+      name: Verify default unchanged and record auxiliary export
+      env:
+        SCOPED_HOME: ${{ steps.scoped_jdk.outputs.path }}
+      run: "python3 - <<'PY2'\nimport json, os, pathlib\nbase=json.loads(pathlib.Path(os.environ['RUNNER_TEMP'], 'pb-stage-baseline.json').read_text())\nfor key in ('JAVA_HOME','PATH'):\n    assert os.environ.get(key) == base[key], key\nassert os.environ.get('JAVA_HOME_21_X64') == os.environ['SCOPED_HOME']\nprint('Default JAVA_HOME/PATH unchanged; auxiliary JAVA_HOME_21_X64 exported:', os.environ.get('JAVA_HOME_21_X64') != base['JAVA_HOME_21_X64'])\nPY2"
+    - &id006
+      env:
+        PIPEBRIDGE_EXPECTED_JAVA: 21.0.5+11
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.scoped_jdk.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.scoped_jdk.outputs.version }}
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/jdk21-postlude/scripts/pipebridge_tools.py
+        JAVA_HOME: ${{ steps.scoped_jdk.outputs.path }}
+      name: Verify stage JDK with step-local activation
+      run: 'export PATH="$JAVA_HOME/bin:$PATH"
+
+        python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk'
+      shell: bash
+    - &id007
+      name: Scoped consumer
+      env:
+        JAVA_HOME: ${{ steps.scoped_jdk.outputs.path }}
+      run: 'export PATH="$JAVA_HOME/bin:$PATH"
+
+        test "$(cat pb-stage-marker)" = "workspace continuity"
+
+        java -version
+
+        javac -version
+
+        printf "stage" >> pb-stage-marker'
+    - &id008
+      name: Verify inherited environment and workspace after stage
+      run: "python3 - <<'PY2'\nimport json, os, pathlib\nbase=json.loads(pathlib.Path(os.environ['RUNNER_TEMP'], 'pb-stage-baseline.json').read_text())\nfor key in ('JAVA_HOME','PATH'):\n    assert os.environ.get(key) == base[key], key\nassert pathlib.Path('pb-stage-marker').read_text() == 'workspace continuitystage'\n# The auxiliary versioned variable may differ: record rather than hide the leak.\nprint('Auxiliary variable unchanged:', os.environ.get('JAVA_HOME_21_X64') == base['JAVA_HOME_21_X64'])\nPY2\njava -version\njavac -version"
+    - &id009
+      name: Prove child-process environment restoration
+      run: "python3 - <<'PY2'\nimport json, os, pathlib, subprocess\nbase=json.loads(pathlib.Path(os.environ['RUNNER_TEMP'], 'pb-stage-baseline.json').read_text())\nenv=dict(os.environ)\nfor k,v in base.items():\n    if v is None:\n        env.pop(k,None)\n    else:\n        env[k]=v\nsubprocess.run(['python3','-c','import os,json,sys; expected=json.loads(sys.argv[1]); assert all(os.environ.get(k)==v for k,v in expected.items())',json.dumps(base)],env=env,check=True)\nprint('Child process sees exact baseline variable presence and values.')\nPY2"
+  pipeline-override:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - *id001
+    - *id002
+    - &id011
+      id: pipeline_jdk
+      name: Set up Temurin JDK (v6.0.0)
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        architecture: x64
+        cache-jdk: 'false'
+        check-latest: 'false'
+        distribution: temurin
+        force-download: 'true'
+        java-package: jdk
+        java-version: 17.0.13+11
+        overwrite-settings: 'false'
+        problem-matcher: 'false'
+        set-default: 'true'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-pipeline
+        show-download-progress: 'true'
+        verify-signature: 'true'
+    - &id012
+      env: &id010
+        PIPEBRIDGE_EXPECTED_JAVA: 17.0.13+11
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipeline_jdk.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipeline_jdk.outputs.version }}
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/jdk17/scripts/pipebridge_tools.py
+      name: Verify selected Temurin JDK
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      shell: bash
+    - *id003
+    - *id004
+    - *id005
+    - *id006
+    - *id007
+    - *id008
+    - *id009
+    - env: *id010
+      name: Reverify inherited JDK 17
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      shell: bash
+  unavailable-override:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - *id001
+    - *id002
+    - *id011
+    - *id012
+    - *id003
+    - id: scoped_jdk
+      name: Install stage JDK without setting default
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        architecture: x64
+        cache-jdk: 'false'
+        check-latest: 'false'
+        distribution: temurin
+        force-download: 'true'
+        java-package: jdk
+        java-version: 21.0.999+999.0.LTS
+        overwrite-settings: 'false'
+        problem-matcher: 'false'
+        set-default: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-stage
+        show-download-progress: 'true'
+        verify-signature: 'true'
+    - *id006
+    - *id007
+    - *id008
