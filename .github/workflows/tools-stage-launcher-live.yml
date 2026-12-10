@@ -1,0 +1,243 @@
+# Disposable prototype; no production stage tools enablement.
+name: Stage launcher runtime prototype
+'on':
+  workflow_dispatch: {}
+  push:
+    branches:
+    - feat/tools-stage-launcher
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  stage-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/jdk17/scripts/pipebridge_tools.py
+      name: Verify tool runner contract
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      shell: bash
+    - name: Capture tool baseline
+      run: 'python3 experiments/tools-stage-scope/launcher.py snapshot
+
+        printf before > pb-launcher-marker'
+    - id: scoped_jdk
+      name: Install stage JDK without setting default
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        architecture: x64
+        cache-jdk: 'false'
+        check-latest: 'false'
+        distribution: temurin
+        force-download: 'true'
+        java-package: jdk
+        java-version: 21.0.5+11.0.LTS
+        overwrite-settings: 'false'
+        problem-matcher: 'false'
+        set-default: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-stage
+        show-download-progress: 'true'
+        verify-signature: 'true'
+    - name: Run selected scoped consumer
+      env:
+        PB_SCOPE_HOME: ${{ steps.scoped_jdk.outputs.path }}
+        PB_SCOPE_VERSION: ${{ steps.scoped_jdk.outputs.version }}
+        PB_SCOPE_EXPECTED: 21.0.5+11
+        PB_SYNTHETIC_TOKEN: not-a-secret
+      run: python3 experiments/tools-stage-scope/launcher.py selected -- experiments/tools-stage-scope/consumer.sh
+    - name: Run restored inherited consumer
+      run: python3 experiments/tools-stage-scope/launcher.py baseline -- experiments/tools-stage-scope/inherited.sh
+  pipeline-override:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/jdk17/scripts/pipebridge_tools.py
+      name: Verify tool runner contract
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      shell: bash
+    - id: pipeline_jdk
+      name: Set up Temurin JDK (v6.0.0)
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        architecture: x64
+        cache-jdk: 'false'
+        check-latest: 'false'
+        distribution: temurin
+        force-download: 'true'
+        java-package: jdk
+        java-version: 17.0.13+11
+        overwrite-settings: 'false'
+        problem-matcher: 'false'
+        set-default: 'true'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-pipeline
+        show-download-progress: 'true'
+        verify-signature: 'true'
+    - env:
+        PIPEBRIDGE_EXPECTED_JAVA: 17.0.13+11
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipeline_jdk.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipeline_jdk.outputs.version }}
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/jdk17/scripts/pipebridge_tools.py
+      name: Verify selected Temurin JDK
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      shell: bash
+    - name: Capture tool baseline
+      run: 'python3 experiments/tools-stage-scope/launcher.py snapshot
+
+        printf before > pb-launcher-marker'
+    - id: scoped_jdk
+      name: Install stage JDK without setting default
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        architecture: x64
+        cache-jdk: 'false'
+        check-latest: 'false'
+        distribution: temurin
+        force-download: 'true'
+        java-package: jdk
+        java-version: 21.0.5+11.0.LTS
+        overwrite-settings: 'false'
+        problem-matcher: 'false'
+        set-default: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-stage
+        show-download-progress: 'true'
+        verify-signature: 'true'
+    - name: Run selected scoped consumer
+      env:
+        PB_SCOPE_HOME: ${{ steps.scoped_jdk.outputs.path }}
+        PB_SCOPE_VERSION: ${{ steps.scoped_jdk.outputs.version }}
+        PB_SCOPE_EXPECTED: 21.0.5+11
+        PB_SYNTHETIC_TOKEN: not-a-secret
+      run: python3 experiments/tools-stage-scope/launcher.py selected -- experiments/tools-stage-scope/consumer.sh
+    - name: Run restored inherited consumer
+      run: python3 experiments/tools-stage-scope/launcher.py baseline -- experiments/tools-stage-scope/inherited.sh
+    - env:
+        PIPEBRIDGE_EXPECTED_JAVA: 17.0.13+11
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipeline_jdk.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipeline_jdk.outputs.version }}
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/jdk17/scripts/pipebridge_tools.py
+      name: Reverify inherited JDK 17
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      shell: bash
+  unavailable-override:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/jdk17/scripts/pipebridge_tools.py
+      name: Verify tool runner contract
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      shell: bash
+    - id: pipeline_jdk
+      name: Set up Temurin JDK (v6.0.0)
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        architecture: x64
+        cache-jdk: 'false'
+        check-latest: 'false'
+        distribution: temurin
+        force-download: 'true'
+        java-package: jdk
+        java-version: 17.0.13+11
+        overwrite-settings: 'false'
+        problem-matcher: 'false'
+        set-default: 'true'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-pipeline
+        show-download-progress: 'true'
+        verify-signature: 'true'
+    - env:
+        PIPEBRIDGE_EXPECTED_JAVA: 17.0.13+11
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipeline_jdk.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipeline_jdk.outputs.version }}
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/jdk17/scripts/pipebridge_tools.py
+      name: Verify selected Temurin JDK
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      shell: bash
+    - name: Capture tool baseline
+      run: 'python3 experiments/tools-stage-scope/launcher.py snapshot
+
+        printf before > pb-launcher-marker'
+    - id: scoped_jdk
+      name: Install stage JDK without setting default
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        architecture: x64
+        cache-jdk: 'false'
+        check-latest: 'false'
+        distribution: temurin
+        force-download: 'true'
+        java-package: jdk
+        java-version: 21.0.999+999.0.LTS
+        overwrite-settings: 'false'
+        problem-matcher: 'false'
+        set-default: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-stage
+        show-download-progress: 'true'
+        verify-signature: 'true'
+    - name: Run selected scoped consumer
+      env:
+        PB_SCOPE_HOME: ${{ steps.scoped_jdk.outputs.path }}
+        PB_SCOPE_VERSION: ${{ steps.scoped_jdk.outputs.version }}
+        PB_SCOPE_EXPECTED: 21.0.5+11
+        PB_SYNTHETIC_TOKEN: not-a-secret
+      run: python3 experiments/tools-stage-scope/launcher.py selected -- experiments/tools-stage-scope/consumer.sh
+    - name: Run restored inherited consumer
+      run: python3 experiments/tools-stage-scope/launcher.py baseline -- experiments/tools-stage-scope/inherited.sh
+  verifier-mismatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-opt-in/jdk17/scripts/pipebridge_tools.py
+      name: Verify tool runner contract
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      shell: bash
+    - name: Capture tool baseline
+      run: 'python3 experiments/tools-stage-scope/launcher.py snapshot
+
+        printf before > pb-launcher-marker'
+    - id: scoped_jdk
+      name: Install stage JDK without setting default
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        architecture: x64
+        cache-jdk: 'false'
+        check-latest: 'false'
+        distribution: temurin
+        force-download: 'true'
+        java-package: jdk
+        java-version: 21.0.5+11.0.LTS
+        overwrite-settings: 'false'
+        problem-matcher: 'false'
+        set-default: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-stage
+        show-download-progress: 'true'
+        verify-signature: 'true'
+    - name: Run selected scoped consumer
+      env:
+        PB_SCOPE_HOME: ${{ steps.scoped_jdk.outputs.path }}
+        PB_SCOPE_VERSION: ${{ steps.scoped_jdk.outputs.version }}
+        PB_SCOPE_EXPECTED: 21.0.6+11
+        PB_SYNTHETIC_TOKEN: not-a-secret
+      run: python3 experiments/tools-stage-scope/launcher.py selected -- experiments/tools-stage-scope/consumer.sh
+    - name: Run restored inherited consumer
+      run: python3 experiments/tools-stage-scope/launcher.py baseline -- experiments/tools-stage-scope/inherited.sh
