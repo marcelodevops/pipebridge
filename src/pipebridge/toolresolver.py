@@ -82,10 +82,12 @@ class ToolResolution:
     map_metadata: ToolMapMetadata | None
     source_sha256: str
     source_blockers: tuple[Finding, ...]
+    stage_scoped: bool = False
 
     @property
     def static_eligible(self) -> bool:
-        return len(self.entries) == 1 and not self.issues and self.entries[0].status == "mapped"
+        return (len(self.entries) in ((1, 2) if self.stage_scoped else (1,))
+                and not self.issues and all(entry.status == "mapped" for entry in self.entries))
 
     @property
     def conversion_enabled(self) -> Literal[False]:
@@ -116,7 +118,7 @@ def _stage_owners(pipeline: Pipeline | None) -> list[tuple[Stage, tuple[ToolOwne
 def _reserved(name: str) -> bool:
     folded = name.casefold()
     return folded in _RESERVED or folded.startswith(
-        ("java_home_", "python", "ld_", "dyld_", "pipebridge_")
+        ("java_home_", "python", "ld_", "dyld_", "pipebridge_", "pb_scope_")
     )
 
 
@@ -159,7 +161,7 @@ def _collisions(analysis: AnalysisResult, stages) -> tuple[ToolEnvironmentCollis
     )))
 
 
-def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_graph: bool = False) -> ToolResolution:
+def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_graph: bool = False, allow_stage: bool = False) -> ToolResolution:
     """Resolve exact identities against a validated ToolMap, without changing inputs.
 
     Tools-only static eligibility ignores unrelated source blockers, which are
@@ -192,14 +194,33 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_g
                 mapping_issues.append(ToolEligibilityIssue("unacknowledged_contract", "maven_side_effects_not_acknowledged"))
 
     has_tools = bool(inventory.sections or inventory.entries)
+    stage_scoped = allow_stage is True and any(s.scope != "pipeline" for s in inventory.sections)
     if has_tools:
         for issue in mapping_issues:
             gate(issue.status, issue.reason)
-        if len(inventory.sections) != 1 or len(inventory.entries) != 1:
+        if stage_scoped:
+            stage_sections = [s for s in inventory.sections if s.scope == "stage" and len(s.owners) == 1]
+            pipeline_sections = [s for s in inventory.sections if s.scope == "pipeline" and not s.owners]
+            if (len(stage_sections) != 1 or len(pipeline_sections) > 1
+                    or len(inventory.sections) != len(stage_sections) + len(pipeline_sections)
+                    or len(inventory.entries) != len(inventory.sections)
+                    or any(sum(d.section_span == section.span and d.scope == section.scope and d.owners == section.owners for d in inventory.entries) != 1
+                           for section in inventory.sections)
+                    or any(sum(owners == section.owners for _, owners in stages) != 1
+                           for section in stage_sections)):
+                gate("unsupported_scope", "requires_one_direct_stage_tools_section")
+            if (not analysis.job_graph.is_legacy_sequential
+                    or any(not stage.steps or any(step.kind not in ("sh", "echo")
+                               or step.script_path is not None or step.credential_binding_ids
+                               or (step.kind == "sh" and any(name in step.text for name in ("GITHUB_ENV", "GITHUB_PATH")))
+                               for step in stage.steps)
+                           for stage, _ in stages)):
+                gate("unsupported_scope", "stage_tools_requires_sequential_literal_shell")
+        elif len(inventory.sections) != 1 or len(inventory.entries) != 1:
             gate("unsupported_declaration", "requires_one_section_and_declaration")
         if any(s.issues for s in inventory.sections):
             gate("unsupported_declaration", "invalid_or_duplicate_section")
-        if any(s.scope != "pipeline" or s.owners for s in inventory.sections):
+        if not stage_scoped and any(s.scope != "pipeline" or s.owners for s in inventory.sections):
             gate("unsupported_scope", "pipeline_tools_only")
         pipeline = analysis.pipeline
         graph = analysis.job_graph
@@ -209,7 +230,7 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_g
                 or any(f.code in (PB_PARALLEL, PB_MATRIX, PB_MATRIX_LIMIT) for f in analysis.findings)
                 or not graph.is_legacy_sequential or len(graph.jobs) != 1
                 or any(j.kind != "sequential" or j.needs for j in graph.jobs)):
-            if (allow_graph is not True or pipeline is None or graph.is_legacy_sequential
+            if (stage_scoped or allow_graph is not True or pipeline is None or graph.is_legacy_sequential
                     or analysis.workspace_contract_report.get("status") != "satisfied"
                     or not graph.jobs or any(j.blocked or not j.stages
                             or not any(stage.steps for stage in j.stages)
@@ -258,7 +279,7 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_g
                 or declaration.tool_type != "jdk"
                 or any(i not in ("unsupported_scope", "unsupported_type") for i in declaration.issues)):
             local.append(ToolEligibilityIssue("unsupported_declaration", "invalid_or_unsupported_declaration"))
-        if declaration.scope != "pipeline" or declaration.owners:
+        if (declaration.scope != "pipeline" or declaration.owners) and not (stage_scoped and declaration.scope == "stage" and len(declaration.owners) == 1):
             local.append(ToolEligibilityIssue("unsupported_scope", "pipeline_tools_only"))
         identity = (declaration.tool_type, declaration.installation)
         requested = None
@@ -285,5 +306,5 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_g
                                tool_map.runner_contract) if tool_map is not None else None
     return ToolResolution(
         tuple(results), all_issues, collisions, unused, metadata, analysis.source_sha256,
-        tuple(f for f in analysis.findings if f.is_blocker),
+        tuple(f for f in analysis.findings if f.is_blocker), stage_scoped,
     )

@@ -199,6 +199,8 @@ def _add_tool_map_arg(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--tool-map", help="Strict local JSON tool map; tools jobs remain disabled unless explicitly enabled."
     )
+    parser.add_argument("--enable-stage-tools", action="store_true",
+                        help="Additional opt-in for one direct sequential stage JDK scope; requires --enable-tools.")
     parser.add_argument("--enable-tools", action="store_true",
                         help="Opt in to bounded mapped JDK output; unsupported configurations remain blocked.")
 
@@ -286,6 +288,7 @@ def _cmd_analyze(args) -> int:
         workspace_contract=workspace_contract,
         tool_map=tool_map,
         enable_tools=bool(args.enable_tools),
+        enable_stage_tools=bool(args.enable_stage_tools),
     )
     report = build_report(analysis, source_path=str(path), validation=None)
     if args.format == "json":
@@ -445,6 +448,7 @@ def _cmd_convert(args) -> int:
         workspace_contract=workspace_contract,
         tool_map=tool_map,
         enable_tools=bool(args.enable_tools),
+        enable_stage_tools=bool(args.enable_stage_tools),
     )
     output_dir = Path(args.output)
     if output_dir.exists() and not output_dir.is_dir():
@@ -530,7 +534,11 @@ def _cmd_convert(args) -> int:
 def _collect_tool_scripts(analysis, output_dir: Path) -> list[tuple[Path, str]]:
     from .tooladapter import adapter_scripts
 
-    scripts = adapter_scripts(analysis.tool_resolution)
+    if analysis.tool_resolution is not None and analysis.tool_resolution.stage_scoped:
+        from .stageadapter import stage_scripts
+        scripts = stage_scripts(analysis) if analysis.tools_enabled else {}
+    else:
+        scripts = adapter_scripts(analysis.tool_resolution)
     if not scripts:
         return []
     if output_dir.is_absolute() or ".." in output_dir.parts:

@@ -1,0 +1,24 @@
+pipeline {
+  agent any
+  stages {
+    stage('Before') {
+      steps {
+        sh 'printf "before" > pb-stage-opt-marker'
+        sh 'python3 -c "import json,os; json.dump({k:os.environ.get(k) for k in (\\"JAVA_HOME\\",\\"PATH\\",\\"JAVA_HOME_17_X64\\",\\"JAVA_HOME_21_X64\\")},open(\\"pb-stage-opt-env\\",\\"w\\"))"'
+      }
+    }
+    stage('Override') {
+      tools { jdk 'Stage JDK' }
+      steps {
+        sh 'test "$(java -version 2>&1 | head -1 | cut -d\" -f2)" = "21.0.5" && test "$(cat pb-stage-opt-marker)" = before && printf "after" >> pb-stage-opt-marker'
+        sh 'javac -version'
+      }
+    }
+    stage('After') {
+      steps {
+        sh 'test "$(cat pb-stage-opt-marker)" = beforeafter'
+        sh 'python3 -c "import json,os; expected=json.load(open(\\"pb-stage-opt-env\\")); assert all(os.environ.get(k)==v for k,v in expected.items())"'
+      }
+    }
+  }
+}

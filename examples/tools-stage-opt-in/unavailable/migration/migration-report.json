@@ -1,0 +1,356 @@
+{
+  "tool": {
+    "name": "pipebridge",
+    "version": "0.7.0"
+  },
+  "generated_at": "2026-12-10T01:21:21Z",
+  "source": {
+    "path": "examples/tools-stage-opt-in/Jenkinsfile",
+    "sha256": "3de20712d48d48da664b2adec913b8d94a4adbec60c9b3281437972792cde5e9"
+  },
+  "exit_code": 0,
+  "summary": {
+    "blockers": 0,
+    "warnings": 0,
+    "info": 5,
+    "translated_stages": 3,
+    "translated_steps": 6
+  },
+  "findings": [
+    {
+      "code": "PB-ASSUME-SHELL",
+      "severity": "info",
+      "construct": "shell execution environment",
+      "message": "Steps run under 'bash --noprofile --norc -eo pipefail' on GitHub Actions; Jenkins 'sh' uses '/bin/sh -xe'. Shell differences (pipefail, tracing, tool availability) may change behavior.",
+      "line": 1,
+      "col": 1,
+      "suggestion": "Review each command under 'set -eo pipefail' bash semantics."
+    },
+    {
+      "code": "PB-SINGLE-JOB",
+      "severity": "info",
+      "construct": "sequential stages",
+      "message": "All sequential stages are kept in a single GitHub Actions job so filesystem state (the Jenkins executor workspace) is preserved between stages.",
+      "line": 1,
+      "col": 1,
+      "suggestion": "Split into multiple jobs only with explicit needs/ and artifact passing."
+    },
+    {
+      "code": "PB-TRIGGER-MANUAL",
+      "severity": "info",
+      "construct": "workflow trigger",
+      "message": "The generated workflow triggers on workflow_dispatch only.",
+      "line": 1,
+      "col": 1,
+      "suggestion": "Add push/pull_request/schedule triggers deliberately after review."
+    },
+    {
+      "code": "PB-ASSUME-RUNNER",
+      "severity": "info",
+      "construct": "agent any",
+      "message": "'agent any' does not establish the required OS, installed tools, or network access; the generated workflow assumes the 'ubuntu-latest' runner.",
+      "line": 2,
+      "col": 3,
+      "suggestion": "Verify the runner image provides every tool the commands need."
+    },
+    {
+      "code": "PB-ASSUME-CHECKOUT",
+      "severity": "info",
+      "construct": "default SCM checkout (implicit)",
+      "message": "Jenkins checks out source from SCM before the first stage (default checkout). An implicit 'Checkout source (implicit)' step was inserted before the first translated step, in addition to any explicit 'checkout scm' steps (Jenkins performs both; checkouts are not deduplicated). This assumes the workflow runs in the migrated source repository.",
+      "line": 5,
+      "col": 5,
+      "suggestion": "If the Jenkins job did not check out source (e.g. it only used artifacts), remove the implicit checkout step."
+    }
+  ],
+  "blockers": [],
+  "assumptions": [
+    "PB-ASSUME-SHELL",
+    "PB-SINGLE-JOB",
+    "PB-TRIGGER-MANUAL",
+    "PB-ASSUME-RUNNER",
+    "PB-ASSUME-CHECKOUT"
+  ],
+  "translated": [
+    {
+      "stage": "Before",
+      "source_line": 5,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "sh",
+          "source_line": 7,
+          "detail": "test \"$(java -version 2>&1 | head -1 | cut -d\\\" -f2)\" = \"17.0.13\" && printf \"before\" > pb-stage-opt-marker"
+        },
+        {
+          "kind": "sh",
+          "source_line": 8,
+          "detail": "python3 -c \"import json,os; json.dump({k:os.environ.get(k) for k in (\\\"JAVA_HOME\\\",\\\"PATH\\\",\\\"JAVA_HOME_17_X64\\\",\\\"JAVA_HOME_21_X64\\\")},open(\\\"pb-stage-opt-env\\\",\\\"w\\\"))\""
+        }
+      ]
+    },
+    {
+      "stage": "Override",
+      "source_line": 11,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "sh",
+          "source_line": 14,
+          "detail": "test \"$(java -version 2>&1 | head -1 | cut -d\\\" -f2)\" = \"21.0.5\" && test \"$(cat pb-stage-opt-marker)\" = before && printf \"after\" >> pb-stage-opt-marker"
+        },
+        {
+          "kind": "sh",
+          "source_line": 15,
+          "detail": "javac -version"
+        }
+      ]
+    },
+    {
+      "stage": "After",
+      "source_line": 18,
+      "blocked": false,
+      "steps": [
+        {
+          "kind": "sh",
+          "source_line": 20,
+          "detail": "test \"$(java -version 2>&1 | head -1 | cut -d\\\" -f2)\" = \"17.0.13\" && test \"$(cat pb-stage-opt-marker)\" = beforeafter"
+        },
+        {
+          "kind": "sh",
+          "source_line": 21,
+          "detail": "python3 -c \"import json,os; expected=json.load(open(\\\"pb-stage-opt-env\\\")); assert all(os.environ.get(k)==v for k,v in expected.items())\""
+        }
+      ]
+    }
+  ],
+  "jobs": [
+    {
+      "id": "migrated-pipeline",
+      "name": "migrated-pipeline",
+      "kind": "sequential",
+      "needs": [],
+      "runs_on": "ubuntu-latest",
+      "blocked": false,
+      "stages": [
+        "Before",
+        "Override",
+        "After"
+      ],
+      "stashes_produced": [],
+      "stashes_consumed": [],
+      "artifact_stashes": []
+    }
+  ],
+  "workspace_contract": {
+    "required": false,
+    "supplied": false,
+    "status": "not_required",
+    "expected_contract": {
+      "schema_version": 1,
+      "isolated_jobs_acknowledged": true,
+      "jobs": {}
+    }
+  },
+  "credentials": {
+    "map_supplied": false,
+    "setup_acknowledged": false,
+    "bindings": [],
+    "required_secrets": [],
+    "checklist": []
+  },
+  "libraries": {
+    "map_supplied": false,
+    "conversion_deferred": false,
+    "loaded": [],
+    "calls": []
+  },
+  "validation": {
+    "yaml_parse": {
+      "ok": true,
+      "error": null,
+      "note": "yaml.safe_load"
+    },
+    "actionlint": {
+      "available": true,
+      "ok": true,
+      "exit_code": 0,
+      "output": "",
+      "version": "1.7.12",
+      "shellcheck_notes": null,
+      "structural_errors": null
+    },
+    "runtime": {
+      "performed": false,
+      "note": "Not performed: pipebridge does not execute generated workflows. YAML parsing and actionlint are static checks only; validate at runtime by dispatching the workflow manually."
+    }
+  },
+  "tools": {
+    "source_sha256": "3de20712d48d48da664b2adec913b8d94a4adbec60c9b3281437972792cde5e9",
+    "sections": [
+      {
+        "span": {
+          "line": 3,
+          "col": 3
+        },
+        "source_path": "examples/tools-stage-opt-in/Jenkinsfile",
+        "scope": "pipeline",
+        "owners": [],
+        "issues": []
+      },
+      {
+        "span": {
+          "line": 12,
+          "col": 7
+        },
+        "source_path": "examples/tools-stage-opt-in/Jenkinsfile",
+        "scope": "stage",
+        "owners": [
+          {
+            "name": "Override",
+            "span": {
+              "line": 11,
+              "col": 5
+            },
+            "scope": "stage"
+          }
+        ],
+        "issues": []
+      }
+    ],
+    "entries": [
+      {
+        "declaration": {
+          "tool_type": "jdk",
+          "installation": "Pipeline JDK",
+          "span": {
+            "line": 3,
+            "col": 11
+          },
+          "name_span": {
+            "line": 3,
+            "col": 15
+          },
+          "section_span": {
+            "line": 3,
+            "col": 3
+          },
+          "source_path": "examples/tools-stage-opt-in/Jenkinsfile",
+          "scope": "pipeline",
+          "owners": [],
+          "syntax": "literal",
+          "issues": [],
+          "status": "blocked"
+        },
+        "requested": {
+          "tool_type": "jdk",
+          "installation": "Pipeline JDK",
+          "adapter": "setup-java-temurin-jdk",
+          "version": "17.0.13+11",
+          "distribution": "temurin",
+          "package": "jdk",
+          "architecture": "x64",
+          "maven_configuration": "accept-generated-toolchain-and-isolated-settings"
+        },
+        "entry_pointer": "/tools/0",
+        "status": "mapped",
+        "issues": [],
+        "runtime_verification": "not_performed"
+      },
+      {
+        "declaration": {
+          "tool_type": "jdk",
+          "installation": "Stage JDK",
+          "span": {
+            "line": 12,
+            "col": 15
+          },
+          "name_span": {
+            "line": 12,
+            "col": 19
+          },
+          "section_span": {
+            "line": 12,
+            "col": 7
+          },
+          "source_path": "examples/tools-stage-opt-in/Jenkinsfile",
+          "scope": "stage",
+          "owners": [
+            {
+              "name": "Override",
+              "span": {
+                "line": 11,
+                "col": 5
+              },
+              "scope": "stage"
+            }
+          ],
+          "syntax": "literal",
+          "issues": [
+            "unsupported_scope"
+          ],
+          "status": "blocked"
+        },
+        "requested": {
+          "tool_type": "jdk",
+          "installation": "Stage JDK",
+          "adapter": "setup-java-temurin-jdk",
+          "version": "21.0.999+999",
+          "distribution": "temurin",
+          "package": "jdk",
+          "architecture": "x64",
+          "maven_configuration": "accept-generated-toolchain-and-isolated-settings"
+        },
+        "entry_pointer": "/tools/1",
+        "status": "mapped",
+        "issues": [],
+        "runtime_verification": "not_performed"
+      }
+    ],
+    "map_metadata": {
+      "schema_version": 1,
+      "source_path": "examples/tools-stage-opt-in/unavailable/tool-map.json",
+      "source_sha256": "b94f4ea63186d3d91c805aac1a40d0a71e1de7563cf149764cb243cb598d0798",
+      "runner_contract": {
+        "runs_on": "ubuntu-latest",
+        "os": "linux",
+        "architecture": "x64",
+        "installation": "setup-action-download",
+        "acknowledged": true
+      }
+    },
+    "action": {
+      "uses": "actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c",
+      "tag": "v6.0.0"
+    },
+    "static_eligible": true,
+    "runtime_verification": "not_performed",
+    "conversion_enabled": true,
+    "stage_scope": "single_direct_stage_shell_only; child environment restoration; PATH/JAVA_HOME drift fails closed",
+    "issues": [],
+    "collisions": [],
+    "unused_mappings": [],
+    "source_blockers": [
+      {
+        "code": "PB-TOOLS",
+        "line": 3,
+        "col": 3,
+        "source_path": null,
+        "call_chain": []
+      },
+      {
+        "code": "PB-TOOLS",
+        "line": 12,
+        "col": 7,
+        "source_path": null,
+        "call_chain": []
+      }
+    ],
+    "side_effects": {
+      "maven_settings": "Isolated runner-temp settings; overwrite-settings false preserves existing settings but creates a missing file.",
+      "maven_toolchain": "At the reviewed action pin, toolchains.xml is generated under the isolated runner-temp settings-path; default Maven files were unchanged in hosted probes.",
+      "acknowledgement": "Each requested maven_configuration acknowledges these effects; runner_contract.acknowledged is an operator assertion, not runtime verification.",
+      "availability": "Runner, archive digest, vendor availability and installed version remain runtime unverified; the action pin establishes action identity only."
+    }
+  }
+}
