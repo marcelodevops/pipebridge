@@ -30,6 +30,7 @@ def tools_section(analysis) -> dict | None:
         "static_eligible": resolution.static_eligible,
         "runtime_verification": "not_performed",
         "conversion_enabled": analysis.tools_enabled,
+        **({"stage_scope": "single_direct_stage_shell_only; child environment restoration; PATH/JAVA_HOME drift fails closed"} if resolution.stage_scoped and analysis.tools_enabled else {}),
         **({"job_replication": [
             {"job_id": job.id, "kind": job.kind,
              "instances": len(job.matrix.cells) if job.matrix is not None else 1}

@@ -136,6 +136,7 @@ def analyze_source(
     workspace_contract: WorkspaceContract | None = None,
     tool_map: ToolMap | None = None,
     enable_tools: bool = False,
+    enable_stage_tools: bool = False,
 ) -> AnalysisResult:
     """Parse and analyze a Jenkinsfile, producing ordered findings.
 
@@ -181,24 +182,25 @@ def analyze_source(
         from .toolresolver import resolve_tools
 
         # Static mapping never changes source inventory.
-        result.tool_resolution = resolve_tools(result, tool_map, allow_graph=enable_tools is True)
-        # Only clear the single pipeline tools finding after explicit opt-in,
+        result.tool_resolution = resolve_tools(result, tool_map, allow_graph=enable_tools is True,
+                                               allow_stage=enable_tools is True and enable_stage_tools is True)
+        # Only clear exact source-matched tools findings after explicit opt-in,
         # complete static eligibility, and an otherwise runnable job graph.
         # The original source blocker remains in the resolution provenance.
         blockers = [f for f in result.findings if f.is_blocker]
-        section = result.tool_inventory.sections[0] if len(result.tool_inventory.sections) == 1 else None
+        sections = result.tool_inventory.sections
+        matching = (len(blockers) == len(sections) and bool(sections)
+                    and all(f.code == PB_TOOLS and f.construct == "tools section" for f in blockers)
+                    and {(f.line, f.col) for f in blockers} == {(s.span.line, s.span.col) for s in sections})
         if (enable_tools is True and result.tool_resolution.static_eligible
-                and section is not None and len(blockers) == 1
-                and blockers[0].code == PB_TOOLS
-                and blockers[0].construct == "tools section"
-                and (blockers[0].line, blockers[0].col) == (section.span.line, section.span.col)
+                and matching
                 and pipeline is not None and not pipeline.blocked
                 and all(not stage.blocked for stage in pipeline.stages)
                 and models_implicit_checkout(pipeline)
                 and not result.library_emission_deferred
                 and all(not job.blocked and any(stage.steps for stage in job.stages)
                         for job in result.job_graph.jobs)):
-            result.findings = [f for f in result.findings if f is not blockers[0]]
+            result.findings = [f for f in result.findings if f not in blockers]
             result.tools_enabled = True
             return result
         result.findings = [

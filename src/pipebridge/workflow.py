@@ -169,7 +169,7 @@ def generate_workflow(
                 library_deferred=library_deferred,
                 inventory=analysis.credential_inventory,
                 output_dir=output_dir,
-                tool_resolution=analysis.tool_resolution,
+                tool_resolution=(analysis.tool_resolution if analysis.tools_enabled or not (analysis.tool_resolution and analysis.tool_resolution.stage_scoped) else None),
             )
         )
     else:
@@ -581,6 +581,46 @@ def _render_tool_steps(tool_resolution, output_dir: Path | None, *, matrix: bool
     return ["      " + line for line in rendered.rstrip().splitlines()]
 
 
+def _render_stage_tool_steps(pipeline, resolution, output_dir):
+    from .stageadapter import LAUNCHER_PATH, script_name, setup_steps
+    from .tooladapter import SCRIPT_PATH
+
+    def ref(path):
+        return escape_github_expressions((output_dir / path).as_posix() if output_dir is not None else path)
+
+    pipeline_entry = next((e for e in resolution.entries if e.declaration.scope == "pipeline"), None)
+    stage_entry = next(e for e in resolution.entries if e.declaration.scope == "stage")
+    verifier = (output_dir / SCRIPT_PATH).as_posix() if output_dir is not None else SCRIPT_PATH
+    initial = setup_steps(resolution, pipeline_entry or stage_entry, verifier)
+    if pipeline_entry is None:
+        initial = initial[:1]
+    for step in initial:
+        env = step.get("env", {})
+        if "PIPEBRIDGE_TOOL_SCRIPT" in env:
+            env["PIPEBRIDGE_TOOL_SCRIPT"] = escape_github_expressions(env["PIPEBRIDGE_TOOL_SCRIPT"])
+    launcher = ref(LAUNCHER_PATH)
+    command = 'python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER"'
+    initial.append({"name": "Capture inherited JDK environment", "run": command + " snapshot",
+                    "env": {"PIPEBRIDGE_STAGE_LAUNCHER": launcher}})
+    for i, stage in enumerate(pipeline.stages, 1):
+        selected = stage.span == stage_entry.declaration.owners[0].span
+        if selected:
+            initial.extend(setup_steps(resolution, stage_entry, verifier, scoped=True))
+        for j, step in enumerate(stage.steps, 1):
+            env = {var.name: escape_github_expressions(var.value) for var in stage.env}
+            env.update({"PIPEBRIDGE_STAGE_LAUNCHER": launcher,
+                        "PIPEBRIDGE_STAGE_SCRIPT": ref(script_name(i, j))})
+            if selected:
+                env.update({"PB_SCOPE_HOME": "${{ steps.pipebridge_stage_jdk.outputs.path }}",
+                            "PB_SCOPE_VERSION": "${{ steps.pipebridge_stage_jdk.outputs.version }}",
+                            "PB_SCOPE_EXPECTED": stage_entry.requested.version})
+            initial.append({"name": escape_github_expressions(stage.name if j == 1 else f"{stage.name} (step {j})"),
+                            "env": env,
+                            "run": command + (' selected' if selected else ' baseline') + ' -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"'})
+    rendered = yaml.safe_dump(initial, sort_keys=False, width=1000)
+    return ["      " + line for line in rendered.rstrip().splitlines()]
+
+
 def _generate_steps(
     pipeline: Pipeline,
     blockers,
@@ -595,6 +635,9 @@ def _generate_steps(
         # stage regardless of explicit 'checkout scm' steps, which are kept
         # as-is (a later checkout can change workspace state).
         steps.extend(_checkout_step_lines("Checkout source (implicit)"))
+    if tool_resolution is not None and tool_resolution.stage_scoped and tool_resolution.static_eligible:
+        steps.extend(_render_stage_tool_steps(pipeline, tool_resolution, output_dir))
+        return steps
     steps.extend(_render_tool_steps(tool_resolution, output_dir))
     for index, stage in enumerate(pipeline.stages):
         if pipeline.blocked:

@@ -1,0 +1,264 @@
+# Actual generated job structures; job IDs and trigger differ.
+name: Generated stage JDK opt-in runtime
+'on':
+  workflow_dispatch: {}
+  push:
+    branches:
+    - feat/tools-stage-opt-in
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  override:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Verify tool runner contract
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-stage-opt-in/migration/scripts/pipebridge_tools.py
+    - name: Set up Temurin JDK (v6.0.0)
+      id: pipebridge_setup_java
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 17.0.13+11
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'true'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Verify selected Temurin JDK
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-stage-opt-in/migration/scripts/pipebridge_tools.py
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipebridge_setup_java.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipebridge_setup_java.outputs.version }}
+        PIPEBRIDGE_EXPECTED_JAVA: 17.0.13+11
+    - name: Capture inherited JDK environment
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" snapshot
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/migration/scripts/pipebridge_stage_tools.py
+    - name: Before
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/migration/scripts/_stage_tools/stage-1-step-1.sh
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" baseline -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: Before (step 2)
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/migration/scripts/_stage_tools/stage-1-step-2.sh
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" baseline -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: Install scoped Temurin JDK
+      id: pipebridge_stage_jdk
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 21.0.5+11.0.LTS
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'false'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-stage
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Override
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/migration/scripts/_stage_tools/stage-2-step-1.sh
+        PB_SCOPE_HOME: ${{ steps.pipebridge_stage_jdk.outputs.path }}
+        PB_SCOPE_VERSION: ${{ steps.pipebridge_stage_jdk.outputs.version }}
+        PB_SCOPE_EXPECTED: 21.0.5+11
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" selected -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: Override (step 2)
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/migration/scripts/_stage_tools/stage-2-step-2.sh
+        PB_SCOPE_HOME: ${{ steps.pipebridge_stage_jdk.outputs.path }}
+        PB_SCOPE_VERSION: ${{ steps.pipebridge_stage_jdk.outputs.version }}
+        PB_SCOPE_EXPECTED: 21.0.5+11
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" selected -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: After
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/migration/scripts/_stage_tools/stage-3-step-1.sh
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" baseline -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: After (step 2)
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/migration/scripts/_stage_tools/stage-3-step-2.sh
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" baseline -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+  stage-only:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Verify tool runner contract
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-stage-opt-in/stage-only/migration/scripts/pipebridge_tools.py
+    - name: Capture inherited JDK environment
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" snapshot
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/stage-only/migration/scripts/pipebridge_stage_tools.py
+    - name: Before
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/stage-only/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/stage-only/migration/scripts/_stage_tools/stage-1-step-1.sh
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" baseline -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: Before (step 2)
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/stage-only/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/stage-only/migration/scripts/_stage_tools/stage-1-step-2.sh
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" baseline -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: Install scoped Temurin JDK
+      id: pipebridge_stage_jdk
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 21.0.5+11.0.LTS
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'false'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-stage
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Override
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/stage-only/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/stage-only/migration/scripts/_stage_tools/stage-2-step-1.sh
+        PB_SCOPE_HOME: ${{ steps.pipebridge_stage_jdk.outputs.path }}
+        PB_SCOPE_VERSION: ${{ steps.pipebridge_stage_jdk.outputs.version }}
+        PB_SCOPE_EXPECTED: 21.0.5+11
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" selected -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: Override (step 2)
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/stage-only/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/stage-only/migration/scripts/_stage_tools/stage-2-step-2.sh
+        PB_SCOPE_HOME: ${{ steps.pipebridge_stage_jdk.outputs.path }}
+        PB_SCOPE_VERSION: ${{ steps.pipebridge_stage_jdk.outputs.version }}
+        PB_SCOPE_EXPECTED: 21.0.5+11
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" selected -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: After
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/stage-only/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/stage-only/migration/scripts/_stage_tools/stage-3-step-1.sh
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" baseline -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: After (step 2)
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/stage-only/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/stage-only/migration/scripts/_stage_tools/stage-3-step-2.sh
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" baseline -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+  unavailable:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout source (implicit)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Verify tool runner contract
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" runner
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-stage-opt-in/unavailable/migration/scripts/pipebridge_tools.py
+    - name: Set up Temurin JDK (v6.0.0)
+      id: pipebridge_setup_java
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 17.0.13+11
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'true'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Verify selected Temurin JDK
+      shell: bash
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" jdk
+      env:
+        PIPEBRIDGE_TOOL_SCRIPT: examples/tools-stage-opt-in/unavailable/migration/scripts/pipebridge_tools.py
+        PIPEBRIDGE_JAVA_PATH: ${{ steps.pipebridge_setup_java.outputs.path }}
+        PIPEBRIDGE_JAVA_VERSION: ${{ steps.pipebridge_setup_java.outputs.version }}
+        PIPEBRIDGE_EXPECTED_JAVA: 17.0.13+11
+    - name: Capture inherited JDK environment
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" snapshot
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/unavailable/migration/scripts/pipebridge_stage_tools.py
+    - name: Before
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/unavailable/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/unavailable/migration/scripts/_stage_tools/stage-1-step-1.sh
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" baseline -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: Before (step 2)
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/unavailable/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/unavailable/migration/scripts/_stage_tools/stage-1-step-2.sh
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" baseline -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: Install scoped Temurin JDK
+      id: pipebridge_stage_jdk
+      uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+      with:
+        java-version: 21.0.999+999.0.LTS
+        distribution: temurin
+        java-package: jdk
+        architecture: x64
+        check-latest: 'false'
+        set-default: 'false'
+        force-download: 'true'
+        verify-signature: 'true'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+        settings-path: ${{ runner.temp }}/pipebridge-tools-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-stage
+        show-download-progress: 'true'
+        problem-matcher: 'false'
+    - name: Override
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/unavailable/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/unavailable/migration/scripts/_stage_tools/stage-2-step-1.sh
+        PB_SCOPE_HOME: ${{ steps.pipebridge_stage_jdk.outputs.path }}
+        PB_SCOPE_VERSION: ${{ steps.pipebridge_stage_jdk.outputs.version }}
+        PB_SCOPE_EXPECTED: 21.0.999+999
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" selected -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: Override (step 2)
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/unavailable/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/unavailable/migration/scripts/_stage_tools/stage-2-step-2.sh
+        PB_SCOPE_HOME: ${{ steps.pipebridge_stage_jdk.outputs.path }}
+        PB_SCOPE_VERSION: ${{ steps.pipebridge_stage_jdk.outputs.version }}
+        PB_SCOPE_EXPECTED: 21.0.999+999
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" selected -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: After
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/unavailable/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/unavailable/migration/scripts/_stage_tools/stage-3-step-1.sh
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" baseline -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"
+    - name: After (step 2)
+      env:
+        PIPEBRIDGE_STAGE_LAUNCHER: examples/tools-stage-opt-in/unavailable/migration/scripts/pipebridge_stage_tools.py
+        PIPEBRIDGE_STAGE_SCRIPT: examples/tools-stage-opt-in/unavailable/migration/scripts/_stage_tools/stage-3-step-2.sh
+      run: python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_LAUNCHER" baseline -- "$GITHUB_WORKSPACE/$PIPEBRIDGE_STAGE_SCRIPT"

@@ -106,8 +106,18 @@ pipebridge convert Jenkinsfile --tool-map tools.json --enable-tools --output mig
 Pipeline-level JDK inheritance also supports parallel and matrix jobs when the
 existing exact workspace-isolation contract is supplied. Setup and strict
 verification are repeated in each participating job and matrix cell; no runner
-filesystem is assumed to be shared. Stage-local tools and tools/when combinations
-remain blocked.
+filesystem is assumed to be shared. For one direct stage-local JDK in a sequential shell-only pipeline, an additional
+explicit opt-in is available:
+
+```sh
+pipebridge convert Jenkinsfile --tool-map tools.json --enable-tools --enable-stage-tools --output migration
+```
+
+This path wraps all source shell/echo steps in a code-owned launcher and restores
+the inherited tool environment in child processes. PATH/JAVA_HOME drift fails
+closed. It does not restore global runner exports. Multiple stage overrides,
+credential bindings, explicit action consumers, helpers, stage tools with
+parallel/matrix, and tools/when remain blocked.
 
 Unsupported or incompletely analyzed candidates remain disabled. Commit emitted
 scripts alongside the workflow; script output must be relative and contained
