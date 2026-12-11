@@ -3,6 +3,7 @@ import importlib.util
 import io
 from pathlib import Path
 import tarfile
+import subprocess
 
 import pytest
 
@@ -78,6 +79,7 @@ def test_runtime_verification(tmp_path, monkeypatch, kind):
     binary.chmod(0o755)
     monkeypatch.setenv("PATH", str(binary.parent) if kind != "path" else str(tmp_path))
     monkeypatch.setenv("MAVEN_HOME", str(home) if kind != "home" else str(tmp_path))
+    monkeypatch.setenv("JAVA_HOME", str(tmp_path / "jdk"))
     if kind == "good":
         probe.verify(home)
     else:
@@ -98,3 +100,38 @@ def test_duplicate_file_rejected(tmp_path):
     path, digest = archive(tmp_path, [member, member])
     with pytest.raises(ValueError, match="Unsafe duplicate"):
         probe.extract_verified(path, tmp_path / "installed", digest)
+
+
+def test_download_uses_fixed_url_and_minimal_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "https://invalid.example")
+    monkeypatch.setenv("GITHUB_TOKEN", "synthetic")
+    dest = tmp_path / "archive"
+    def run(command, **kwargs):
+        assert command[0:2] == ["/usr/bin/curl", "--disable"]
+        assert command[-1] == probe.URL
+        assert kwargs["env"] == {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+        assert kwargs["check"] is True
+        Path(command[-2]).write_bytes(b"downloaded")
+    probe.download_archive(dest, run=run)
+    assert dest.read_bytes() == b"downloaded"
+
+
+def test_failed_download_never_publishes_partial_archive(tmp_path):
+    dest = tmp_path / "archive"
+    def run(command, **kwargs):
+        Path(command[-2]).write_bytes(b"partial")
+        raise subprocess.CalledProcessError(7, command)
+    with pytest.raises(subprocess.CalledProcessError):
+        probe.download_archive(dest, run=run)
+    assert not dest.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_verification_environment_excludes_hooks_and_credentials(tmp_path, monkeypatch):
+    for name in ["GITHUB_TOKEN", "MAVEN_OPTS", "MAVEN_ARGS", "JAVA_TOOL_OPTIONS", "BASH_ENV", "HTTPS_PROXY", "M2_HOME"]:
+        monkeypatch.setenv(name, "synthetic")
+    monkeypatch.setenv("JAVA_HOME", "/exact/jdk")
+    env = probe.verifier_environment(tmp_path / "maven")
+    assert set(env) == {"PATH", "JAVA_HOME", "MAVEN_HOME", "MAVEN_SKIP_RC", "HOME", "LC_ALL"}
+    assert env["JAVA_HOME"] == "/exact/jdk"
+    assert env["MAVEN_SKIP_RC"] == "1"

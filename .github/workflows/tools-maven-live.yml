@@ -4,6 +4,7 @@ name: Maven exact distribution runtime probe
   push:
     branches:
       - feat/tools-maven-probe
+      - feat/tools-maven-isolation
 permissions:
   contents: read
 jobs:
@@ -13,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [positive, corrupt]
+        scenario: [positive, corrupt, network]
     defaults:
       run:
         shell: bash
@@ -44,18 +45,27 @@ jobs:
           PIPEBRIDGE_JAVA_VERSION: ${{ steps.jdk.outputs.version }}
         run: python3 examples/tools-opt-in/jdk17/scripts/pipebridge_tools.py jdk
       - name: Download fixed Apache distribution
-        run: |
-          url=$(python3 -c 'import runpy; print(runpy.run_path("experiments/tools-maven/install.py")["URL"])')
-          curl --fail --silent --show-error --proto '=https' --max-time 180 --output "$RUNNER_TEMP/maven.tar.gz" "$url"
+        if: matrix.scenario != 'network'
+        env:
+          HTTPS_PROXY: http://127.0.0.1:1
+          GITHUB_TOKEN: synthetic-not-a-secret
+        run: python3 experiments/tools-maven/install.py download --archive "$RUNNER_TEMP/maven.tar.gz"
+      - name: Inject connection failure into the actual downloader
+        if: matrix.scenario == 'network'
+        run: python3 experiments/tools-maven/network_failure.py
       - name: Corrupt archive for negative control
         if: matrix.scenario == 'corrupt'
         run: printf 'corrupt' >> "$RUNNER_TEMP/maven.tar.gz"
       - name: Verify digest and install exact Maven
+        env:
+          MAVEN_OPTS: -NotARealJavaOption
+          GITHUB_TOKEN: synthetic-not-a-secret
         run: python3 experiments/tools-maven/install.py install --archive "$RUNNER_TEMP/maven.tar.gz"
       - name: Verify Maven in later consumer
         run: |
           python3 experiments/tools-maven/install.py verify
           mvn --version
+          mvn --offline --batch-mode -f experiments/tools-maven/pom.xml validate
           printf 'consumer-ran\n' > "$RUNNER_TEMP/pb-maven-consumer"
       - name: Verify Maven and workspace in another consumer
         run: |
