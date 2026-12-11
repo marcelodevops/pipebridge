@@ -219,6 +219,7 @@ class _Parser:
         self.pipeline: Pipeline | None = None
         self.inventory = CredentialInventory()
         self.tool_inventory = ToolInventory()
+        self.parameter_sections = []
         self._tool_owners: list[ToolOwner] = []
         self._tool_sections_seen: set[tuple] = set()
         self.library_inventory = LibraryInventory(map_supplied=library_map is not None)
@@ -469,6 +470,7 @@ class _Parser:
                 findings=self._findings,
                 credential_inventory=self.inventory,
                 tool_inventory=self.tool_inventory,
+                parameter_sections=self.parameter_sections,
                 library_inventory=self.library_inventory,
             )
 
@@ -507,6 +509,7 @@ class _Parser:
             credential_inventory=self.inventory,
             library_inventory=self.library_inventory,
             tool_inventory=self.tool_inventory,
+            parameter_sections=self.parameter_sections,
         )
 
     def _validate_job_stashes(self) -> None:
@@ -1654,7 +1657,16 @@ class _Parser:
                 )
                 self._mark_pipeline_blocked()
                 self._advance()
+                start = self._pos
                 self._skip_step_tail()
+                from .parameters import inventory_section
+                section = inventory_section(self._tokens[start:self._pos], Span(tok.line, tok.col))
+                if self.parameter_sections:
+                    from .parameters import ParameterSection
+                    self.parameter_sections = [ParameterSection(prior.span, issue="duplicate parameters section")
+                                               for prior in self.parameter_sections]
+                    section = ParameterSection(section.span, issue="duplicate parameters section")
+                self.parameter_sections.append(section)
             elif name in ("triggers",):
                 self._add(
                     PB_TRIGGER,

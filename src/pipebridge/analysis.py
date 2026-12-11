@@ -89,7 +89,9 @@ class AnalysisResult:
         job_graph: JobGraph | None = None,
         workspace_contract_report: dict | None = None,
         tool_inventory: ToolInventory | None = None,
+        parameter_sections=None,
     ) -> None:
+        self.parameter_sections = parameter_sections if parameter_sections is not None else []
         self.tool_resolution = None
         self.tools_enabled = False
         self.findings = findings
@@ -257,6 +259,7 @@ def analyze_source(
         job_graph=job_graph,
         workspace_contract_report=ws_report,
         tool_inventory=parsed.tool_inventory,
+        parameter_sections=parsed.parameter_sections,
     )
 
     if result.tool_inventory.sections or result.tool_inventory.entries:
