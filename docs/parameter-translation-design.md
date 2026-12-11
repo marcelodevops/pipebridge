@@ -1,6 +1,6 @@
 # Bounded pipeline parameters
 
-Status: static inventory plus bounded explicit opt-in; PB-PARAM and literal disabled jobs remain the default. Hosted acceptance is pending.
+Status: static inventory plus bounded explicit opt-in; PB-PARAM and literal disabled jobs remain the default. Hosted acceptance covers the bounded contract and the documented GitHub normalization limitation.
 Baseline: main df88f26 (hosted username/password evidence merged).
 
 ## Source and target semantics
@@ -58,14 +58,23 @@ The workflow exposes typed manual dispatch inputs with explicit defaults.
 A first step, before implicit checkout, validates both the typed inputs context
 and the original string-valued event context. Exact key sets, Boolean types,
 string values, choices, size and control-character constraints must match;
-empty strings are distinct from missing keys. If GitHub omits an input from the
-event payload, the guard fails closed; the actual hosted default/empty behavior
-is part of the next live probe. Diagnostics contain no input values.
+GitHub-hosted evidence showed that an explicitly empty string with an empty
+default is omitted from both contexts, as is an unsubmitted empty default.
+The guard accepts only this equivalent omission (both contexts absent and
+the declaration has an empty string default). One-sided omissions, missing
+non-empty defaults and missing Boolean/choice inputs still fail closed.
+GitHub also substitutes the non-empty default for an explicitly blank
+submission before either context reaches the runner. This cannot be detected
+by the guard. The migration report explicitly warns that pipelines requiring
+an empty override of a non-empty default are outside this contract; do not
+enable the generated workflow for those pipelines.
+The guard's diagnostic contains no input values; GitHub itself may log the
+step environment. Never use these inputs for secrets.
 The consumer receives each input via its step environment, not shell source.
 The preflight and checkout do not receive parameter variables. This does not
 sandbox arbitrary source shell commands: review how scripts consume their
 inputs (including quoting, eval, option injection and workflow commands).
-Do not use parameters for secrets. Hosted runtime parity is not yet claimed.
+Do not use parameters for secrets. Hosted evidence covers only the bounded contract below.
 
 ## Next delivery gates
 
@@ -89,3 +98,40 @@ The completed username/password track is independent: [hosted evidence run
 passed the positive exact-value/isolation case and failed both missing-role
 cases at preflight, with consumers skipped. Disposable test entries were
 removed. See PR #94 for exact evidence and limitations.
+
+
+## Hosted acceptance evidence (2026-12-11)
+
+The fixture is generated verbatim by `scripts/generate-parameter-live.py`
+from `examples/parameter-live/Jenkinsfile`, using the real CLI.
+GitHub rejected dispatching the new path before registration on main (404).
+For pre-merge evidence, the already registered `when-live-success.yml`
+path on isolated evidence branches contained a byte-identical copy of the
+generated fixture, with no change to main or to the original workflow in the
+PR. The first probe at 13a716e failed all three positive attempts at the guard,
+because empty TEXT was omitted by both contexts (runs 48892507802,
+48892524755, 48892538506). No consumer ran. Tests reproduce the exact
+observed context shape; the corrected guard accepts only equivalent omission
+for declared empty string defaults.
+
+Corrected generator commit c4a3c096; evidence ref
+`ci/parameter-live-dispatch-evidence-v2` at
+`a52728b72493711b380d7abdc4fba6c1eaa1d785`.
+
+| Case | Hosted result |
+| --- | --- |
+| Explicit empty TEXT, false, choice 3.10, Unicode whitespace | [48892786897](https://github.com/marcelodevops/pipebridge/actions/runs/48892786897) success |
+| True, choice literal true, shell metacharacters and Unicode | [48892807626](https://github.com/marcelodevops/pipebridge/actions/runs/48892807626) success; exact hashes and absent injection marker |
+| Omit all to use defaults | [48892822976](https://github.com/marcelodevops/pipebridge/actions/runs/48892822976) success |
+| 1025-byte input | [48892836540](https://github.com/marcelodevops/pipebridge/actions/runs/48892836540) expected failure at guard; checkout and every consumer skipped |
+| Explicit blank PAYLOAD with non-empty default | [48892853053](https://github.com/marcelodevops/pipebridge/actions/runs/48892853053) success with substituted default; platform limitation, not proof of empty override |
+| Invalid choice | Dispatch API returned 422 before creating a run |
+
+Checked actual jobs and logs, not just workflow conclusions. The oversized
+case printed the fixed guard diagnostic. All positive cases verified exact
+consumer values, the empty variable's presence, later consumer and absence
+of the harmless injection marker. The normalization case verified that
+GitHub's typed and raw contexts already contained the non-empty default.
+The tests for mismatched contexts and missing non-empty defaults still
+reject those shapes. No composition with other constructs or release is
+claimed by this evidence.

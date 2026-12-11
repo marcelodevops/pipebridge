@@ -644,7 +644,8 @@ def _render_stage_tool_steps(pipeline, resolution, output_dir):
 
 
 def _parameter_preflight(parameters) -> list[str]:
-    schema = {p.name: (p.kind, list(p.choices)) for p in parameters}
+    schema = {p.name: (p.kind, list(p.choices), p.kind == "string" and p.default == "")
+              for p in parameters}
     # Only code-owned Python consumes the JSON context. No values in shell or diagnostics.
     program = """import json, os, sys
 try:
@@ -653,8 +654,13 @@ try:
     raw = json.loads(os.environ["PIPEBRIDGE_EVENT_INPUTS_JSON"])
     schema = SCHEMA
     assert isinstance(values, dict) and isinstance(raw, dict)
-    assert set(values) == set(raw) == set(schema)
-    for name, (kind, choices) in schema.items():
+    assert set(values) == set(raw) and set(values) <= set(schema)
+    for name, (kind, choices, empty_default) in schema.items():
+        if name not in values:
+            # GitHub omits empty strings from both contexts, including explicit
+            # empty submissions. Accept only the semantically identical default.
+            assert empty_default
+            continue
         value = values[name]
         if kind == "booleanParam":
             assert type(value) is bool and raw[name] == str(value).lower()
