@@ -104,7 +104,7 @@ def _extract_unsupported_metadata(
     return credential_id, tuple(extracted_vars)
 
 
-def match_credential_header(tokens, start_pos: int) -> CredentialHeaderMatch:
+def match_credential_header(tokens, start_pos: int, *, allow_pair: bool = False) -> CredentialHeaderMatch:
     """Classify a withCredentials header starting after the ``withCredentials`` token."""
 
     def skip(index: int) -> int:
@@ -187,6 +187,11 @@ def match_credential_header(tokens, start_pos: int) -> CredentialHeaderMatch:
     index = skip(index + 1)
     if tokens[index].kind != LBRACE:
         return fail(binding_type, "withCredentials body is missing")
+    if binding_type == "usernamePassword" and allow_pair:
+        cred_id, variables = _extract_unsupported_metadata(binding_type, args)
+        if cred_id is not None and len(variables) == 2 and variables[0].casefold() != variables[1].casefold():
+            return CredentialHeaderMatch(True, binding_type, cred_id, None, index, "", variables)
+        return fail(binding_type, "invalid or colliding literal username/password roles")
     if binding_type != "string":
         meta_cred_id, meta_vars = _extract_unsupported_metadata(binding_type, args)
         return fail(

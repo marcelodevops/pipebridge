@@ -46,7 +46,7 @@ schema 2 in a separate implementation slice:
 }
 ```
 
-This shape is accepted by the static map loader; username/password remains blocked for execution. Strict
+This shape is accepted by the static map loader; username/password remains blocked by default; the reviewed opt-in described below enables only the bounded runtime path. Strict
 exact keys, duplicate rejection, exact credential IDs, known types, valid
 secret names and non-overlapping case-insensitive names for all roles
 (including within one entry). Unknown fields and embedded values are rejected.
@@ -91,7 +91,7 @@ behavior for existing callers. Never export credential values.
    resolution and report/discovery compatibility. The new scope remains
    blocked. Test both map schemas, strict acceptance and rejection,
    collision checks, mixed types, unused mappings and malformed source.
-3. **Scoped runtime adapter:** only after review of the complete static path,
+3. **Scoped runtime adapter (this slice):** only after review of the complete static path,
    translate the exact body subset with explicit opt-in and acknowledgement.
    Test positive and disabled output, conversion exit codes, atomic
    persistence, scope, expression escaping, consumer order, preflight
@@ -106,3 +106,15 @@ behavior for existing callers. Never export credential values.
 The existing `string` path and the v0.8.0 published artifacts remain
 unchanged. File, SSH, usernameColonPassword, and multiple/nested bindings
 remain separate future contracts.
+
+## Explicit opt-in
+
+Use schema 2, `--secrets-ready` and `--enable-username-password` together.
+The initial implementation accepts exactly one direct pair and only a
+sequential hosted `agent any` pipeline of literal shell/echo steps; it
+rejects graph, tools, when, helper, action and additional binding composition.
+Explicit shell references to GITHUB_ENV, GITHUB_PATH or GITHUB_OUTPUT are
+blocked. This is conservative static analysis, not a sandbox for arbitrary
+shell code. The positive and missing-role controls execute the actual
+generated shell preflight locally with synthetic environment values.
+Hosted Actions evidence remains a separate gate.

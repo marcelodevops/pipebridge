@@ -202,7 +202,9 @@ class _Parser:
         source: str,
         library_map: LibraryMap | None = None,
         source_path: str | Path | None = None,
+        allow_username_password: bool = False,
     ) -> None:
+        self.allow_username_password = allow_username_password
         self.library_map = library_map
         self.source_path = str(source_path) if source_path is not None else None
         self._tokens = tokenize(source)
@@ -5420,12 +5422,13 @@ class _Parser:
     def _parse_with_credentials(self, stage: Stage, span: Span) -> None:
         """Translate one withCredentials step, or block it without mining an opaque body."""
         binding_id = self._alloc_binding_id()
-        header = self._look_ahead_credential_header()
+        header = match_credential_header(self._tokens, self._pos, allow_pair=self.allow_username_password)
+        pair = header.accepted and header.binding_type == "usernamePassword"
         self._retain_tool_credential_names(
             self._tool_credential_names(self._tokens, self._pos),
             binding_id, span, stage.name, self.source_path,
         )
-        if not header.accepted or header.body_pos is None or header.variable is None:
+        if not header.accepted or header.body_pos is None or (header.variable is None and not pair):
             self._append_binding(
                 binding_id,
                 header.binding_type,
@@ -5451,9 +5454,9 @@ class _Parser:
 
         self._pos = header.body_pos
         self._advance()  # '{'
-        steps, failure = self._scan_credential_body()
+        steps, failure = self._scan_credential_body(strict_pair=pair)
         reason = failure
-        if reason is None and self._variable_collides(stage, header.variable):
+        if reason is None and not pair and self._variable_collides(stage, header.variable):
             reason = (
                 f"variable '{header.variable}' collides with an environment "
                 "variable of the same name"
@@ -5461,7 +5464,7 @@ class _Parser:
         if reason is not None:
             self._append_binding(
                 binding_id,
-                "string",
+                header.binding_type,
                 header.credential_id,
                 header.variable,
                 STATUS_UNSUPPORTED,
@@ -5485,7 +5488,7 @@ class _Parser:
         )
         self._append_binding(
             binding_id,
-            "string",
+            header.binding_type,
             header.credential_id,
             header.variable,
             STATUS_PENDING,
@@ -5495,7 +5498,7 @@ class _Parser:
             variables=header.variables,
         )
 
-    def _scan_credential_body(self) -> tuple[list[Step], str | None]:
+    def _scan_credential_body(self, *, strict_pair: bool = False) -> tuple[list[Step], str | None]:
         """Parse a binding body into a local buffer. Never mutates stage.steps.
 
         Interpolation is recorded and scanning continues. An unknown, nested,
@@ -5525,6 +5528,17 @@ class _Parser:
                 self._skip_credential_body_remainder()
                 return [], f"body contains unsupported step '{name}'"
             self._advance()
+            if strict_pair:
+                pos = self._pos
+                while self._tokens[pos].kind == NEWLINE:
+                    pos += 1
+                if self._tokens[pos].kind == LPAREN:
+                    pos += 1
+                    while self._tokens[pos].kind == NEWLINE:
+                        pos += 1
+                if name == "checkout" or (name == "sh" and self._tokens[pos].kind not in (STRING_SQ, STRING_TS)):
+                    self._skip_credential_body_remainder()
+                    return [], "username/password body requires literal shell or echo"
             outcome, payload = self._read_body_step(name, span)
             if outcome == "interp":
                 saw_interp = True
@@ -6801,5 +6815,7 @@ def parse(
     source: str,
     library_map: LibraryMap | None = None,
     source_path: str | Path | None = None,
+    allow_username_password: bool = False,
 ) -> ParseResult:
-    return _Parser(source, library_map=library_map, source_path=source_path).parse()
+    return _Parser(source, library_map=library_map, source_path=source_path,
+                   allow_username_password=allow_username_password).parse()
