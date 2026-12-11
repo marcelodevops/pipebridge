@@ -274,6 +274,9 @@ def _credentials_section(analysis) -> dict:
             row["source_path"] = entry.source_path
         if getattr(entry, "call_chain", ()):
             row["call_chain"] = list(entry.call_chain)
+        if entry.mapped_roles:
+            row["mapped_roles"] = [{"role": role, "variable": var, "secret_name": name}
+                                   for role, var, name in entry.mapped_roles]
         bindings.append(row)
         if entry.status == STATUS_RESOLVED and entry.secret_name:
             bucket = grouped.setdefault(
@@ -324,6 +327,16 @@ def _markdown_credentials(credentials: dict) -> list[str]:
             )
         )
     lines.append("")
+    if any(entry.get("mapped_roles") for entry in bindings):
+        lines.extend(["### Typed mapping review (not enabled)", "",
+                      "| Credential ID | Role | Variable | Secret name |",
+                      "| --- | --- | --- | --- |"])
+        for entry in bindings:
+            for role in entry.get("mapped_roles", []):
+                lines.append("| {} | {} | {} | {} |".format(
+                    _md_cell(entry["credential_id"]), role["role"],
+                    _md_cell(role["variable"]), _md_cell(role["secret_name"])))
+        lines.append("")
     unresolved = [entry for entry in bindings if entry.get("status") != STATUS_RESOLVED]
     if unresolved:
         lines.append(

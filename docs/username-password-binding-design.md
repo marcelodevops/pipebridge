@@ -46,7 +46,7 @@ schema 2 in a separate implementation slice:
 }
 ```
 
-This shape is illustrative and is **not yet accepted** by the CLI. Strict
+This shape is accepted by the static map loader; username/password remains blocked for execution. Strict
 exact keys, duplicate rejection, exact credential IDs, known types, valid
 secret names and non-overlapping case-insensitive names for all roles
 (including within one entry). Unknown fields and embedded values are rejected.
@@ -84,10 +84,10 @@ behavior for existing callers. Never export credential values.
 
 ## Delivery slices and gates
 
-1. **Design and baseline:** retain current blocked usernamePassword behavior,
+1. **Design and baseline (merged):** retain current blocked usernamePassword behavior,
    schema 1 behavior, and diagnostic inventory. Document the role and scope
-   contract. This PR.
-2. **Typed maps and inventory:** implement strict schema 2, role-aware
+   contract.
+2. **Typed maps and inventory (this slice):** implement strict schema 2, role-aware
    resolution and report/discovery compatibility. The new scope remains
    blocked. Test both map schemas, strict acceptance and rejection,
    collision checks, mixed types, unused mappings and malformed source.

@@ -24,7 +24,7 @@ from .credentialdiscovery import (
     DiscoveredCredentialRecord,
     DiscoveryInventoryResult,
 )
-from .credentials import CredentialMap, _colliding_ids, valid_secret_name
+from .credentials import CredentialMap, MappedSecret, MappedUsernamePassword, mapped_names, _colliding_ids, valid_secret_name
 from .findings import (
     Finding,
     PB_GROOVY_POSTLUDE,
@@ -209,12 +209,20 @@ def build_credential_discovery_artifacts(
     proposed_entries: dict[str, dict[str, str]] = {}
     reserved_folded: set[str] = set()
     existing_colliding = _colliding_ids(existing_map)
+    version = existing_map.schema_version if existing_map is not None else 1
 
     if existing_map is not None:
         for cred_id, mapped in existing_map.entries.items():
-            proposed_entries[cred_id] = {"secret": mapped.secret}
-            if valid_secret_name(mapped.secret):
-                reserved_folded.add(mapped.secret.casefold())
+            if isinstance(mapped, MappedUsernamePassword):
+                proposed_entries[cred_id] = {"type": "usernamePassword",
+                    "username_secret": mapped.username_secret, "password_secret": mapped.password_secret}
+            else:
+                proposed_entries[cred_id] = {"secret": mapped.secret}
+                if version == 2:
+                    proposed_entries[cred_id]["type"] = "string"
+            for name in mapped_names(mapped):
+                if valid_secret_name(name):
+                    reserved_folded.add(name.casefold())
 
     conflicting_ids = _detect_conflicting_ids(discovery.records)
     string_groups: dict[str, list[DiscoveredCredentialRecord]] = {}
@@ -228,6 +236,10 @@ def build_credential_discovery_artifacts(
     for cid, group in string_groups.items():
         if existing_map is not None and cid in existing_map.entries:
             mapped = existing_map.entries[cid]
+            if not isinstance(mapped, MappedSecret) or (version == 2 and cid in conflicting_ids):
+                decided_by_id[cid] = ("incompatible_type", None, None, False,
+                    "Typed credential mapping conflicts with string binding")
+                continue
             if not valid_secret_name(mapped.secret):
                 decided_by_id[cid] = (
                     "invalid_secret_name",
@@ -294,6 +306,8 @@ def build_credential_discovery_artifacts(
                 continue
             secret_name, collided = suggest_secret_name(cid, reserved_folded)
             proposed_entries[cid] = {"secret": secret_name}
+            if version == 2:
+                proposed_entries[cid]["type"] = "string"
             decided_by_id[cid] = ("proposed", secret_name, None, collided, None)
             continue
 
@@ -317,7 +331,7 @@ def build_credential_discovery_artifacts(
         decided_by_id[cid] = ("unresolved", None, None, False, None)
 
     proposed_map = {
-        "schema_version": 1,
+        "schema_version": version,
         "credentials": proposed_entries,
     }
 
@@ -403,6 +417,17 @@ def build_credential_discovery_artifacts(
                 for c in rec.candidates
             ],
         }
+        if version == 2 and existing_map is not None and rec.credential_id is not None:
+            mapped = existing_map.entries.get(rec.credential_id)
+            if (isinstance(mapped, MappedUsernamePassword)
+                    and rec.binding_type == "usernamePassword"
+                    and rec.credential_id not in conflicting_ids
+                    and len(rec.variables) == 2
+                    and rec.variables[0].casefold() != rec.variables[1].casefold()):
+                entry_dict["mapped_roles"] = [
+                    {"role": "username", "variable": rec.variables[0], "secret_name": mapped.username_secret},
+                    {"role": "password", "variable": rec.variables[1], "secret_name": mapped.password_secret},
+                ]
         if suggested_secret is not None:
             entry_dict["suggested_secret_name"] = suggested_secret
         if collision_resolved:
@@ -412,9 +437,10 @@ def build_credential_discovery_artifacts(
         json_records.append(entry_dict)
 
     required_secrets = [
-        spec["secret"]
+        name
         for spec in proposed_entries.values()
-        if valid_secret_name(spec["secret"])
+        for key, name in spec.items()
+        if key in {"secret", "username_secret", "password_secret"} and valid_secret_name(name)
     ]
 
     report_json = {

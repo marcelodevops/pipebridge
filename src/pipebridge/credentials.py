@@ -230,8 +230,21 @@ class MappedSecret:
 
 
 @dataclass(frozen=True)
+class MappedUsernamePassword:
+    username_secret: str
+    password_secret: str
+
+
+@dataclass(frozen=True)
 class CredentialMap:
-    entries: dict[str, MappedSecret]
+    entries: dict[str, MappedSecret | MappedUsernamePassword]
+    schema_version: int = 1
+
+
+def mapped_names(mapped: MappedSecret | MappedUsernamePassword) -> tuple[str, ...]:
+    if isinstance(mapped, MappedUsernamePassword):
+        return (mapped.username_secret, mapped.password_secret)
+    return (mapped.secret,)
 
 
 def valid_credential_id(value: str) -> bool:
@@ -257,7 +270,7 @@ def valid_secret_name(name: str) -> bool:
 
 
 def load_credential_map(path: Path) -> CredentialMap:
-    """Load a strict schema_version 1 mapping file. Raises CredentialMapError."""
+    """Load a strict versioned mapping file. Raises CredentialMapError."""
     if not path.exists():
         raise CredentialMapError(f"credential map not found: {path}")
     if not path.is_file():
@@ -294,6 +307,32 @@ def resolve_credentials(
         if entry.credential_id is not None and entry.status != STATUS_UNSUPPORTED
     }
     colliding = _colliding_ids(credential_map)
+    # Typed mappings are review evidence only for the new binding family.
+    # Never attach a resolved runtime binding or expose the secret names to YAML.
+    if credential_map is not None and credential_map.schema_version == 2:
+        types: dict[str, set[str]] = {}
+        for entry in inventory.entries:
+            if entry.credential_id is not None:
+                types.setdefault(entry.credential_id, set()).add(entry.binding_type)
+        for entry in list(inventory.entries):
+            if entry.binding_type != "usernamePassword" or entry.credential_id is None:
+                continue
+            mapped = credential_map.entries.get(entry.credential_id)
+            if (isinstance(mapped, MappedUsernamePassword)
+                    and all(valid_secret_name(name) for name in mapped_names(mapped))
+                    and entry.credential_id not in colliding and len(entry.variables) == 2
+                    and entry.variables[0].casefold() != entry.variables[1].casefold()
+                    and types[entry.credential_id] == {"usernamePassword"}):
+                inventory.replace(entry.binding_id, mapped_roles=(
+                    ("username", entry.variables[0], mapped.username_secret),
+                    ("password", entry.variables[1], mapped.password_secret),
+                ))
+                referenced.add(entry.credential_id)
+            elif mapped is not None:
+                findings.append(_map_finding(entry.span,
+                    "Typed username/password mapping does not match the binding roles or uses", entry))
+        # Mixed binding types must not make an otherwise-valid string mapping runnable.
+        colliding.update(cid for cid, kinds in types.items() if len(kinds) > 1)
     resolved: list = []
     unresolved_entries: list[CredentialBinding] = []
 
@@ -367,7 +406,7 @@ def resolve_credentials(
         for cred_id, mapped in credential_map.entries.items():
             if cred_id in referenced:
                 continue
-            if valid_secret_name(mapped.secret):
+            if all(valid_secret_name(name) for name in mapped_names(mapped)):
                 findings.append(
                     Finding(
                         code=PB_CRED_MAP_UNUSED,
@@ -389,7 +428,8 @@ def resolve_credentials(
                         (
                             f"Unused credential map entry '{cred_id}' has secret name "
                             f"{mapped.secret!r}, which is not a valid GitHub Actions "
-                            "secret name."
+                            "secret name." if isinstance(mapped, MappedSecret)
+                            else "Unused typed credential map entry has an invalid secret name."
                         ),
                     )
                 )
@@ -410,6 +450,11 @@ def _resolve_one(entry, credential_map, colliding, inventory):
         return updated, _map_finding(entry.span, reason, entry)
 
     mapped = credential_map.entries[cred_id]
+    if not isinstance(mapped, MappedSecret):
+        reason = "Typed credential mapping is incompatible with a string binding"
+        updated = inventory.replace(entry.binding_id, status=STATUS_UNSUPPORTED,
+                                    secret_name=None, reason=reason)
+        return updated, _map_finding(entry.span, reason, entry)
     if not valid_secret_name(mapped.secret):
         reason = (
             f"secret name for credential ID `{cred_id}` is not a valid "
@@ -452,9 +497,10 @@ def _colliding_ids(credential_map: CredentialMap | None) -> set[str]:
     for cred_id, mapped in credential_map.entries.items():
         # Invalid names are their own finding; they do not collide with a
         # valid name that merely case-folds to the same text.
-        if not valid_secret_name(mapped.secret):
-            continue
-        folded.setdefault(mapped.secret.casefold(), []).append(cred_id)
+        for name in mapped_names(mapped):
+            if not valid_secret_name(name):
+                continue
+            folded.setdefault(name.casefold(), []).append(cred_id)
     colliding: set[str] = set()
     for ids in folded.values():
         if len(ids) > 1:
@@ -493,17 +539,33 @@ def _validate_map(data: object) -> CredentialMap:
             "credential map must contain exactly schema_version and credentials"
         )
     version = data["schema_version"]
-    if type(version) is not int or version != 1:
-        raise CredentialMapError("credential map schema_version must be the integer 1")
+    if type(version) is not int or version not in (1, 2):
+        raise CredentialMapError("credential map schema_version must be the integer 1 or 2")
     raw_credentials = data["credentials"]
     if not isinstance(raw_credentials, dict):
         raise CredentialMapError("credential map credentials must be an object")
-    entries: dict[str, MappedSecret] = {}
+    entries: dict[str, MappedSecret | MappedUsernamePassword] = {}
     for cred_id, spec in raw_credentials.items():
         if not isinstance(cred_id, str) or not valid_credential_id(cred_id):
             raise CredentialMapError(
                 f"credential map key {cred_id!r} is not a valid credential ID"
             )
+        if version == 2:
+            if not isinstance(spec, dict):
+                raise CredentialMapError("typed credential entry must be an object")
+            kind = spec.get("type")
+            if kind == "string" and set(spec) == {"type", "secret"}:
+                names = (spec["secret"],)
+                mapped = MappedSecret(spec["secret"])
+            elif kind == "usernamePassword" and set(spec) == {"type", "username_secret", "password_secret"}:
+                names = (spec["username_secret"], spec["password_secret"])
+                mapped = MappedUsernamePassword(*names)
+            else:
+                raise CredentialMapError("invalid typed credential entry shape or type")
+            if not all(isinstance(name, str) and valid_secret_name(name) for name in names):
+                raise CredentialMapError("invalid typed credential secret name")
+            entries[cred_id] = mapped
+            continue
         if not isinstance(spec, dict) or set(spec) != {"secret"}:
             raise CredentialMapError(
                 f"credential map entry {cred_id!r} must be an object with exactly 'secret'"
@@ -514,4 +576,7 @@ def _validate_map(data: object) -> CredentialMap:
                 f"credential map secret for {cred_id!r} must be a string"
             )
         entries[cred_id] = MappedSecret(secret=secret)
-    return CredentialMap(entries=entries)
+    result = CredentialMap(entries=entries, schema_version=version)
+    if version == 2 and _colliding_ids(result):
+        raise CredentialMapError("typed credential secret names must not collide")
+    return result

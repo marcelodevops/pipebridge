@@ -140,6 +140,7 @@ class CredentialBinding:
     source_path: str | None = None
     call_chain: tuple[str, ...] = ()
     variables: tuple[str, ...] = ()
+    mapped_roles: tuple[tuple[str, str, str], ...] = ()
 
 
 @dataclass
