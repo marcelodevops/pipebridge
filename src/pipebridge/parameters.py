@@ -142,3 +142,42 @@ def inventory_section(tokens, span: Span) -> ParameterSection:
         return ParameterSection(span, tuple(declarations))
     except _Invalid as exc:
         return ParameterSection(span, issue=str(exc))
+
+
+def runtime_eligible(parsed) -> bool:
+    """Conservative standalone hosted shell/echo contract, with no composition."""
+    from .toolresolver import _reserved
+    from .analysis import JENKINS_VARIABLES
+    p = parsed.pipeline
+    sections = parsed.parameter_sections
+    if (p is None or p.blocked or parsed.has_blockers or not p.has_agent_any
+            or p.agent_label is not None or p.has_parallel or p.has_matrix or p.env
+            or parsed.credential_inventory.entries or parsed.library_inventory.libraries
+            or parsed.library_inventory.calls or parsed.tool_inventory.sections
+            or len(sections) != 1 or sections[0].issue or not sections[0].declarations):
+        return False
+    reserved = {n.casefold() for n in JENKINS_VARIABLES} | {
+        "path", "home", "user", "logname", "shell", "ifs", "shellopts", "bashopts",
+        "ps1", "ps2", "ps4", "pwd", "oldpwd", "cdpath", "globignore", "env",
+        "tmp", "temp", "tmpdir", "ci", "lang", "language", "term", "pager", "editor",
+        "gconv_path", "locpath", "hostname", "shlvl", "mail", "node_options",
+        "rubyopt", "perl5opt", "perl5lib", "npm_config_prefix", "boto_config", "params",
+        "prompt_command", "histfile", "inputrc", "zshenv", "zshdotdir", "bats_lib_path",
+    }
+    for item in sections[0].declarations:
+        n = item.name.casefold()
+        if (_reserved(item.name, gradle=True) or n in reserved or n.startswith(
+                ("bash", "github_", "runner_", "actions_", "git_", "ssh_", "sudo_",
+                 "lc_", "xdg_", "ssl_", "curl_", "node_", "npm_", "aws_", "docker_",
+                 "systemd_", "java_", "maven_", "ruby", "perl", "pip_", "go_", "kube"))):
+            return False
+    for stage in p.stages:
+        if (stage.blocked or stage.when is not None or stage.env or stage.has_agent_any
+                or stage.agent_label is not None or not stage.steps):
+            return False
+        for step in stage.steps:
+            if (step.kind not in ("sh", "echo") or step.script_path is not None
+                    or step.credential_binding_ids or re.search(
+                        r"\b(?:params|GITHUB_ENV|GITHUB_PATH|GITHUB_OUTPUT)\b", step.text, re.I)):
+                return False
+    return bool(p.stages)
