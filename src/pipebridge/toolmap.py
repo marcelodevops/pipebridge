@@ -36,6 +36,17 @@ _TOOL_VALUES = {
     "maven_configuration": "accept-generated-toolchain-and-isolated-settings",
 }
 
+_MAVEN_VALUES = {
+    "type": "maven",
+    "adapter": "apache-maven-pinned-archive",
+    "distribution": "apache",
+    "package": "binary-tar-gz",
+    "architecture": "x64",
+    "integrity": "pinned-sha512",
+}
+MAVEN_VERSION = "3.9.11"
+MAVEN_SHA512 = "bcfe4fe305c962ace56ac7b5fc7a08b87d5abd8b7e89027ab251069faebee516b0ded8961445d6d91ec1985dfe30f8153268843c89aa392733d1a3ec956c9978"
+
 
 class ToolMapError(PipebridgeError):
     """A bounded, content-free error for an unreadable or invalid tool map."""
@@ -63,10 +74,32 @@ class ToolEntry:
 
 
 @dataclass(frozen=True)
+class MavenToolEntry:
+    tool_type: Literal["maven"]
+    installation: str
+    adapter: Literal["apache-maven-pinned-archive"]
+    version: str
+    distribution: Literal["apache"]
+    package: Literal["binary-tar-gz"]
+    architecture: Literal["x64"]
+    integrity: Literal["pinned-sha512"]
+
+
+def valid_maven_entry(entry: MavenToolEntry) -> bool:
+    return (entry.tool_type == "maven" and entry.adapter == "apache-maven-pinned-archive"
+            and entry.distribution == "apache" and entry.package == "binary-tar-gz"
+            and entry.architecture == "x64" and entry.integrity == "pinned-sha512"
+            and entry.version == MAVEN_VERSION and valid_tool_installation(entry.installation))
+
+
+MappedToolEntry = ToolEntry | MavenToolEntry
+
+
+@dataclass(frozen=True)
 class ToolMap:
     schema_version: Literal[1]
     runner_contract: ToolRunnerContract
-    entries: dict[tuple[str, str], ToolEntry]
+    entries: dict[tuple[str, str], MappedToolEntry]
     source_path: str | None = None
     source_sha256: str | None = None
     entry_pointers: dict[tuple[str, str], str] = field(default_factory=dict)
@@ -186,22 +219,33 @@ def load_tool_map(path: Path) -> ToolMap:
     tools = data["tools"]
     if not isinstance(tools, list) or not 1 <= len(tools) <= 32:
         raise ToolMapError("tool map tools must be an array of 1..32 entries")
-    entries: dict[tuple[str, str], ToolEntry] = {}
+    entries: dict[tuple[str, str], MappedToolEntry] = {}
     pointers: dict[tuple[str, str], str] = {}
     for index, raw_entry in enumerate(tools):
         context = f"tools[{index}]"
-        entry = _object(raw_entry, set(_TOOL_VALUES) | {"installation", "version"}, context)
-        _fixed_values(entry, _TOOL_VALUES, context)
+        is_maven = isinstance(raw_entry, dict) and raw_entry.get("type") == "maven"
+        fixed = _MAVEN_VALUES if is_maven else _TOOL_VALUES
+        entry = _object(raw_entry, set(fixed) | {"installation", "version"}, context)
+        _fixed_values(entry, fixed, context)
         name = entry["installation"]
         if not valid_tool_installation(name):
             raise ToolMapError(f"tool map {context}.installation must be 1..128 characters without controls or expressions")
         version = entry["version"]
-        if not valid_jdk_version(version):
+        if is_maven and version != MAVEN_VERSION:
+            raise ToolMapError(f"tool map {context}.version must match a reviewed Maven release pin")
+        if not is_maven and not valid_jdk_version(version):
             raise ToolMapError(f"tool map {context}.version must be an exact 17/21 patch+build version")
         identity = (entry["type"], name)
         if identity in entries:
             raise ToolMapError("tool map contains a duplicate tool identity")
         pointers[identity] = f"/tools/{index}"
+        if is_maven:
+            entries[identity] = MavenToolEntry(
+                tool_type=entry["type"], installation=name, adapter=entry["adapter"],
+                version=version, distribution=entry["distribution"], package=entry["package"],
+                architecture=entry["architecture"], integrity=entry["integrity"],
+            )
+            continue
         entries[identity] = ToolEntry(
             tool_type=entry["type"], installation=name, adapter=entry["adapter"],
             version=version, distribution=entry["distribution"], package=entry["package"],

@@ -6,6 +6,7 @@ import json
 import unicodedata
 
 from .toolresolver import resolve_tools
+from .toolmap import MAVEN_SHA512, MAVEN_VERSION, MavenToolEntry
 
 _ACTION = {
     "uses": "actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c",
@@ -27,6 +28,13 @@ def tools_section(analysis) -> dict | None:
         "entries": [asdict(entry) for entry in resolution.entries],
         "map_metadata": asdict(resolution.map_metadata) if resolution.map_metadata else None,
         "action": dict(_ACTION),
+        **({"maven_adapter": {
+            "version": MAVEN_VERSION,
+            "archive_sha512": MAVEN_SHA512,
+            "conversion_enabled": False,
+            "runtime_verification": "not_performed",
+            "integrity": "Reviewed distribution pin; not publisher signature verification.",
+        }} if any(isinstance(entry.requested, MavenToolEntry) for entry in resolution.entries) else {}),
         "static_eligible": resolution.static_eligible,
         "runtime_verification": "not_performed",
         "conversion_enabled": analysis.tools_enabled,

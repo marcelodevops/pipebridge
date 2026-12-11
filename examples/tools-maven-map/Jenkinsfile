@@ -1,0 +1,13 @@
+pipeline {
+    agent any
+    tools {
+        maven 'Corporate Maven'
+    }
+    stages {
+        stage('Build') {
+            steps {
+                sh 'mvn --version'
+            }
+        }
+    }
+}

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "runner_contract": {
+    "runs_on": "ubuntu-latest",
+    "os": "linux",
+    "architecture": "x64",
+    "installation": "setup-action-download",
+    "acknowledged": true
+  },
+  "tools": [
+    {
+      "type": "maven",
+      "installation": "Corporate Maven",
+      "adapter": "apache-maven-pinned-archive",
+      "version": "3.9.11",
+      "distribution": "apache",
+      "package": "binary-tar-gz",
+      "architecture": "x64",
+      "integrity": "pinned-sha512"
+    }
+  ]
+}
