@@ -138,6 +138,7 @@ def analyze_source(
     enable_tools: bool = False,
     enable_stage_tools: bool = False,
     enable_maven_tools: bool = False,
+    enable_gradle_tools: bool = False,
 ) -> AnalysisResult:
     """Parse and analyze a Jenkinsfile, producing ordered findings.
 
@@ -185,7 +186,8 @@ def analyze_source(
         # Static mapping never changes source inventory.
         result.tool_resolution = resolve_tools(result, tool_map, allow_graph=enable_tools is True,
                                                allow_stage=enable_tools is True and enable_stage_tools is True,
-                                               allow_maven=enable_tools is True and enable_maven_tools is True)
+                                               allow_maven=enable_tools is True and enable_maven_tools is True,
+                                               allow_gradle=enable_tools is True and enable_gradle_tools is True)
         # Only clear exact source-matched tools findings after explicit opt-in,
         # complete static eligibility, and an otherwise runnable job graph.
         # The original source blocker remains in the resolution provenance.

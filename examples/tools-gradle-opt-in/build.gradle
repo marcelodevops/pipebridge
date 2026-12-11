@@ -1,0 +1,9 @@
+tasks.register('probe') {
+    doLast {
+        assert gradle.gradleVersion == '8.14.3'
+        assert System.getProperty('java.runtime.version') in ['17.0.13+11', '17.0.13+11-LTS']
+        assert new File(System.getProperty('java.home')).canonicalFile == new File(System.getenv('JAVA_HOME')).canonicalFile
+        assert gradle.gradleUserHomeDir.canonicalFile == new File(System.getenv('GRADLE_USER_HOME')).canonicalFile
+        println('PIPEBRIDGE_GRADLE_PROBE_OK')
+    }
+}

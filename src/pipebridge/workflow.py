@@ -657,10 +657,15 @@ def _generate_steps(
             steps.extend(eval_lines)
             gate_if = f"steps.{eval_id}.outputs.run == 'true'"
         for idx, step in enumerate(stage.steps, start=1):
-            if tool_resolution is not None and tool_resolution.maven_scoped and tool_resolution.static_eligible:
-                from .mavenadapter import SCRIPT_PATH
+            if tool_resolution is not None and (tool_resolution.maven_scoped or tool_resolution.gradle_scoped) and tool_resolution.static_eligible:
+                if tool_resolution.gradle_scoped:
+                    from .gradleadapter import SCRIPT_PATH
+                    build_tool = "Gradle"
+                else:
+                    from .mavenadapter import SCRIPT_PATH
+                    build_tool = "Maven"
                 ref = (output_dir / SCRIPT_PATH).as_posix() if output_dir is not None else SCRIPT_PATH
-                checks = [{"name": "Verify selected Maven before consumer",
+                checks = [{"name": f"Verify selected {build_tool} before consumer",
                            "shell": "bash",
                            "run": 'python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" verify',
                            "env": {"PIPEBRIDGE_TOOL_SCRIPT": escape_github_expressions(ref),

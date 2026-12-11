@@ -86,10 +86,11 @@ class ToolResolution:
     source_blockers: tuple[Finding, ...]
     stage_scoped: bool = False
     maven_scoped: bool = False
+    gradle_scoped: bool = False
 
     @property
     def static_eligible(self) -> bool:
-        return (len(self.entries) in ((2,) if self.maven_scoped else (1, 2) if self.stage_scoped else (1,))
+        return (len(self.entries) in ((2,) if (self.maven_scoped or self.gradle_scoped) else (1, 2) if self.stage_scoped else (1,))
                 and not self.issues and all(entry.status == "mapped" for entry in self.entries))
 
     @property
@@ -118,18 +119,18 @@ def _stage_owners(pipeline: Pipeline | None) -> list[tuple[Stage, tuple[ToolOwne
     return result
 
 
-def _reserved(name: str) -> bool:
+def _reserved(name: str, *, gradle: bool = False) -> bool:
     folded = name.casefold()
-    return folded in _RESERVED or folded.startswith(
+    return (gradle and folded.startswith(("gradle_", "org_gradle_project_"))) or folded in _RESERVED or folded.startswith(
         ("java_home_", "python", "ld_", "dyld_", "pipebridge_", "pb_scope_")
     )
 
 
-def _collisions(analysis: AnalysisResult, stages) -> tuple[ToolEnvironmentCollision, ...]:
+def _collisions(analysis: AnalysisResult, stages, *, gradle: bool = False) -> tuple[ToolEnvironmentCollision, ...]:
     found = [ToolEnvironmentCollision(
         e.name, e.kind, e.span, e.source_path, e.owners,
         e.binding_id, e.call_chain, e.stage_name,
-    ) for e in analysis.tool_inventory.environment if _reserved(e.name)]
+    ) for e in analysis.tool_inventory.environment if _reserved(e.name, gradle=gradle)]
     source_paths = {s.source_path for s in analysis.tool_inventory.sections}
     source_path = next(iter(source_paths)) if len(source_paths) == 1 else None
     scopes = [(analysis.pipeline.env, ())] if analysis.pipeline is not None else []
@@ -138,12 +139,12 @@ def _collisions(analysis: AnalysisResult, stages) -> tuple[ToolEnvironmentCollis
                     if e.kind == "environment"}
     for env, owners in scopes:
         for var in env:
-            if _reserved(var.name) and (var.name, owners) not in retained_env:
+            if _reserved(var.name, gradle=gradle) and (var.name, owners) not in retained_env:
                 found.append(ToolEnvironmentCollision(var.name, "environment", var.span, source_path, owners))
     for stage, owners in stages:
         if stage.matrix is not None:
             for axis in stage.matrix.axes:
-                if _reserved(axis.name):
+                if _reserved(axis.name, gradle=gradle):
                     found.append(ToolEnvironmentCollision(axis.name, "matrix_axis", axis.span, source_path, owners))
     owners_by_stage = {id(stage): owners for stage, owners in stages}
     for binding in analysis.credential_inventory.entries:
@@ -152,7 +153,7 @@ def _collisions(analysis: AnalysisResult, stages) -> tuple[ToolEnvironmentCollis
             binding.binding_id, owners_by_stage.get(id(stage), ()))
         names = (*binding.variables, *((binding.variable,) if binding.variable else ()))
         for name in dict.fromkeys(names):
-            if _reserved(name):
+            if _reserved(name, gradle=gradle):
                 found.append(ToolEnvironmentCollision(
                     name, "credential", binding.span, binding.source_path or source_path,
                     owners, binding.binding_id, binding.call_chain, binding.stage_name,
@@ -164,7 +165,7 @@ def _collisions(analysis: AnalysisResult, stages) -> tuple[ToolEnvironmentCollis
     )))
 
 
-def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_graph: bool = False, allow_stage: bool = False, allow_maven: bool = False) -> ToolResolution:
+def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_graph: bool = False, allow_stage: bool = False, allow_maven: bool = False, allow_gradle: bool = False) -> ToolResolution:
     """Resolve exact identities against a validated ToolMap, without changing inputs.
 
     Tools-only static eligibility ignores unrelated source blockers, which are
@@ -209,14 +210,16 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_g
     has_tools = bool(inventory.sections or inventory.entries)
     stage_scoped = allow_stage is True and any(s.scope != "pipeline" for s in inventory.sections)
     maven_scoped = allow_maven is True and any(d.tool_type == "maven" for d in inventory.entries)
+    gradle_scoped = allow_gradle is True and any(d.tool_type == "gradle" for d in inventory.entries)
     if has_tools:
         for issue in mapping_issues:
             gate(issue.status, issue.reason)
-        if maven_scoped:
-            if (stage_scoped or len(inventory.sections) != 1 or len(inventory.entries) != 2
-                    or {d.tool_type for d in inventory.entries} != {"jdk", "maven"}
+        if maven_scoped or gradle_scoped:
+            build_tool = "gradle" if gradle_scoped else "maven"
+            if (maven_scoped and gradle_scoped or stage_scoped or len(inventory.sections) != 1 or len(inventory.entries) != 2
+                    or {d.tool_type for d in inventory.entries} != {"jdk", build_tool}
                     or any(d.scope != "pipeline" or d.owners for d in inventory.entries)):
-                gate("unsupported_scope", "maven_requires_pipeline_jdk_and_maven_pair")
+                gate("unsupported_scope", f"{build_tool}_requires_pipeline_jdk_and_{build_tool}_pair")
             if (not analysis.job_graph.is_legacy_sequential
                     or analysis.credential_inventory.entries
                     or analysis.library_inventory.calls or analysis.library_inventory.operations
@@ -224,7 +227,7 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_g
                                or step.script_path is not None or step.credential_binding_ids
                                or (step.kind == "sh" and any(name in step.text for name in ("GITHUB_ENV", "GITHUB_PATH")))
                                for step in stage.steps) for stage, _ in stages)):
-                gate("unsupported_scope", "maven_requires_sequential_literal_shell_without_credentials_or_libraries")
+                gate("unsupported_scope", f"{build_tool}_requires_sequential_literal_shell_without_credentials_or_libraries")
         elif stage_scoped:
             stage_sections = [s for s in inventory.sections if s.scope == "stage" and len(s.owners) == 1]
             pipeline_sections = [s for s in inventory.sections if s.scope == "pipeline" and not s.owners]
@@ -286,7 +289,7 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_g
                 or any(f.code == PB_WHEN for f in analysis.findings)):
             gate("unsupported_scope", "tools_when_integration_pending")
 
-    collisions = _collisions(analysis, stages) if has_tools else ()
+    collisions = _collisions(analysis, stages, gradle=gradle_scoped) if has_tools else ()
     if collisions:
         gate("environment_collision", "reserved_environment_name")
     # Retained names prove collisions, never completeness of diagnostic scopes.
@@ -306,7 +309,7 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_g
                          and isinstance(tool_map.entries.get((declaration.tool_type, declaration.installation)), MavenToolEntry))
         gradle_mapping = (declaration.tool_type == "gradle" and tool_map is not None
                           and isinstance(tool_map.entries.get((declaration.tool_type, declaration.installation)), GradleToolEntry))
-        if gradle_mapping:
+        if gradle_mapping and not gradle_scoped:
             local.append(ToolEligibilityIssue("unsupported_declaration", "gradle_runtime_integration_pending"))
         if maven_mapping and not maven_scoped:
             local.append(ToolEligibilityIssue("unsupported_declaration", "maven_runtime_integration_pending"))
@@ -341,5 +344,5 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_g
                                tool_map.runner_contract) if tool_map is not None else None
     return ToolResolution(
         tuple(results), all_issues, collisions, unused, metadata, analysis.source_sha256,
-        tuple(f for f in analysis.findings if f.is_blocker), stage_scoped, maven_scoped,
+        tuple(f for f in analysis.findings if f.is_blocker), stage_scoped, maven_scoped, gradle_scoped,
     )
