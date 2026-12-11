@@ -52,10 +52,15 @@ jobs:
               assert os.environ["PIPEBRIDGE_EVENT"] == "workflow_dispatch"
               values = json.loads(os.environ["PIPEBRIDGE_INPUTS_JSON"])
               raw = json.loads(os.environ["PIPEBRIDGE_EVENT_INPUTS_JSON"])
-              schema = {'TEXT': ('string', []), 'PAYLOAD': ('string', []), 'FLAG': ('booleanParam', []), 'MODE': ('choice', ['3.10', 'true'])}
+              schema = {'TEXT': ('string', [], True), 'PAYLOAD': ('string', [], False), 'FLAG': ('booleanParam', [], False), 'MODE': ('choice', ['3.10', 'true'], False)}
               assert isinstance(values, dict) and isinstance(raw, dict)
-              assert set(values) == set(raw) == set(schema)
-              for name, (kind, choices) in schema.items():
+              assert set(values) == set(raw) and set(values) <= set(schema)
+              for name, (kind, choices, empty_default) in schema.items():
+                  if name not in values:
+                      # GitHub omits empty strings from both contexts, including explicit
+                      # empty submissions. Accept only the semantically identical default.
+                      assert empty_default
+                      continue
                   value = values[name]
                   if kind == "booleanParam":
                       assert type(value) is bool and raw[name] == str(value).lower()

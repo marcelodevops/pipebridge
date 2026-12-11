@@ -58,9 +58,14 @@ The workflow exposes typed manual dispatch inputs with explicit defaults.
 A first step, before implicit checkout, validates both the typed inputs context
 and the original string-valued event context. Exact key sets, Boolean types,
 string values, choices, size and control-character constraints must match;
-empty strings are distinct from missing keys. If GitHub omits an input from the
-event payload, the guard fails closed; the actual hosted default/empty behavior
-is part of the next live probe. Diagnostics contain no input values.
+GitHub-hosted evidence showed that an explicitly empty string with an empty
+default is omitted from both contexts, as is an unsubmitted empty default.
+The guard accepts only this equivalent omission (both contexts absent and
+the declaration has an empty string default). One-sided omissions, missing
+non-empty defaults and missing Boolean/choice inputs still fail closed.
+An empty override of a non-empty default is not accepted if omitted by GitHub.
+The guard's diagnostic contains no input values; GitHub itself may log the
+step environment. Never use these inputs for secrets.
 The consumer receives each input via its step environment, not shell source.
 The preflight and checkout do not receive parameter variables. This does not
 sandbox arbitrary source shell commands: review how scripts consume their

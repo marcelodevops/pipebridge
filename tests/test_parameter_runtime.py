@@ -116,3 +116,27 @@ def test_guard_rejects_malformed_context():
         text=True, capture_output=True)
     assert result.returncode != 0
     assert result.stderr == "Invalid workflow dispatch inputs\n"
+
+
+def test_hosted_empty_default_omitted_in_both_contexts():
+    # GitHub dispatch logs show that explicit empty string and omitted empty
+    # default both produce this exact context shape.
+    outcome = guard_run(dict(FLAG=False, MODE="3.10"), dict(FLAG="false", MODE="3.10"))
+    assert outcome.returncode == 0, outcome.stderr
+
+
+def test_missing_boolean_is_not_an_empty_default():
+    outcome = guard_run(dict(TEXT="", MODE="3.10"), dict(TEXT="", MODE="3.10"))
+    assert outcome.returncode != 0
+
+
+def test_missing_nonempty_string_default_remains_blocked():
+    workflow, _ = generated(SOURCE.replace("defaultValue: ''", "defaultValue: 'required-value'"))
+    guard = workflow["jobs"]["migrated-pipeline"]["steps"][0]
+    result = subprocess.run(["bash", "-eo", "pipefail", "-c", guard["run"]],
+        env={**os.environ, "PIPEBRIDGE_EVENT": "workflow_dispatch",
+             "PIPEBRIDGE_INPUTS_JSON": '{"FLAG":false,"MODE":"3.10"}',
+             "PIPEBRIDGE_EVENT_INPUTS_JSON": '{"FLAG":"false","MODE":"3.10"}'},
+        text=True, capture_output=True)
+    assert result.returncode != 0
+    assert result.stderr == "Invalid workflow dispatch inputs\n"
