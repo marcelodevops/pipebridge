@@ -132,6 +132,18 @@ def build_report(analysis, source_path: str, validation: dict | None) -> dict:
         "validation": validation,
     }
 
+    sections = getattr(analysis, "parameter_sections", [])
+    if sections:
+        report["parameters"] = {
+            "conversion_enabled": False,
+            "runtime_verification": "not_performed",
+            "sections": [{"source_line": section.span.line, "source_col": section.span.col,
+                          "issue": section.issue, "declarations": [
+                              {"name": item.name, "type": item.kind, "default": item.default,
+                               "description": item.description, "choices": list(item.choices),
+                               "source_line": item.span.line, "source_col": item.span.col}
+                              for item in section.declarations]} for section in sections],
+        }
     tools = tools_section(analysis)
     if tools is not None:
         report["tools"] = tools
@@ -661,6 +673,15 @@ def render_markdown_report(report: dict) -> str:
         lines.append("| — | — | — | No declarative pipeline was parsed. |")
     lines.append("")
 
+    if "parameters" in report:
+        lines.extend(["## Parameter inventory (review only)", "",
+                      "Parameters are not translated; the workflow remains disabled.", ""])
+        for section in report["parameters"]["sections"]:
+            lines.append(f"- Section at line {section['source_line']}: " +
+                         (section["issue"] or "literal declarations retained in JSON report"))
+            for item in section["declarations"]:
+                lines.append(f"  - {_md_cell(item['name'])}: {item['type']} (line {item['source_line']})")
+        lines.append("")
     if "tools" in report:
         lines.extend(markdown_tools(report["tools"]))
 

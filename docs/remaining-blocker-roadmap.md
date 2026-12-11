@@ -75,6 +75,8 @@ Tests: version commands, pipeline/stage overrides, multiple tools, PATH restorat
 
 ## 5. Parameters: inputs plus a typed consumer model
 
+The first bounded inventory slice and subsequent gates are specified in [parameter translation design](parameter-translation-design.md).
+
 GitHub supports typed workflow_dispatch inputs [G5]. Proposed first forms: literal string, boolean, and choice definitions. Preserve descriptions, defaults, choice membership, and exact string bytes; verify Jenkins boolean/string conversion at each consumer. Quote YAML scalar-looking defaults and names.
 
 A definition alone does not migrate params references. Add a bounded parameter-reference node so sh arguments, helpers, env values, and conditions can consume inputs without string-splicing untrusted text into shell commands.
