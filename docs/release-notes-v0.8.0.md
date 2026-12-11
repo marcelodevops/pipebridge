@@ -1,7 +1,7 @@
 # Release notes — pipebridge v0.8.0 (ALPHA)
 
-**Status: release candidate, not published.** The published v0.7.0 remains
-available. This candidate does not change earlier releases or tags.
+**Status: [published alpha prerelease](https://github.com/marcelodevops/pipebridge/releases/tag/v0.8.0).**
+Earlier releases and tags remain unchanged. See [release verification](release-verification-v0.8.0.md).
 
 ## What's new since v0.7.0
 
@@ -46,10 +46,7 @@ and environment before consumer steps. Gradle uses private user home.
 - Existing matrix, workspace, credential, shared-library and other unsupported
   construct boundaries remain in force.
 
-## Publication gate
+## Publication verification
 
-Review the candidate PR and its standard CI. Build wheel and source
-distribution from the final merged commit, independently install and smoke-test
-both, verify digests, and only then publish an alpha prerelease with SHA256SUMS.
-Record post-publication verification separately. No tag, release, or upload is
-created by this candidate.
+See [release verification](release-verification-v0.8.0.md) for the tagged commit,
+CI, artifact digests and post-publication checks.

@@ -20,18 +20,19 @@ Requires Python 3.10+ (CI tests 3.10 and 3.13).
 
 ### From a GitHub release wheel
 
-The [v0.7.0 alpha release](https://github.com/marcelodevops/pipebridge/releases/tag/v0.7.0) is the newest published release (prerelease):
+The [v0.8.0 alpha release](https://github.com/marcelodevops/pipebridge/releases/tag/v0.8.0) is the newest published release (prerelease):
 
 ```sh
-pip install https://github.com/marcelodevops/pipebridge/releases/download/v0.7.0/pipebridge-0.7.0-py3-none-any.whl
+pip install https://github.com/marcelodevops/pipebridge/releases/download/v0.8.0/pipebridge-0.8.0-py3-none-any.whl
 # or, for an isolated CLI:
-pipx install https://github.com/marcelodevops/pipebridge/releases/download/v0.7.0/pipebridge-0.7.0-py3-none-any.whl
+pipx install https://github.com/marcelodevops/pipebridge/releases/download/v0.8.0/pipebridge-0.8.0-py3-none-any.whl
 ```
 
 The attached `SHA256SUMS` file lets you verify the download. pipebridge is not published to PyPI. Bounded declarative `matrix` support is now available in the published `v0.7.0` alpha prerelease.
 
-The v0.8.0 release candidate adds bounded `when` and explicit tools opt-ins; see
-[release notes](docs/release-notes-v0.8.0.md). It is not published yet.
+The v0.8.0 release adds bounded `when` and explicit tools opt-ins; see
+[release notes](docs/release-notes-v0.8.0.md) and
+[release verification](docs/release-verification-v0.8.0.md).
 
 ### From source
 
@@ -47,7 +48,7 @@ Verify:
 
 ```sh
 pipebridge --version
-# pipebridge 0.7.0 from the published wheel; 0.8.0 from the release-candidate source
+# pipebridge 0.8.0
 ```
 
 ## CLI
