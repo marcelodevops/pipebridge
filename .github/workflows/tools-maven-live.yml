@@ -1,0 +1,64 @@
+# Disposable runtime experiment; not generated or enabled by Pipebridge.
+name: Maven exact distribution runtime probe
+'on':
+  push:
+    branches:
+      - feat/tools-maven-probe
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [positive, corrupt]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install exact Temurin JDK
+        id: jdk
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+        with:
+          distribution: temurin
+          architecture: x64
+          java-package: jdk
+          java-version: 17.0.13+11
+          cache-jdk: 'false'
+          check-latest: 'false'
+          force-download: 'true'
+          overwrite-settings: 'false'
+          problem-matcher: 'false'
+          set-default: 'true'
+          settings-path: ${{ runner.temp }}/pipebridge-maven-jdk
+          verify-signature: 'true'
+      - name: Verify exact JDK
+        env:
+          PIPEBRIDGE_EXPECTED_JAVA: 17.0.13+11
+          PIPEBRIDGE_JAVA_PATH: ${{ steps.jdk.outputs.path }}
+          PIPEBRIDGE_JAVA_VERSION: ${{ steps.jdk.outputs.version }}
+        run: python3 examples/tools-opt-in/jdk17/scripts/pipebridge_tools.py jdk
+      - name: Download fixed Apache distribution
+        run: |
+          url=$(python3 -c 'import runpy; print(runpy.run_path("experiments/tools-maven/install.py")["URL"])')
+          curl --fail --silent --show-error --proto '=https' --max-time 180 --output "$RUNNER_TEMP/maven.tar.gz" "$url"
+      - name: Corrupt archive for negative control
+        if: matrix.scenario == 'corrupt'
+        run: printf 'corrupt' >> "$RUNNER_TEMP/maven.tar.gz"
+      - name: Verify digest and install exact Maven
+        run: python3 experiments/tools-maven/install.py install --archive "$RUNNER_TEMP/maven.tar.gz"
+      - name: Verify Maven in later consumer
+        run: |
+          python3 experiments/tools-maven/install.py verify
+          mvn --version
+          printf 'consumer-ran\n' > "$RUNNER_TEMP/pb-maven-consumer"
+      - name: Verify Maven and workspace in another consumer
+        run: |
+          python3 experiments/tools-maven/install.py verify
+          test -f "$RUNNER_TEMP/pb-maven-consumer"
+          test -f "$GITHUB_WORKSPACE/pyproject.toml"

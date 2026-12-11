@@ -1,0 +1,94 @@
+"""Disposable exact Maven distribution probe; not a production adapter."""
+import argparse
+import hashlib
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+VERSION = "3.9.11"
+ROOT = f"apache-maven-{VERSION}"
+URL = f"https://archive.apache.org/dist/maven/maven-3/{VERSION}/binaries/{ROOT}-bin.tar.gz"
+SHA512 = "bcfe4fe305c962ace56ac7b5fc7a08b87d5abd8b7e89027ab251069faebee516b0ded8961445d6d91ec1985dfe30f8153268843c89aa392733d1a3ec956c9978"
+
+
+def extract_verified(archive: Path, destination: Path, digest: str = SHA512) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{128}", digest):
+        raise ValueError("Invalid SHA-512 pin")
+    if destination.exists() or destination.is_symlink():
+        raise ValueError("Destination already exists")
+    with archive.open("rb") as stream:
+        hasher = hashlib.sha512()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            hasher.update(chunk)
+        if hasher.hexdigest() != digest:
+            raise ValueError("Maven archive SHA-512 mismatch")
+        stream.seek(0)
+        with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+            base = Path(staging)
+            with tarfile.open(fileobj=stream, mode="r:gz") as tar:
+                seen = set()
+                for entry in tar:
+                    parts = PurePosixPath(entry.name).parts
+                    if (not parts or parts[0] != ROOT or ".." in parts
+                            or parts in seen or not (entry.isdir() or entry.isfile())):
+                        raise ValueError(f"Unsafe Maven archive member: {entry.name}")
+                    seen.add(parts)
+                    target = base.joinpath(*parts)
+                    if entry.isdir():
+                        target.mkdir(parents=True, exist_ok=True)
+                    else:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        with tar.extractfile(entry) as source, target.open("xb") as output:
+                            shutil.copyfileobj(source, output)
+                        target.chmod(0o755 if entry.mode & 0o111 else 0o644)
+            home = base / ROOT
+            if not (home / "bin/mvn").is_file() or not os.access(home / "bin/mvn", os.X_OK):
+                raise ValueError("Maven executable missing")
+            home.rename(destination)
+    return destination
+
+
+def verify(home: Path) -> None:
+    expected = (home / "bin/mvn").resolve(strict=True)
+    actual = shutil.which("mvn")
+    if not actual or Path(actual).resolve() != expected:
+        raise ValueError("Maven PATH mismatch")
+    if os.environ.get("MAVEN_HOME") != str(home):
+        raise ValueError("MAVEN_HOME mismatch")
+    output = subprocess.check_output([str(expected), "--version"], text=True, timeout=30)
+    clean = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    if not re.search(rf"^Apache Maven {re.escape(VERSION)}(?:\s|$)", clean, re.M):
+        raise ValueError("Maven version mismatch")
+    reported = re.search(r"^Maven home: (.+)$", clean, re.M)
+    if not reported or Path(reported.group(1)).resolve() != home.resolve():
+        raise ValueError("Maven reported home mismatch")
+    print(f"Verified Apache Maven {VERSION} at {home}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("mode", choices=["install", "verify"])
+    parser.add_argument("--archive", type=Path)
+    args = parser.parse_args()
+    home = Path(os.environ["RUNNER_TEMP"]) / "pipebridge-maven-probe" / ROOT
+    if args.mode == "install":
+        if args.archive is None:
+            parser.error("--archive required")
+        home.parent.mkdir(mode=0o700, exist_ok=False)
+        extract_verified(args.archive, home)
+        env = dict(os.environ, MAVEN_HOME=str(home), PATH=f"{home / 'bin'}:{os.environ['PATH']}")
+        subprocess.run([os.sys.executable, __file__, "verify"], env=env, check=True)
+        with open(os.environ["GITHUB_ENV"], "a") as output:
+            output.write(f"MAVEN_HOME={home}\n")
+        with open(os.environ["GITHUB_PATH"], "a") as output:
+            output.write(f"{home / 'bin'}\n")
+    else:
+        verify(home)
+
+
+if __name__ == "__main__":
+    main()
