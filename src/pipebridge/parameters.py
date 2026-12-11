@@ -171,11 +171,16 @@ def runtime_eligible(parsed) -> bool:
                  "lc_", "xdg_", "ssl_", "curl_", "node_", "npm_", "aws_", "docker_",
                  "systemd_", "java_", "maven_", "ruby", "perl", "pip_", "go_", "kube"))):
             return False
+    declared = {item.name: item.kind for item in sections[0].declarations}
     for stage in p.stages:
         if (stage.blocked or stage.when is not None or stage.env or stage.has_agent_any
                 or stage.agent_label is not None or not stage.steps):
             return False
         for step in stage.steps:
+            if step.parameter_reference is not None and (
+                step.kind != "echo" or declared.get(step.parameter_reference) not in ("string", "choice")
+            ):
+                return False
             if (step.kind not in ("sh", "echo") or step.script_path is not None
                     or step.credential_binding_ids or re.search(
                         r"\b(?:params|GITHUB_ENV|GITHUB_PATH|GITHUB_OUTPUT)\b", step.text, re.I)):

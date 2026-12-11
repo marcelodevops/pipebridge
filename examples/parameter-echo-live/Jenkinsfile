@@ -1,0 +1,23 @@
+pipeline {
+    agent any
+    parameters {
+        string(name: 'MESSAGE', defaultValue: '')
+        string(name: 'PAYLOAD', defaultValue: '')
+        choice(name: 'MODE', choices: ['true', '3.10'])
+    }
+    stages {
+        stage('Print input as data') {
+            steps {
+                echo params.MESSAGE
+                echo(params.PAYLOAD)
+                echo params.MODE
+            }
+        }
+        stage('Verify isolation') {
+            steps {
+                sh 'test ! -e pb-echo-injection-marker'
+                sh 'printf "%s\\n" "::notice::pipebridge-echo-command-processing-restored"'
+            }
+        }
+    }
+}
