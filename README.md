@@ -323,8 +323,6 @@ Map that ID to a secret name in `credential-map.json`. The original schema 1 fil
 
 For schema 1, `schema_version` must be the integer `1`. `credentials` maps each Jenkins credential ID to an object with exactly one member, `secret`. The secret name must full-match `^[A-Z][A-Z0-9_]{0,99}$` and must not start with `GITHUB_`, `RUNNER_`, or `PIPEBRIDGE_`. pipebridge does not guess either name and never reads a secret value.
 
-### Jenkins credential discovery (metadata & mapping assistance)
-
 Schema 2 additionally accepts explicitly typed entries for static review:
 
 ```json
@@ -336,6 +334,8 @@ bindings retain their existing behavior. Username/password mappings appear in
 review reports only: the binding remains blocked (`PB-CRED`) and neither
 secret is emitted into the workflow. See the
 [design](docs/username-password-binding-design.md).
+
+### Jenkins credential discovery (metadata & mapping assistance)
 
 `pipebridge discover-credentials` is an explicit, opt-in command that queries read-only Jenkins Credentials REST API metadata to propose a reviewable credential map and provisioning checklist (schema 1 by default, preserving schema 2 when supplied). Existing `analyze` and `convert` commands remain 100% offline.
 

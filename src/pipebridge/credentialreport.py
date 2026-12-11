@@ -440,7 +440,7 @@ def build_credential_discovery_artifacts(
         name
         for spec in proposed_entries.values()
         for key, name in spec.items()
-        if key in {"secret", "username_secret", "password_secret"} and valid_secret_name(name)
+        if key == "secret" and valid_secret_name(name)
     ]
 
     report_json = {

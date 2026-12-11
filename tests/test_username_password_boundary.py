@@ -176,8 +176,9 @@ def test_discovery_preserves_typed_map(tmp_path):
     artifacts = build_credential_discovery_artifacts(discovery, mapping)
     assert artifacts.proposed_map == {"schema_version": 2, "credentials": {
         "registry-login": PAIR_MAP, "token": {"type": "string", "secret": "LEGACY_SECRET"}}}
-    assert set(artifacts.report_json["required_secrets"]) == {
-        "REGISTRY_USERNAME", "REGISTRY_PASSWORD", "LEGACY_SECRET"}
+    assert artifacts.report_json["required_secrets"] == ["LEGACY_SECRET"]
+    assert "gh secret set REGISTRY_USERNAME" not in artifacts.report_markdown
+    assert "gh secret set REGISTRY_PASSWORD" not in artifacts.report_markdown
     assert not artifacts.report_json["conversion_enabled"]
 
 
