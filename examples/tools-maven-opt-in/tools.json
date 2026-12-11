@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "runner_contract": {
+    "runs_on": "ubuntu-latest",
+    "os": "linux",
+    "architecture": "x64",
+    "installation": "setup-action-download",
+    "acknowledged": true
+  },
+  "tools": [
+    {
+      "type": "jdk",
+      "installation": "Corporate Java",
+      "adapter": "setup-java-temurin-jdk",
+      "version": "17.0.13+11",
+      "distribution": "temurin",
+      "package": "jdk",
+      "architecture": "x64",
+      "maven_configuration": "accept-generated-toolchain-and-isolated-settings"
+    },
+    {
+      "type": "maven",
+      "installation": "Corporate Maven",
+      "adapter": "apache-maven-pinned-archive",
+      "version": "3.9.11",
+      "distribution": "apache",
+      "package": "binary-tar-gz",
+      "architecture": "x64",
+      "integrity": "pinned-sha512"
+    }
+  ]
+}

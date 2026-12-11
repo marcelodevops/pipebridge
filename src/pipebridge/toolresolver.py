@@ -22,6 +22,7 @@ ToolStatus = Literal[
 ]
 _RESERVED = frozenset({
     "path", "java_home", "home", "maven_args", "m2_home", "maven_home",
+    "maven_opts", "maven_skip_rc", "maven_projectbasedir", "maven_config", "maven_base_dir",
     "runner_temp", "runner_tool_cache",
     "java_tool_options", "jdk_java_options", "_java_options", "classpath",
     "bash_env", "env", "gpg_home", "gnupghome", "node_options", "node_path",
@@ -84,10 +85,11 @@ class ToolResolution:
     source_sha256: str
     source_blockers: tuple[Finding, ...]
     stage_scoped: bool = False
+    maven_scoped: bool = False
 
     @property
     def static_eligible(self) -> bool:
-        return (len(self.entries) in ((1, 2) if self.stage_scoped else (1,))
+        return (len(self.entries) in ((2,) if self.maven_scoped else (1, 2) if self.stage_scoped else (1,))
                 and not self.issues and all(entry.status == "mapped" for entry in self.entries))
 
     @property
@@ -162,7 +164,7 @@ def _collisions(analysis: AnalysisResult, stages) -> tuple[ToolEnvironmentCollis
     )))
 
 
-def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_graph: bool = False, allow_stage: bool = False) -> ToolResolution:
+def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_graph: bool = False, allow_stage: bool = False, allow_maven: bool = False) -> ToolResolution:
     """Resolve exact identities against a validated ToolMap, without changing inputs.
 
     Tools-only static eligibility ignores unrelated source blockers, which are
@@ -201,10 +203,24 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_g
 
     has_tools = bool(inventory.sections or inventory.entries)
     stage_scoped = allow_stage is True and any(s.scope != "pipeline" for s in inventory.sections)
+    maven_scoped = allow_maven is True and any(d.tool_type == "maven" for d in inventory.entries)
     if has_tools:
         for issue in mapping_issues:
             gate(issue.status, issue.reason)
-        if stage_scoped:
+        if maven_scoped:
+            if (stage_scoped or len(inventory.sections) != 1 or len(inventory.entries) != 2
+                    or {d.tool_type for d in inventory.entries} != {"jdk", "maven"}
+                    or any(d.scope != "pipeline" or d.owners for d in inventory.entries)):
+                gate("unsupported_scope", "maven_requires_pipeline_jdk_and_maven_pair")
+            if (not analysis.job_graph.is_legacy_sequential
+                    or analysis.credential_inventory.entries
+                    or analysis.library_inventory.calls or analysis.library_inventory.operations
+                    or any(not stage.steps or any(step.kind not in ("sh", "echo")
+                               or step.script_path is not None or step.credential_binding_ids
+                               or (step.kind == "sh" and any(name in step.text for name in ("GITHUB_ENV", "GITHUB_PATH")))
+                               for step in stage.steps) for stage, _ in stages)):
+                gate("unsupported_scope", "maven_requires_sequential_literal_shell_without_credentials_or_libraries")
+        elif stage_scoped:
             stage_sections = [s for s in inventory.sections if s.scope == "stage" and len(s.owners) == 1]
             pipeline_sections = [s for s in inventory.sections if s.scope == "pipeline" and not s.owners]
             if (len(stage_sections) != 1 or len(pipeline_sections) > 1
@@ -283,7 +299,7 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_g
         local = []
         maven_mapping = (declaration.tool_type == "maven" and tool_map is not None
                          and isinstance(tool_map.entries.get((declaration.tool_type, declaration.installation)), MavenToolEntry))
-        if maven_mapping:
+        if maven_mapping and not maven_scoped:
             local.append(ToolEligibilityIssue("unsupported_declaration", "maven_runtime_integration_pending"))
         if (declaration.syntax != "literal" or declaration.installation is None
                 or (declaration.tool_type != "jdk" and not maven_mapping)
@@ -316,5 +332,5 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_g
                                tool_map.runner_contract) if tool_map is not None else None
     return ToolResolution(
         tuple(results), all_issues, collisions, unused, metadata, analysis.source_sha256,
-        tuple(f for f in analysis.findings if f.is_blocker), stage_scoped,
+        tuple(f for f in analysis.findings if f.is_blocker), stage_scoped, maven_scoped,
     )

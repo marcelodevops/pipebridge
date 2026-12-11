@@ -124,7 +124,13 @@ if __name__ == '__main__':
 
 def adapter_scripts(resolution: ToolResolution | None) -> dict[str, str]:
     """Return output-relative scripts for an eligible disabled draft only."""
-    return {SCRIPT_PATH: VERIFIER_SCRIPT} if resolution is not None and resolution.static_eligible else {}
+    if resolution is None or not resolution.static_eligible:
+        return {}
+    scripts = {SCRIPT_PATH: VERIFIER_SCRIPT}
+    if resolution.maven_scoped:
+        from .mavenadapter import SCRIPT_PATH as MAVEN_PATH, script_source
+        scripts[MAVEN_PATH] = script_source()
+    return scripts
 
 
 def adapter_steps(resolution: ToolResolution | None, script_path: str) -> list[dict]:
@@ -144,11 +150,11 @@ def adapter_steps(resolution: ToolResolution | None, script_path: str) -> list[d
             or any(part in ('', '.', '..') for part in script_path.split('/'))
             or not (script_path == SCRIPT_PATH or script_path.endswith('/' + SCRIPT_PATH))):
         raise ValueError('expected workspace-relative code-owned tool script path')
-    requested = resolution.entries[0].requested
+    requested = next((e.requested for e in resolution.entries if e.declaration.tool_type == "jdk"), None)
     if requested is None:
         return []
     command = 'python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT"'
-    return [
+    steps = [
         {'name': 'Verify tool runner contract', 'shell': 'bash', 'run': command + ' runner',
          'env': {'PIPEBRIDGE_TOOL_SCRIPT': script_path}},
         {
@@ -179,3 +185,12 @@ def adapter_steps(resolution: ToolResolution | None, script_path: str) -> list[d
             },
         },
     ]
+
+    if resolution.maven_scoped:
+        from .mavenadapter import SCRIPT_PATH as MAVEN_PATH
+        maven_script = script_path[:-len(SCRIPT_PATH)] + MAVEN_PATH
+        steps.append({"name": "Install pinned Apache Maven", "shell": "bash",
+                      "run": 'python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" setup',
+                      "env": {"PIPEBRIDGE_TOOL_SCRIPT": maven_script,
+                              "PIPEBRIDGE_JAVA_PATH": "${{ steps.pipebridge_setup_java.outputs.path }}"}})
+    return steps

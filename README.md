@@ -82,8 +82,14 @@ Generation is staged: all artifacts are written to unique temporary files and th
 ### Static tools review (`--tool-map`)
 
 A bounded [static Maven mapping example](examples/tools-maven-map/) also records
-exact Apache Maven 3.9.11 and its reviewed SHA-512 pin. Maven conversion remains
-blocked, including with either tools opt-in flag.
+exact Apache Maven 3.9.11 and its reviewed SHA-512 pin. A separate opt-in
+(`--enable-tools --enable-maven-tools`) enables exactly one pipeline-level
+JDK plus Maven pair in a sequential literal-shell pipeline on the acknowledged
+hosted Linux x64 runner. The generated script downloads from a fixed Apache
+endpoint, verifies the pinned archive and Maven executable, and checks Maven
+PATH/home before each consumer. Credentials, shared libraries, stage-local
+Maven, graph scopes and tools/when remain blocked. The historical version
+is a bounded verified example, not a recommended production release.
 
 Current source supports `--tool-map` on both commands:
 

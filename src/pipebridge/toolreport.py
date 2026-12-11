@@ -31,7 +31,7 @@ def tools_section(analysis) -> dict | None:
         **({"maven_adapter": {
             "version": MAVEN_VERSION,
             "archive_sha512": MAVEN_SHA512,
-            "conversion_enabled": False,
+            "conversion_enabled": analysis.tools_enabled and resolution.maven_scoped,
             "runtime_verification": "not_performed",
             "integrity": "Reviewed distribution pin; not publisher signature verification.",
         }} if any(isinstance(entry.requested, MavenToolEntry) for entry in resolution.entries) else {}),
