@@ -81,6 +81,10 @@ Generation is staged: all artifacts are written to unique temporary files and th
 
 ### Static tools review (`--tool-map`)
 
+The [static Gradle mapping example](examples/tools-gradle-map/) records exact
+Gradle 8.14.3 and the reviewed SHA-256 pin. Gradle conversion remains blocked
+until the generated adapter is verified and explicitly enabled.
+
 A bounded [static Maven mapping example](examples/tools-maven-map/) also records
 exact Apache Maven 3.9.11 and its reviewed SHA-512 pin. A separate opt-in
 (`--enable-tools --enable-maven-tools`) enables exactly one pipeline-level

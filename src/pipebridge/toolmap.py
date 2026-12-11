@@ -47,6 +47,17 @@ _MAVEN_VALUES = {
 MAVEN_VERSION = "3.9.11"
 MAVEN_SHA512 = "bcfe4fe305c962ace56ac7b5fc7a08b87d5abd8b7e89027ab251069faebee516b0ded8961445d6d91ec1985dfe30f8153268843c89aa392733d1a3ec956c9978"
 
+_GRADLE_VALUES = {
+    "type": "gradle",
+    "adapter": "gradle-pinned-archive",
+    "distribution": "gradle",
+    "package": "binary-zip",
+    "architecture": "x64",
+    "integrity": "pinned-sha256",
+}
+GRADLE_VERSION = "8.14.3"
+GRADLE_SHA256 = "bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531"
+
 
 class ToolMapError(PipebridgeError):
     """A bounded, content-free error for an unreadable or invalid tool map."""
@@ -92,7 +103,26 @@ def valid_maven_entry(entry: MavenToolEntry) -> bool:
             and entry.version == MAVEN_VERSION and valid_tool_installation(entry.installation))
 
 
-MappedToolEntry = ToolEntry | MavenToolEntry
+@dataclass(frozen=True)
+class GradleToolEntry:
+    tool_type: Literal["gradle"]
+    installation: str
+    adapter: Literal["gradle-pinned-archive"]
+    version: str
+    distribution: Literal["gradle"]
+    package: Literal["binary-zip"]
+    architecture: Literal["x64"]
+    integrity: Literal["pinned-sha256"]
+
+
+def valid_gradle_entry(entry: GradleToolEntry) -> bool:
+    return (entry.tool_type == "gradle" and entry.adapter == "gradle-pinned-archive"
+            and entry.distribution == "gradle" and entry.package == "binary-zip"
+            and entry.architecture == "x64" and entry.integrity == "pinned-sha256"
+            and entry.version == GRADLE_VERSION and valid_tool_installation(entry.installation))
+
+
+MappedToolEntry = ToolEntry | MavenToolEntry | GradleToolEntry
 
 
 @dataclass(frozen=True)
@@ -224,7 +254,8 @@ def load_tool_map(path: Path) -> ToolMap:
     for index, raw_entry in enumerate(tools):
         context = f"tools[{index}]"
         is_maven = isinstance(raw_entry, dict) and raw_entry.get("type") == "maven"
-        fixed = _MAVEN_VALUES if is_maven else _TOOL_VALUES
+        is_gradle = isinstance(raw_entry, dict) and raw_entry.get("type") == "gradle"
+        fixed = _GRADLE_VALUES if is_gradle else _MAVEN_VALUES if is_maven else _TOOL_VALUES
         entry = _object(raw_entry, set(fixed) | {"installation", "version"}, context)
         _fixed_values(entry, fixed, context)
         name = entry["installation"]
@@ -233,14 +264,17 @@ def load_tool_map(path: Path) -> ToolMap:
         version = entry["version"]
         if is_maven and version != MAVEN_VERSION:
             raise ToolMapError(f"tool map {context}.version must match a reviewed Maven release pin")
-        if not is_maven and not valid_jdk_version(version):
+        if is_gradle and version != GRADLE_VERSION:
+            raise ToolMapError(f"tool map {context}.version must match a reviewed Gradle release pin")
+        if not (is_maven or is_gradle) and not valid_jdk_version(version):
             raise ToolMapError(f"tool map {context}.version must be an exact 17/21 patch+build version")
         identity = (entry["type"], name)
         if identity in entries:
             raise ToolMapError("tool map contains a duplicate tool identity")
         pointers[identity] = f"/tools/{index}"
-        if is_maven:
-            entries[identity] = MavenToolEntry(
+        if is_maven or is_gradle:
+            entry_type = GradleToolEntry if is_gradle else MavenToolEntry
+            entries[identity] = entry_type(
                 tool_type=entry["type"], installation=name, adapter=entry["adapter"],
                 version=version, distribution=entry["distribution"], package=entry["package"],
                 architecture=entry["architecture"], integrity=entry["integrity"],

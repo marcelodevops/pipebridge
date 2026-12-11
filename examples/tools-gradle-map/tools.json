@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "runner_contract": {
+    "runs_on": "ubuntu-latest",
+    "os": "linux",
+    "architecture": "x64",
+    "installation": "setup-action-download",
+    "acknowledged": true
+  },
+  "tools": [
+    {
+      "type": "gradle",
+      "installation": "Corporate Gradle",
+      "adapter": "gradle-pinned-archive",
+      "version": "8.14.3",
+      "distribution": "gradle",
+      "package": "binary-zip",
+      "architecture": "x64",
+      "integrity": "pinned-sha256"
+    }
+  ]
+}
