@@ -1,0 +1,15 @@
+pipeline {
+    agent any
+    tools {
+        jdk 'Corporate Java'
+        maven 'Corporate Maven'
+    }
+    stages {
+        stage('Build') {
+            steps {
+                sh 'mvn --offline --batch-mode -f examples/tools-maven-opt-in/pom.xml validate'
+                sh 'mvn --version'
+            }
+        }
+    }
+}

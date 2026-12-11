@@ -657,6 +657,15 @@ def _generate_steps(
             steps.extend(eval_lines)
             gate_if = f"steps.{eval_id}.outputs.run == 'true'"
         for idx, step in enumerate(stage.steps, start=1):
+            if tool_resolution is not None and tool_resolution.maven_scoped and tool_resolution.static_eligible:
+                from .mavenadapter import SCRIPT_PATH
+                ref = (output_dir / SCRIPT_PATH).as_posix() if output_dir is not None else SCRIPT_PATH
+                checks = [{"name": "Verify selected Maven before consumer",
+                           "shell": "bash",
+                           "run": 'python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" verify',
+                           "env": {"PIPEBRIDGE_TOOL_SCRIPT": escape_github_expressions(ref),
+                                   "PIPEBRIDGE_JAVA_PATH": "${{ steps.pipebridge_setup_java.outputs.path }}"}}]
+                steps.extend("      " + line for line in yaml.safe_dump(checks, sort_keys=False, width=1000).rstrip().splitlines())
             name = stage.name if idx == 1 else f"{stage.name} (step {idx})"
             steps.append(f"      - name: {_yaml_scalar(escape_github_expressions(name))}")
             if gate_if is not None:
