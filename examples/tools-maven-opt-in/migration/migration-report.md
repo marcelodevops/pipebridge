@@ -1,7 +1,7 @@
 # Migration report
 
 - **Source:** `examples/tools-maven-opt-in/Jenkinsfile` (sha256 `9714685f3b324ab907c3a233b05a2ba718d55ed741bf415d48d17322ca1c8f27`)
-- **Tool:** pipebridge 0.7.0
+- **Tool:** pipebridge 0.8.0
 - **Generated:** 2026-12-11T02:20:33Z
 - **Result:** converted without blockers (review assumptions below)
 - **Exit code:** 0

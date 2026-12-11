@@ -1,7 +1,7 @@
 # Migration report
 
 - **Source:** `docs/tools-translation/fixtures/positive/postlude-helper.Jenkinsfile` (sha256 `6828daef91fcc820b4a8662d36ba7e6596e0549e0e2bc84ab2659427acaf4b35`)
-- **Tool:** pipebridge 0.7.0
+- **Tool:** pipebridge 0.8.0
 - **Generated:** 2026-12-09T21:59:25Z
 - **Result:** converted without blockers (review assumptions below)
 - **Exit code:** 0

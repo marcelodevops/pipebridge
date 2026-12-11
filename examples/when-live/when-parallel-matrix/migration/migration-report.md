@@ -1,7 +1,7 @@
 # Migration report
 
 - **Source:** `examples/when-live/when-parallel-matrix/Jenkinsfile` (sha256 `840ce80d6c1f43cbd95e0b8b57f9ad8ff40bb3f47ed57ef7cb27c9a43193447b`)
-- **Tool:** pipebridge 0.7.0
+- **Tool:** pipebridge 0.8.0
 - **Generated:** 2026-12-07T22:02:08Z
 - **Result:** converted without blockers (review assumptions below)
 - **Exit code:** 0

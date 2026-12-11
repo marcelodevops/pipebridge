@@ -4,6 +4,25 @@ All notable changes to pipebridge are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] — Alpha release candidate (unpublished)
+
+- Bounded declarative `when` conditions: literal environment comparisons,
+  `allOf`, `anyOf`, `not`, implicit conjunction, one evaluation per
+  stage/cell, and corrected environment ordering. Sequential, parallel and
+  matrix inner stages supported within documented bounds.
+- Strict local tool maps and default-disabled tool declarations. Explicit
+  opt-in exact Temurin JDK 17/21, inherited graph JDK with a workspace
+  contract, and one direct stage JDK with child-process isolation.
+- Separate bounded opt-ins for sequential JDK/Maven 3.9.11 and JDK/Gradle
+  8.14.3; fixed HTTPS endpoints and archive digests, exact executable
+  verification, and fail-closed setup before consumers.
+- Hosted positive and expected-negative evidence, consolidated generated
+  runtime regression tests and no-tools compatibility checks.
+
+See [release notes](docs/release-notes-v0.8.0.md) for limitations and evidence.
+No claim of general Jenkins equivalence, automatic tool alias discovery,
+general tool composition, or runtime verification during conversion.
+
 ## [0.7.0] — Alpha (2026-12-06)
 
 **Bounded declarative `matrix` translation, expansion limits, explicit

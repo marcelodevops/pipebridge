@@ -1,7 +1,7 @@
 # Migration report
 
 - **Source:** `examples/tools-gradle-opt-in/Jenkinsfile` (sha256 `ab73bfa2f1b66aa410cc7b0d0acca2aca6c71dd516bc7794658a840a559ebdc1`)
-- **Tool:** pipebridge 0.7.0
+- **Tool:** pipebridge 0.8.0
 - **Generated:** 2026-12-11T04:04:40Z
 - **Result:** converted without blockers (review assumptions below)
 - **Exit code:** 0

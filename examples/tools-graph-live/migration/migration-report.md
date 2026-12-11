@@ -1,7 +1,7 @@
 # Migration report
 
 - **Source:** `examples/tools-graph-live/Jenkinsfile` (sha256 `e65ed70984f64af361f632d04f4c74f665b0e2c887d24a33e400d9f36a41f779`)
-- **Tool:** pipebridge 0.7.0
+- **Tool:** pipebridge 0.8.0
 - **Generated:** 2026-12-09T22:38:16Z
 - **Result:** converted without blockers (review assumptions below)
 - **Exit code:** 0

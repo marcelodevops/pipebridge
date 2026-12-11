@@ -1,7 +1,7 @@
 # Migration report
 
 - **Source:** `Jenkinsfile` (sha256 `2c986ed778bd75556627f6f8623edf2c4a8371e9c545f81ba5f87009f0924ae5`)
-- **Tool:** pipebridge 0.7.0
+- **Tool:** pipebridge 0.8.0
 - **Generated:** 2026-12-07T00:00:00Z
 - **Result:** converted **with 2 blocker(s)** — the generated job is DISABLED (`if: false`)
 - **Exit code:** 2
