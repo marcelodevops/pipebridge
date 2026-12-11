@@ -20,3 +20,16 @@ No fallback to preinstalled Maven is allowed. Production integration still
 requires a reviewed mapping schema, runtime isolation and reserved-environment
 checks, download-failure evidence, credential/shared-library boundaries, and
 explicit opt-in. No claim is made about Maven plugin or dependency provenance.
+
+## Isolation and download failure follow-up
+The fixed downloader uses a fresh temporary directory, disables curl config and
+proxies, passes only PATH and LC_ALL to curl, bounds transfer time and size,
+and publishes no partial archive on failure. The verifier starts Maven with a
+minimal environment, private HOME, no Maven RC, and the selected JAVA_HOME.
+This is deliberately only installer/verifier isolation, not a sandbox for user
+builds or an assertion about Maven plugin credentials. The live positive probe
+injects synthetic proxy and JVM-option values into setup steps and exercises an
+offline Maven validate lifecycle in a later normal consumer. The connection
+negative control injects a loopback connection override only in the experiment;
+the actual downloader must fail and publish no archive. Both negative scenarios
+must skip subsequent consumers.

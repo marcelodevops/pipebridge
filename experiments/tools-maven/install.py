@@ -15,6 +15,37 @@ URL = f"https://archive.apache.org/dist/maven/maven-3/{VERSION}/binaries/{ROOT}-
 SHA512 = "bcfe4fe305c962ace56ac7b5fc7a08b87d5abd8b7e89027ab251069faebee516b0ded8961445d6d91ec1985dfe30f8153268843c89aa392733d1a3ec956c9978"
 
 
+def download_archive(destination: Path, *, run=subprocess.run) -> None:
+    """Fixed HTTPS endpoint; no inherited proxy, curl config or credentials."""
+    if destination.exists() or destination.is_symlink():
+        raise ValueError("Download destination already exists")
+    with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+        archive = Path(staging) / "download.tar.gz"
+        command = [
+            "/usr/bin/curl", "--disable", "--fail", "--silent", "--show-error",
+            "--proto", "=https", "--noproxy", "*", "--connect-timeout", "15",
+            "--max-time", "180", "--max-filesize", "33554432",
+            "--output", str(archive), URL,
+        ]
+        run(command, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            cwd=staging, check=True, timeout=190)
+        if not archive.is_file():
+            raise ValueError("Maven download produced no archive")
+        archive.rename(destination)
+
+
+def verifier_environment(home: Path) -> dict[str, str]:
+    """Version probe only; not a sandbox for migrated build commands."""
+    return {
+        "PATH": f"{home / 'bin'}:/usr/bin:/bin",
+        "JAVA_HOME": os.environ["JAVA_HOME"],
+        "MAVEN_HOME": str(home),
+        "MAVEN_SKIP_RC": "1",
+        "HOME": str(home.parent),
+        "LC_ALL": "C",
+    }
+
+
 def extract_verified(archive: Path, destination: Path, digest: str = SHA512) -> Path:
     if not re.fullmatch(r"[0-9a-f]{128}", digest):
         raise ValueError("Invalid SHA-512 pin")
@@ -63,7 +94,8 @@ def verify(home: Path) -> None:
         raise ValueError("Maven PATH mismatch")
     if os.environ.get("MAVEN_HOME") != str(home):
         raise ValueError("MAVEN_HOME mismatch")
-    output = subprocess.check_output([str(expected), "--version"], text=True, timeout=30)
+    output = subprocess.check_output([str(expected), "--version"], text=True, timeout=30,
+                                     env=verifier_environment(home), cwd=home.parent)
     clean = re.sub(r"\x1b\[[0-9;]*m", "", output)
     if not re.search(rf"^Apache Maven {re.escape(VERSION)}(?:\s|$)", clean, re.M):
         raise ValueError("Maven version mismatch")
@@ -75,11 +107,15 @@ def verify(home: Path) -> None:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["install", "verify"])
+    parser.add_argument("mode", choices=["download", "install", "verify"])
     parser.add_argument("--archive", type=Path)
     args = parser.parse_args()
     home = Path(os.environ["RUNNER_TEMP"]) / "pipebridge-maven-probe" / ROOT
-    if args.mode == "install":
+    if args.mode == "download":
+        if args.archive is None:
+            parser.error("--archive required")
+        download_archive(args.archive)
+    elif args.mode == "install":
         if args.archive is None:
             parser.error("--archive required")
         home.parent.mkdir(mode=0o700, exist_ok=False)
