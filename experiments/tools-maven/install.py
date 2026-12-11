@@ -30,13 +30,17 @@ def extract_verified(archive: Path, destination: Path, digest: str = SHA512) -> 
         with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
             base = Path(staging)
             with tarfile.open(fileobj=stream, mode="r:gz") as tar:
-                seen = set()
+                seen = {}
                 for entry in tar:
                     parts = PurePosixPath(entry.name).parts
                     if (not parts or parts[0] != ROOT or ".." in parts
-                            or parts in seen or not (entry.isdir() or entry.isfile())):
+                            or not (entry.isdir() or entry.isfile())):
                         raise ValueError(f"Unsafe Maven archive member: {entry.name}")
-                    seen.add(parts)
+                    if parts in seen:
+                        if seen[parts] and entry.isdir():
+                            continue  # Maven archives may repeat directory headers.
+                        raise ValueError(f"Unsafe duplicate Maven archive member: {entry.name}")
+                    seen[parts] = entry.isdir()
                     target = base.joinpath(*parts)
                     if entry.isdir():
                         target.mkdir(parents=True, exist_ok=True)

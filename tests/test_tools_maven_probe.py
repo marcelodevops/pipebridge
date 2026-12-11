@@ -83,3 +83,18 @@ def test_runtime_verification(tmp_path, monkeypatch, kind):
     else:
         with pytest.raises(ValueError, match="mismatch"):
             probe.verify(home)
+
+
+def test_repeat_directory_is_idempotent(tmp_path):
+    directory = probe.ROOT + "/lib/jansi-native"
+    path, digest = archive(tmp_path, [(directory, tarfile.DIRTYPE),
+                                      (directory, tarfile.DIRTYPE),
+                                      (probe.ROOT + "/bin/mvn", tarfile.REGTYPE)])
+    assert probe.extract_verified(path, tmp_path / "installed", digest).is_dir()
+
+
+def test_duplicate_file_rejected(tmp_path):
+    member = (probe.ROOT + "/bin/mvn", tarfile.REGTYPE)
+    path, digest = archive(tmp_path, [member, member])
+    with pytest.raises(ValueError, match="Unsafe duplicate"):
+        probe.extract_verified(path, tmp_path / "installed", digest)

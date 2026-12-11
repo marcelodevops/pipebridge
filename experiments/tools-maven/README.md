@@ -9,7 +9,7 @@ https://archive.apache.org/dist/maven/maven-3/3.9.11/binaries/apache-maven-3.9.1
 The digest is reviewed and committed independently of the runtime download.
 This checks byte integrity against the pin, not independent publisher identity
 or signature verification. The installer checks the digest before unpacking,
-rejects links, paths outside the expected root and duplicate entries, stages
+rejects links, paths outside the expected root and duplicate files (repeated directory headers are idempotent), stages
 the extraction in a private directory, and publishes PATH and MAVEN_HOME only
 after exact version and executable/home checks succeed.
 
