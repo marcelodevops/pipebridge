@@ -4,7 +4,10 @@ All notable changes to pipebridge are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 the project adheres to [Semantic Versioning](https://semver.org/).
 
-## [0.8.0] — Alpha release candidate (unpublished)
+## [0.8.0] — Alpha (2026-12-11)
+
+Published as a [GitHub alpha prerelease](https://github.com/marcelodevops/pipebridge/releases/tag/v0.8.0).
+See [release verification](docs/release-verification-v0.8.0.md).
 
 - Bounded declarative `when` conditions: literal environment comparisons,
   `allOf`, `anyOf`, `not`, implicit conjunction, one evaluation per
