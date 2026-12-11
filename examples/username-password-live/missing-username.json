@@ -1,0 +1,10 @@
+{
+  "schema_version": 2,
+  "credentials": {
+    "synthetic-pair": {
+      "type": "usernamePassword",
+      "username_secret": "PBTEST_PAIR_91638F5_ABSENT_USER",
+      "password_secret": "PBTEST_PAIR_91638F5_PASSWORD"
+    }
+  }
+}

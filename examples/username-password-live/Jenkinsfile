@@ -1,0 +1,23 @@
+pipeline {
+    agent any
+    stages {
+        stage('Before binding') {
+            steps {
+                sh 'test -z "${LOGIN_USER:-}" && test -z "${LOGIN_PASSWORD:-}"'
+            }
+        }
+        stage('Consume binding') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'synthetic-pair', usernameVariable: 'LOGIN_USER', passwordVariable: 'LOGIN_PASSWORD')]) {
+                    sh 'test "$(printf %s "$LOGIN_USER" | sha256sum | cut -c1-64)" = dfb36a5a028773c90e4b9af8aa822c0b2bdec8ffda34b3897f4dd8c31c61c7a7'
+                    sh 'test "$(printf %s "$LOGIN_PASSWORD" | sha256sum | cut -c1-64)" = a164789024619f1e1571dadcc8db2fbf32121b6991e8977ae3ca1a296c8bcae2'
+                }
+            }
+        }
+        stage('After binding') {
+            steps {
+                sh 'test -z "${LOGIN_USER:-}" && test -z "${LOGIN_PASSWORD:-}"'
+            }
+        }
+    }
+}
