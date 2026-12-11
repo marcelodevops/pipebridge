@@ -1,6 +1,6 @@
 # Bounded pipeline parameters
 
-Status: static inventory only. PB-PARAM and literal disabled jobs remain.
+Status: static inventory plus bounded explicit opt-in; PB-PARAM and literal disabled jobs remain the default. Hosted acceptance is pending.
 Baseline: main df88f26 (hosted username/password evidence merged).
 
 ## Source and target semantics
@@ -44,9 +44,32 @@ parameters {
   unchanged; all jobs remain disabled. Unrelated pipelines' reports omit the
   new inventory key.
 
+## Explicit standalone conversion
+
+Pass `--enable-parameters` to analyze or convert. The only enabled shape is
+one valid direct parameters section on a sequential pipeline with `agent any`,
+literal shell/echo steps and no other environment declarations, mappings,
+enablement flags, credentials, tools, helpers, graph, conditions or triggers.
+Reserved runner, shell, tool and internal environment names are rejected.
+This intentionally excludes even non-colliding pipeline/stage environment
+declarations until composition has its own runtime evidence.
+
+The workflow exposes typed manual dispatch inputs with explicit defaults.
+A first step, before implicit checkout, validates both the typed inputs context
+and the original string-valued event context. Exact key sets, Boolean types,
+string values, choices, size and control-character constraints must match;
+empty strings are distinct from missing keys. If GitHub omits an input from the
+event payload, the guard fails closed; the actual hosted default/empty behavior
+is part of the next live probe. Diagnostics contain no input values.
+The consumer receives each input via its step environment, not shell source.
+The preflight and checkout do not receive parameter variables. This does not
+sandbox arbitrary source shell commands: review how scripts consume their
+inputs (including quoting, eval, option injection and workflow commands).
+Do not use parameters for secrets. Hosted runtime parity is not yet claimed.
+
 ## Next delivery gates
 
-1. Static inventory and boundary tests (this PR).
+1. Static inventory and boundary tests (#95, merged).
 2. Explicit opt-in manual dispatch input emission, conservative environment
    naming and collision checks; initially sequential hosted literal shell/echo
    only. Safe typed values must be passed using environment variables, never

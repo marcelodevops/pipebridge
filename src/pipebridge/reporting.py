@@ -135,7 +135,7 @@ def build_report(analysis, source_path: str, validation: dict | None) -> dict:
     sections = getattr(analysis, "parameter_sections", [])
     if sections:
         report["parameters"] = {
-            "conversion_enabled": False,
+            "conversion_enabled": analysis.parameters_enabled,
             "runtime_verification": "not_performed",
             "sections": [{"source_line": section.span.line, "source_col": section.span.col,
                           "issue": section.issue, "declarations": [
@@ -674,8 +674,10 @@ def render_markdown_report(report: dict) -> str:
     lines.append("")
 
     if "parameters" in report:
-        lines.extend(["## Parameter inventory (review only)", "",
-                      "Parameters are not translated; the workflow remains disabled.", ""])
+        enabled = report["parameters"]["conversion_enabled"]
+        lines.extend(["## Parameter inventory" if enabled else "## Parameter inventory (review only)", "",
+                      "Explicit opt-in: manual dispatch inputs; hosted runtime not verified."
+                      if enabled else "Parameters are not translated; the workflow remains disabled.", ""])
         for section in report["parameters"]["sections"]:
             lines.append(f"- Section at line {section['source_line']}: " +
                          (section["issue"] or "literal declarations retained in JSON report"))

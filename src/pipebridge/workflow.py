@@ -153,6 +153,18 @@ def generate_workflow(
     lines.append("name: Migrated Jenkins pipeline")
     lines.append("on:")
     lines.append("  workflow_dispatch:")
+    parameters = (analysis.parameter_sections[0].declarations
+                  if analysis.parameters_enabled and not blockers and not library_deferred else ())
+    if parameters:
+        lines.append("    inputs:")
+        for item in parameters:
+            lines.append(f"      {json.dumps(item.name)}:")
+            lines.append(f"        type: { {'string': 'string', 'booleanParam': 'boolean', 'choice': 'choice'}[item.kind] }")
+            lines.append(f"        description: {json.dumps(item.description or item.name, ensure_ascii=False)}")
+            lines.append("        required: false")
+            lines.append(f"        default: {json.dumps(item.default, ensure_ascii=False)}")
+            if item.choices:
+                lines.append(f"        options: {json.dumps(item.choices, ensure_ascii=False)}")
     lines.append("permissions:")
     lines.append("  contents: read")
     lines.append("defaults:")
@@ -169,6 +181,7 @@ def generate_workflow(
                 library_deferred=library_deferred,
                 inventory=analysis.credential_inventory,
                 output_dir=output_dir,
+                parameters=parameters,
                 tool_resolution=(analysis.tool_resolution if analysis.tools_enabled or not (analysis.tool_resolution and analysis.tool_resolution.stage_scoped) else None),
             )
         )
@@ -198,6 +211,7 @@ def _render_legacy_single_job(
     inventory: CredentialInventory | None,
     output_dir: Path | None,
     tool_resolution=None,
+    parameters=(),
 ) -> list[str]:
     lines: list[str] = ["  migrated-pipeline:"]
     if blockers:
@@ -226,7 +240,8 @@ def _render_legacy_single_job(
             lines.append(f"      {var.name}: {_yaml_scalar(escape_github_expressions(var.value))}")
 
     steps = _generate_steps(
-        pipeline, blockers, inventory, output_dir=output_dir, tool_resolution=tool_resolution
+        pipeline, blockers, inventory, output_dir=output_dir, tool_resolution=tool_resolution,
+        parameters=parameters
     )
     if not blockers and library_deferred:
         steps = [
@@ -628,14 +643,49 @@ def _render_stage_tool_steps(pipeline, resolution, output_dir):
     return ["      " + line for line in rendered.rstrip().splitlines()]
 
 
+def _parameter_preflight(parameters) -> list[str]:
+    schema = {p.name: (p.kind, list(p.choices)) for p in parameters}
+    # Only code-owned Python consumes the JSON context. No values in shell or diagnostics.
+    program = """import json, os, sys
+try:
+    assert os.environ["PIPEBRIDGE_EVENT"] == "workflow_dispatch"
+    values = json.loads(os.environ["PIPEBRIDGE_INPUTS_JSON"])
+    raw = json.loads(os.environ["PIPEBRIDGE_EVENT_INPUTS_JSON"])
+    schema = SCHEMA
+    assert isinstance(values, dict) and isinstance(raw, dict)
+    assert set(values) == set(raw) == set(schema)
+    for name, (kind, choices) in schema.items():
+        value = values[name]
+        if kind == "booleanParam":
+            assert type(value) is bool and raw[name] == str(value).lower()
+        else:
+            assert type(value) is str and raw[name] == value
+            assert len(value.encode("utf-8")) <= 1024
+            assert not any(ord(c) < 32 or ord(c) == 127 for c in value)
+            assert kind != "choice" or value in choices
+except (AssertionError, ValueError, TypeError, KeyError):
+    print("Invalid workflow dispatch inputs", file=sys.stderr)
+    sys.exit(1)
+""".replace("SCHEMA", repr(schema))
+    command = "python3 -I - <<'PIPEBRIDGE_INPUT_CHECK'\n" + program + "PIPEBRIDGE_INPUT_CHECK"
+    return ["      - name: Validate workflow dispatch parameters",
+            "        shell: bash",
+            "        env:",
+            "          PIPEBRIDGE_EVENT: ${{ github.event_name }}",
+            "          PIPEBRIDGE_INPUTS_JSON: ${{ toJSON(inputs) }}",
+            "          PIPEBRIDGE_EVENT_INPUTS_JSON: ${{ toJSON(github.event.inputs) }}",
+            f"        run: {_render_block(command, indent=8)}"]
+
+
 def _generate_steps(
     pipeline: Pipeline,
     blockers,
     inventory: CredentialInventory | None = None,
     output_dir: Path | None = None,
     tool_resolution=None,
+    parameters=(),
 ) -> list[str]:
-    steps: list[str] = []
+    steps: list[str] = _parameter_preflight(parameters) if parameters else []
     used_step_ids: set[str] = set()
     checked_pairs: set[str] = set()
     if models_implicit_checkout(pipeline):
@@ -696,13 +746,15 @@ def _generate_steps(
             if gate_if is not None:
                 steps.append(f"        if: {gate_if}")
             cred_lines = _credential_env_lines(step, inventory or CredentialInventory(), stage)
-            if stage.env or cred_lines:
+            if stage.env or cred_lines or parameters:
                 steps.append("        env:")
                 for var in stage.env:
                     steps.append(
                         f"          {var.name}: {_yaml_scalar(escape_github_expressions(var.value))}"
                     )
                 steps.extend(cred_lines)
+                for item in parameters:
+                    steps.append(f"          {json.dumps(item.name)}: ${{{{ inputs.{item.name} }}}}")
             if step.kind == "checkout":
                 # The step's - name: line was already emitted above.
                 steps.append(

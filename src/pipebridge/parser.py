@@ -203,8 +203,10 @@ class _Parser:
         library_map: LibraryMap | None = None,
         source_path: str | Path | None = None,
         allow_username_password: bool = False,
+        allow_parameters: bool = False,
     ) -> None:
         self.allow_username_password = allow_username_password
+        self.allow_parameters = allow_parameters
         self.library_map = library_map
         self.source_path = str(source_path) if source_path is not None else None
         self._tokens = tokenize(source)
@@ -1646,16 +1648,6 @@ class _Parser:
                     self._advance()
                     self._parse_stages()
             elif name in ("parameters",):
-                self._add(
-                    PB_PARAM,
-                    "parameters directive",
-                    "The parameters directive is not supported by the MVP; the "
-                    "parameters were not migrated.",
-                    tok.line,
-                    tok.col,
-                    "Recreate parameters as workflow_dispatch inputs deliberately.",
-                )
-                self._mark_pipeline_blocked()
                 self._advance()
                 start = self._pos
                 self._skip_step_tail()
@@ -1667,6 +1659,17 @@ class _Parser:
                                                for prior in self.parameter_sections]
                     section = ParameterSection(section.span, issue="duplicate parameters section")
                 self.parameter_sections.append(section)
+                if not self.allow_parameters or section.issue:
+                    self._add(
+                        PB_PARAM,
+                        "parameters directive",
+                        "The parameters directive is not supported by the MVP; the "
+                        "parameters were not migrated.",
+                        tok.line,
+                        tok.col,
+                        "Recreate parameters as workflow_dispatch inputs deliberately.",
+                    )
+                    self._mark_pipeline_blocked()
             elif name in ("triggers",):
                 self._add(
                     PB_TRIGGER,
@@ -6828,6 +6831,7 @@ def parse(
     library_map: LibraryMap | None = None,
     source_path: str | Path | None = None,
     allow_username_password: bool = False,
+    allow_parameters: bool = False,
 ) -> ParseResult:
     return _Parser(source, library_map=library_map, source_path=source_path,
-                   allow_username_password=allow_username_password).parse()
+                   allow_username_password=allow_username_password, allow_parameters=allow_parameters).parse()
