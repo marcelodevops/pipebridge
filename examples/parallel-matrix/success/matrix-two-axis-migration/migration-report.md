@@ -1,7 +1,7 @@
 # Migration report
 
 - **Source:** `examples/parallel-matrix/success/matrix-two-axis.Jenkinsfile` (sha256 `91b1daeb6ffde14d1d239c5896e43be0672589fb4b7bf33e4361ffb5bff902f5`)
-- **Tool:** pipebridge 0.7.0
+- **Tool:** pipebridge 0.8.0
 - **Generated:** 2026-12-06T23:24:58Z
 - **Result:** converted without blockers (review assumptions below)
 - **Exit code:** 0

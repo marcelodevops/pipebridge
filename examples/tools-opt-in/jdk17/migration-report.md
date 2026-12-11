@@ -1,7 +1,7 @@
 # Migration report
 
 - **Source:** `docs/tools-translation/fixtures/positive/pipeline-jdk.Jenkinsfile` (sha256 `1e6d301609b9ad03e39cfa6844d98e22a405bcd981cc0c3fad544fe885db03cc`)
-- **Tool:** pipebridge 0.7.0
+- **Tool:** pipebridge 0.8.0
 - **Generated:** 2026-12-09T21:59:25Z
 - **Result:** converted without blockers (review assumptions below)
 - **Exit code:** 0

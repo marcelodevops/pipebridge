@@ -1,7 +1,7 @@
 # Migration report
 
 - **Source:** `examples/when-live/when-evaluator-failure/Jenkinsfile` (sha256 `b01768351dd1f1b4fff394be19c91d12af726e66c5d18f9c74cec38b674eb8c4`)
-- **Tool:** pipebridge 0.7.0
+- **Tool:** pipebridge 0.8.0
 - **Generated:** 2026-12-07T22:02:22Z
 - **Result:** converted without blockers (review assumptions below)
 - **Exit code:** 0

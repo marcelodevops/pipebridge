@@ -1,3 +1,3 @@
 """pipebridge: migrate declarative Jenkins pipelines to GitHub Actions workflows."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"

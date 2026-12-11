@@ -1,7 +1,7 @@
 # Migration report
 
 - **Source:** `docs/tools-translation/fixtures/negative/matrix-inheritance.Jenkinsfile` (sha256 `2a30f5b7050d204bcef51534b9cee5d97703db05ad9f50e9a76c8cf153787793`)
-- **Tool:** pipebridge 0.7.0
+- **Tool:** pipebridge 0.8.0
 - **Generated:** 2026-12-09T22:38:16Z
 - **Result:** converted without blockers (review assumptions below)
 - **Exit code:** 0
