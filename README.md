@@ -82,8 +82,13 @@ Generation is staged: all artifacts are written to unique temporary files and th
 ### Static tools review (`--tool-map`)
 
 The [static Gradle mapping example](examples/tools-gradle-map/) records exact
-Gradle 8.14.3 and the reviewed SHA-256 pin. Gradle conversion remains blocked
-until the generated adapter is verified and explicitly enabled.
+Gradle 8.14.3 and the reviewed SHA-256 pin. Separate opt-in
+(`--enable-tools --enable-gradle-tools`) enables a bounded sequential
+pipeline-level JDK/Gradle pair, with private Gradle user home, archive digest
+and executable checks before consumers. See the
+[generated Gradle example](examples/tools-gradle-opt-in/).
+Stage, graph, credentials and shared-library Gradle scopes remain blocked;
+wrapper configuration is not translated.
 
 A bounded [static Maven mapping example](examples/tools-maven-map/) also records
 exact Apache Maven 3.9.11 and its reviewed SHA-512 pin. A separate opt-in

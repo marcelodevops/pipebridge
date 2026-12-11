@@ -203,6 +203,8 @@ def _add_tool_map_arg(parser: argparse.ArgumentParser) -> None:
                         help="Additional opt-in for one direct sequential stage JDK scope; requires --enable-tools.")
     parser.add_argument("--enable-maven-tools", action="store_true",
                         help="Additional opt-in for sequential pipeline JDK plus exact Maven; requires --enable-tools.")
+    parser.add_argument("--enable-gradle-tools", action="store_true",
+                        help="Additional opt-in for sequential pipeline JDK plus exact Gradle; requires --enable-tools.")
     parser.add_argument("--enable-tools", action="store_true",
                         help="Opt in to bounded mapped JDK output; unsupported configurations remain blocked.")
 
@@ -292,6 +294,7 @@ def _cmd_analyze(args) -> int:
         enable_tools=bool(args.enable_tools),
         enable_stage_tools=bool(args.enable_stage_tools),
         enable_maven_tools=bool(args.enable_maven_tools),
+        enable_gradle_tools=bool(args.enable_gradle_tools),
     )
     report = build_report(analysis, source_path=str(path), validation=None)
     if args.format == "json":
@@ -453,6 +456,7 @@ def _cmd_convert(args) -> int:
         enable_tools=bool(args.enable_tools),
         enable_stage_tools=bool(args.enable_stage_tools),
         enable_maven_tools=bool(args.enable_maven_tools),
+        enable_gradle_tools=bool(args.enable_gradle_tools),
     )
     output_dir = Path(args.output)
     if output_dir.exists() and not output_dir.is_dir():

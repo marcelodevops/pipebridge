@@ -31,7 +31,7 @@ def tools_section(analysis) -> dict | None:
         **({"gradle_adapter": {
             "version": GRADLE_VERSION,
             "archive_sha256": GRADLE_SHA256,
-            "conversion_enabled": False,
+            "conversion_enabled": analysis.tools_enabled and resolution.gradle_scoped,
             "runtime_verification": "not_performed",
             "integrity": "Reviewed distribution pin; not publisher signature verification.",
         }} if any(isinstance(entry.requested, GradleToolEntry) for entry in resolution.entries) else {}),

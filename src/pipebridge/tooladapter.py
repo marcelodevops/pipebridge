@@ -130,6 +130,9 @@ def adapter_scripts(resolution: ToolResolution | None) -> dict[str, str]:
     if resolution.maven_scoped:
         from .mavenadapter import SCRIPT_PATH as MAVEN_PATH, script_source
         scripts[MAVEN_PATH] = script_source()
+    if resolution.gradle_scoped:
+        from .gradleadapter import SCRIPT_PATH as GRADLE_PATH, script_source
+        scripts[GRADLE_PATH] = script_source()
     return scripts
 
 
@@ -192,5 +195,12 @@ def adapter_steps(resolution: ToolResolution | None, script_path: str) -> list[d
         steps.append({"name": "Install pinned Apache Maven", "shell": "bash",
                       "run": 'python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" setup',
                       "env": {"PIPEBRIDGE_TOOL_SCRIPT": maven_script,
+                              "PIPEBRIDGE_JAVA_PATH": "${{ steps.pipebridge_setup_java.outputs.path }}"}})
+    if resolution.gradle_scoped:
+        from .gradleadapter import SCRIPT_PATH as GRADLE_PATH
+        gradle_script = script_path[:-len(SCRIPT_PATH)] + GRADLE_PATH
+        steps.append({"name": "Install pinned Gradle", "shell": "bash",
+                      "run": 'python3 "$GITHUB_WORKSPACE/$PIPEBRIDGE_TOOL_SCRIPT" setup',
+                      "env": {"PIPEBRIDGE_TOOL_SCRIPT": gradle_script,
                               "PIPEBRIDGE_JAVA_PATH": "${{ steps.pipebridge_setup_java.outputs.path }}"}})
     return steps
