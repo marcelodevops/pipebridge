@@ -73,7 +73,7 @@ Produces:
 | `workflow.yml` | The generated GitHub Actions workflow (disabled with `if: false` when blockers exist) |
 | `migration-report.md` | Human-readable migration report |
 | `migration-report.json` | The same report as structured JSON with stable finding codes |
-| `scripts/` | Emitted only when shared-library steps, Jenkinsfile postlude helpers, `stash`/`unstash`, supported `when` conditions, or a statically eligible disabled tools adapter are lowered; must be committed alongside `workflow.yml` |
+| `scripts/` | Emitted only when shared-library steps, Jenkinsfile postlude helpers, `stash`/`unstash`, supported `when` conditions, or an explicitly enabled bounded tools adapter are lowered; must be committed alongside `workflow.yml` |
 
 pipebridge **never overwrites existing outputs by default**. Add `--force` to replace previously generated files.
 
@@ -146,7 +146,7 @@ Tools reports distinguish exact mapping, operator acknowledgements and requested
 runtime targets from runtime verification (not performed). They disclose generated
 Maven toolchain writes and isolated settings creation. The pinned action and runtime verifier fail before consumers if installation or
 verification fails; tools/when integration remains unsupported. No JDK is downloaded, installed or
-probed during analysis/conversion. See the [tools design](docs/tools-translation-design.md).
+probed during analysis/conversion. See the [tools design](docs/tools-translation-design.md) and [current compatibility and runtime evidence](docs/tools-release-readiness.md).
 
 ### `pipebridge --version`
 
@@ -189,7 +189,7 @@ Malformed input and valid-but-unsupported input are deliberately distinguished: 
 | `credentials()`, other `withCredentials` forms, nested bindings, dynamic IDs | ❌ Blocked | `PB-CRED` — not migrated; unsupported bodies stay opaque |
 | Declarative `matrix { axes { ... } excludes { ... } stages { ... } }` | ⚠️ With `--workspace-contract` | Lowered to one `strategy.matrix` job with explicit `strategy.fail-fast` (`false` by default or `true` when `failFast true`), omitted `max-parallel`, quoted string axis names/values, expanded partial/multi-value `exclude:` entries, `4096` raw / `1–256` surviving caps (`PB-MATRIX-LIMIT`), runner selection independent of axis names/values, per-cell `strategy.job-index` temp roots, upstream non-matrix artifact fan-out, same-cell local `stash`/`unstash`, and expanded `matrix_cells` / `cell_count` reporting. Dynamic axes, `notValues`, inner `agent`, nested `parallel`/`matrix`, non-string credential bindings, axis/env/credential collisions, and matrix-produced cross-job stash consumers remain blocked (`PB-MATRIX`, `PB-AGENT`, `PB-CRED`, `PB-STASH-AMBIGUOUS`). See [`docs/matrix-implementation-plan.md`](docs/matrix-implementation-plan.md) and live validation results in [`docs/matrix-live-validation-results.md`](docs/matrix-live-validation-results.md) |
 | `failFast true` on `parallel` / `options { parallelsAlwaysFailFast() }` | ❌ Blocked | `PB-PARALLEL-FAILFAST` (`failFast true` is supported on `matrix` stages, not `parallel` stages) |
-| `tools` | ⚠️ Opt-in | Bounded pipeline-level Temurin JDK with explicit map and enablement; parallel/matrix require a workspace contract; all other configurations retain `PB-TOOLS` |
+| `tools` | ⚠️ Opt-in | Exact Temurin JDK with explicit map and enablement; parallel/matrix require a workspace contract. Separate bounded opt-ins for stage JDK, sequential JDK/Maven and JDK/Gradle. Other configurations retain `PB-TOOLS` |
 | `when` | ⚠️ Bounded subset | Supports literal `environment name: '…', value: '…'` and recursive `allOf` / `anyOf` / `not` (plus implicit top-level conjunction, depth ≤ 20) on sequential stages, `parallel` branch stages, and `matrix` inner stages. Emits `scripts/pipebridge_when.py`, evaluates once per stage/cell (case-insensitive env-name lookup, case-sensitive value equality, unset matches `''`, conflicting case-variant keys fail closed), gates all owned steps via `steps.<id>.outputs.run == 'true'`, excludes the stage’s own environment from evaluation (applied only to body steps), never passes `withCredentials` secrets to the evaluator, and leaves implicit checkout and `always()` cleanup ungated. `branch`, `tag`, `changeRequest`, `expression`, `equals`, `beforeAgent`/`beforeInput`/`beforeOptions`, enclosing `parallel`/`matrix` `when` (`PB-WHEN`), and cross-stage/cross-job consumers of conditional `stash` producers (`PB-STASH-CONDITIONAL`) remain blocked; see [`docs/when-translation-design.md`](docs/when-translation-design.md) |
 | `parameters`, `triggers`, `input`, `post`, `options` | ❌ Blocked | `PB-PARAM`, `PB-TRIGGER`, `PB-INPUT`, `PB-POST`, `PB-SYNTAX` |
 | Unknown or arbitrary Groovy syntax | ❌ Blocked | `PB-SYNTAX` |
