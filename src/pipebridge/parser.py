@@ -5842,6 +5842,21 @@ class _Parser:
 
     def _parse_echo(self, stage: Stage, span: Span) -> None:
         tok = self._peek()
+        # This provisional typed node is usable only when the entire standalone
+        # parameters contract passes analysis. Never evaluate Groovy.
+        if self.allow_parameters:
+            offset = 1 if tok.kind == LPAREN else 0
+            head, dot, name = (self._peek(offset + i) for i in range(3))
+            end = offset + 3
+            if (head.kind == IDENT and head.value == "params" and dot.kind == DOT
+                    and name.kind == IDENT and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name.value)
+                    and (not offset or self._peek(end).kind == RPAREN)
+                    and self._peek(end + offset).kind in (NEWLINE, SEMI, RBRACE)):
+                for _ in range(end + offset):
+                    self._advance()
+                stage.steps.append(Step(kind="echo", text="", span=span,
+                                        parameter_reference=name.value))
+                return
         if tok.kind in STRING_KINDS:
             self._advance()
             decoded = self._decode_step_string(tok, "echo")

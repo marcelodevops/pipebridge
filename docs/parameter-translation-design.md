@@ -135,3 +135,22 @@ GitHub's typed and raw contexts already contained the non-empty default.
 The tests for mismatched contexts and missing non-empty defaults still
 reject those shapes. No composition with other constructs or release is
 claimed by this evidence.
+
+## Direct typed parameter references
+
+The explicit standalone opt-in also accepts `echo params.NAME` and
+`echo(params.NAME)` for exact-case declared string or choice parameters.
+The parser retains a typed reference on the step rather than evaluating
+Groovy or inserting runtime text into a shell program. The fixed consumer
+reads the value from its existing step environment. It temporarily disables
+runner workflow-command processing with a fresh random token while printing
+the value, then restores command processing. This prevents a parameter
+containing a workflow-command-shaped string from being interpreted as an
+annotation, output mutation, or command-control instruction.
+
+No other expression forms are enabled: Boolean-to-string coercion,
+interpolation, concatenations, indexed or chained properties, parameter
+references in shell program text, helpers, environment definitions and
+conditions remain blocked. The original no-opt-in behavior is unchanged.
+The existing GitHub blank/default normalization limitation still applies.
+Parameters are non-secret configuration and can be logged.

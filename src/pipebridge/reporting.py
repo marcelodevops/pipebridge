@@ -75,6 +75,9 @@ def build_report(analysis, source_path: str, validation: dict | None) -> dict:
                         "source_line": step.span.line,
                         "detail": step.text,
                     }
+                    if step.parameter_reference is not None:
+                        step_entry["parameter_reference"] = step.parameter_reference
+                        step_entry["detail"] = "params." + step.parameter_reference
                     if getattr(step, "script_path", None) is not None:
                         step_entry["script_path"] = step.script_path
                     if getattr(step, "source_path", None) is not None:

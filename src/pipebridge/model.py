@@ -119,6 +119,7 @@ class Step:
     stash_keep_local: bool = False
     call_chain: tuple[str, ...] = ()
     source_path: str | None = None
+    parameter_reference: str | None = None
 
 
 @dataclass(frozen=True)

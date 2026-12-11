@@ -814,7 +814,18 @@ def _generate_steps(
                     parts.append(_expr_safe_shell_quote(arg))
                 command = " ".join(parts)
             elif step.kind == "echo":
-                command = f"printf '%s\\n' {_expr_safe_shell_quote(step.text)}"
+                if step.parameter_reference is not None and parameters:
+                    # Disable runner command processing while printing input data.
+                    # A fresh unpredictable token prevents input from resuming it.
+                    program = (
+                        'import os, secrets; token = secrets.token_hex(32); '
+                        'print("::stop-commands::" + token, flush=True); '
+                        f'print(os.environ[{step.parameter_reference!r}], flush=True); '
+                        'print("::" + token + "::", flush=True)'
+                    )
+                    command = "python3 -I -c " + _single_quote_shell(program)
+                else:
+                    command = f"printf '%s\\n' {_expr_safe_shell_quote(step.text)}"
             else:
                 command = escape_github_expressions(step.text)
             steps.append(f"        run: {_render_block(command, indent=8)}")
