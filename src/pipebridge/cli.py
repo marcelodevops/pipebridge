@@ -157,6 +157,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _add_credential_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--enable-username-password", action="store_true",
+                        help="Opt in to bounded sequential username/password bindings.")
     parser.add_argument(
         "--credential-map",
         help=(
@@ -287,6 +289,7 @@ def _cmd_analyze(args) -> int:
         text,
         credential_map=credential_map,
         secrets_ready=bool(args.secrets_ready),
+        enable_username_password=bool(args.enable_username_password),
         library_map=library_map,
         source_path=str(path),
         workspace_contract=workspace_contract,
@@ -449,6 +452,7 @@ def _cmd_convert(args) -> int:
         text,
         credential_map=credential_map,
         secrets_ready=bool(args.secrets_ready),
+        enable_username_password=bool(args.enable_username_password),
         library_map=library_map,
         source_path=str(path),
         workspace_contract=workspace_contract,

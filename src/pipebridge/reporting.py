@@ -275,9 +275,17 @@ def _credentials_section(analysis) -> dict:
         if getattr(entry, "call_chain", ()):
             row["call_chain"] = list(entry.call_chain)
         if entry.mapped_roles:
+            row["runtime_verification"] = "not_performed"
             row["mapped_roles"] = [{"role": role, "variable": var, "secret_name": name}
                                    for role, var, name in entry.mapped_roles]
         bindings.append(row)
+        if entry.status == STATUS_RESOLVED and entry.binding_type == "usernamePassword":
+            for _, variable, name in entry.mapped_roles:
+                bucket = grouped.setdefault(name, {"credential_ids": [], "variables": []})
+                if entry.credential_id and entry.credential_id not in bucket["credential_ids"]:
+                    bucket["credential_ids"].append(entry.credential_id)
+                if variable not in bucket["variables"]:
+                    bucket["variables"].append(variable)
         if entry.status == STATUS_RESOLVED and entry.secret_name:
             bucket = grouped.setdefault(
                 entry.secret_name, {"credential_ids": [], "variables": []}
@@ -328,7 +336,8 @@ def _markdown_credentials(credentials: dict) -> list[str]:
         )
     lines.append("")
     if any(entry.get("mapped_roles") for entry in bindings):
-        lines.extend(["### Typed mapping review (not enabled)", "",
+        heading = "### Typed mapping review (not enabled)" if all(entry.get("status") != STATUS_RESOLVED for entry in bindings if entry.get("mapped_roles")) else "### Typed mapping (runtime verification not performed)"
+        lines.extend([heading, "",
                       "| Credential ID | Role | Variable | Secret name |",
                       "| --- | --- | --- | --- |"])
         for entry in bindings:

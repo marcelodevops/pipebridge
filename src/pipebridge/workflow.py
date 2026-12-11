@@ -501,6 +501,13 @@ def _credential_env_lines(step, inventory: CredentialInventory, stage: Stage) ->
     lines: list[str] = []
     for binding_id in step.credential_binding_ids:
         entry = inventory.by_id(binding_id)
+        if entry is not None and entry.status == STATUS_RESOLVED and entry.binding_type == "usernamePassword":
+            if len(entry.mapped_roles) != 2:
+                raise PipebridgeError("internal error: incomplete username/password binding")
+            for _, variable, secret_name in entry.mapped_roles:
+                expression = "${{ secrets." + secret_name + " }}"
+                lines.append(f"          {variable}: {_yaml_scalar(expression)}")
+            continue
         if (
             entry is None
             or entry.status != STATUS_RESOLVED
@@ -630,6 +637,7 @@ def _generate_steps(
 ) -> list[str]:
     steps: list[str] = []
     used_step_ids: set[str] = set()
+    checked_pairs: set[str] = set()
     if models_implicit_checkout(pipeline):
         # Model Jenkins' default SCM checkout: it happens before the first
         # stage regardless of explicit 'checkout scm' steps, which are kept
@@ -671,6 +679,18 @@ def _generate_steps(
                            "env": {"PIPEBRIDGE_TOOL_SCRIPT": escape_github_expressions(ref),
                                    "PIPEBRIDGE_JAVA_PATH": "${{ steps.pipebridge_setup_java.outputs.path }}"}}]
                 steps.extend("      " + line for line in yaml.safe_dump(checks, sort_keys=False, width=1000).rstrip().splitlines())
+            for binding_id in step.credential_binding_ids:
+                entry = inventory.by_id(binding_id) if inventory is not None else None
+                if (entry is not None and entry.binding_type == "usernamePassword"
+                        and entry.status == STATUS_RESOLVED and binding_id not in checked_pairs):
+                    checked_pairs.add(binding_id)
+                    # Fixed shell presence check. Values are environment-only.
+                    tests = " && ".join(f'[[ -n "${{{var}:-}}" ]]' for _, var, _ in entry.mapped_roles)
+                    command = tests + " || { printf '%s\\n' 'Required credential is missing' >&2; exit 1; }"
+                    steps.extend(["      - name: Verify required username/password credentials",
+                                  "        shell: bash", "        env:",
+                                  *_credential_env_lines(step, inventory, stage),
+                                  f"        run: {_render_block(command, indent=8)}"])
             name = stage.name if idx == 1 else f"{stage.name} (step {idx})"
             steps.append(f"      - name: {_yaml_scalar(escape_github_expressions(name))}")
             if gate_if is not None:

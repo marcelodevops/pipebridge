@@ -10,6 +10,7 @@ from pathlib import Path
 from .findings import (
     Finding,
     PB_ASSUME_CHECKOUT,
+    PB_ASSUME_CREDENTIALS,
     PB_ASSUME_RUNNER,
     PB_ASSUME_RUNNER_LABEL,
     PB_ASSUME_SHELL,
@@ -22,7 +23,7 @@ from .findings import (
     PB_TOOLS,
     SEVERITY_BLOCKER,
 )
-from .credentials import CredentialMap, resolve_credentials
+from .credentials import CredentialMap, MappedUsernamePassword, resolve_credentials, valid_secret_name, _colliding_ids
 from .librarymap import LibraryMap
 from .model import (
     CredentialInventory,
@@ -32,6 +33,7 @@ from .model import (
     Span,
     ToolInventory,
     Stage,
+    STATUS_PENDING, STATUS_RESOLVED,
     build_job_graph,
 )
 from .parser import parse
@@ -127,6 +129,60 @@ class AnalysisResult:
         return not self.conversion_blocked
 
 
+def _pair_runtime_candidate(parsed, credential_map):
+    """Only the reviewed, single direct shell-only sequential binding."""
+    from .toolresolver import _reserved
+    pipeline = parsed.pipeline
+    entries = parsed.credential_inventory.entries
+    if (pipeline is None or pipeline.blocked or parsed.has_blockers
+            or not pipeline.has_agent_any or pipeline.agent_label is not None
+            or pipeline.has_parallel or pipeline.has_matrix
+            or parsed.library_inventory.libraries or parsed.library_inventory.calls
+            or parsed.tool_inventory.sections or len(entries) != 1):
+        return None
+    entry = entries[0]
+    mapped = credential_map.entries.get(entry.credential_id)
+    if (entry.binding_type != "usernamePassword" or entry.status != STATUS_PENDING
+            or not isinstance(mapped, MappedUsernamePassword)
+            or entry.credential_id in _colliding_ids(credential_map)
+            or len(entry.variables) != 2
+            or not all(valid_secret_name(n) for n in (mapped.username_secret, mapped.password_secret))):
+        return None
+    names = {name.casefold() for name in entry.variables}
+    reserved = {"ifs", "shellopts", "bashopts", "ps4", "shell", "pwd", "oldpwd",
+                "cdpath", "globignore", "home", "user", "logname", "tmpdir",
+                "tmp", "temp", "ci", "path", "ssh_auth_sock", "git_ssh_command",
+                "gconv_path", "locpath", "lang", "language", "term", "pager", "editor"}
+    def unsafe(name):
+        folded = name.casefold()
+        return (_reserved(name, gradle=True) or folded in reserved or folded.startswith(
+            ("bash", "github_", "runner_", "actions_", "git_", "ssh_", "sudo_", "ld_", "dyld_",
+             "lc_", "xdg_", "ssl_", "curl_")))
+    if len(names) != 2 or any(unsafe(name) for name in names):
+        return None
+    # For the initial runtime contract, no environment modifications that can
+    # influence the shell or verifier; check every stage, even preceding stages.
+    env = list(pipeline.env)
+    owned = []
+    for stage in pipeline.stages:
+        if (stage.blocked or stage.when is not None or stage.is_parallel or stage.is_matrix
+                or stage.agent_label is not None or stage.has_agent_any):
+            return None
+        env.extend(stage.env)
+        for step in stage.steps:
+            if step.kind not in ("sh", "echo") or step.script_path is not None:
+                return None
+            if step.kind == "sh" and re.search(r"\bGITHUB_(?:ENV|PATH|OUTPUT)\b", step.text, re.I):
+                return None
+            if step.credential_binding_ids:
+                if step.credential_binding_ids != (entry.binding_id,):
+                    return None
+                owned.append(step)
+    if not owned or any(v.name.casefold() in names or unsafe(v.name) for v in env):
+        return None
+    return entry, mapped
+
+
 def analyze_source(
     source_text: str,
     credential_map: CredentialMap | None = None,
@@ -139,6 +195,7 @@ def analyze_source(
     enable_stage_tools: bool = False,
     enable_maven_tools: bool = False,
     enable_gradle_tools: bool = False,
+    enable_username_password: bool = False,
 ) -> AnalysisResult:
     """Parse and analyze a Jenkinsfile, producing ordered findings.
 
@@ -146,14 +203,32 @@ def analyze_source(
     a secret value.
     """
     sha = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
-    parsed = parse(source_text, library_map=library_map, source_path=source_path)
+    candidate = None
+    if (enable_username_password is True and secrets_ready is True
+            and credential_map is not None and credential_map.schema_version == 2
+            and library_map is None and tool_map is None and workspace_contract is None):
+        parsed = parse(source_text, library_map=library_map, source_path=source_path,
+                       allow_username_password=True)
+        candidate = _pair_runtime_candidate(parsed, credential_map)
+    if candidate is None:
+        parsed = parse(source_text, library_map=library_map, source_path=source_path)
     findings = list(parsed.findings)
     pipeline = parsed.pipeline
     inventory = parsed.credential_inventory
     library_inventory = parsed.library_inventory
-    findings.extend(
-        resolve_credentials(inventory, pipeline, credential_map, secrets_ready)
-    )
+    if candidate is not None:
+        entry, mapped = candidate
+        # The normal resolver deliberately rejects pending pairs. Resolve only
+        # after the entire candidate contract has been validated.
+        inventory.replace(entry.binding_id, status=STATUS_RESOLVED, reason=None,
+                          mapped_roles=(("username", entry.variables[0], mapped.username_secret),
+                                        ("password", entry.variables[1], mapped.password_secret)))
+        findings.append(Finding(code=PB_ASSUME_CREDENTIALS, severity="info",
+            construct="username/password setup acknowledgement",
+            message="Both named secrets were acknowledged; runtime presence is not verified during conversion.",
+            line=entry.span.line, col=entry.span.col,
+            suggestion="Confirm both named repository secrets before running the workflow."))
+    findings.extend(resolve_credentials(inventory, pipeline, credential_map, secrets_ready))
     job_graph = build_job_graph(pipeline)
     findings.extend(validate_graph_stashes(pipeline, job_graph))
     ws_findings, ws_report = validate_workspace_contract(
@@ -165,6 +240,10 @@ def analyze_source(
         findings.extend(_standard_assumptions(pipeline, job_graph))
         findings.extend(_scan_translated(pipeline))
 
+    if candidate is not None and any(f.is_blocker for f in findings):
+        return analyze_source(source_text, credential_map, secrets_ready, library_map, source_path,
+                              workspace_contract, tool_map, enable_tools, enable_stage_tools,
+                              enable_maven_tools, enable_gradle_tools)
     findings = _dedupe(findings)
     findings.sort(key=lambda f: (f.line, f.col, f.code))
     result = AnalysisResult(

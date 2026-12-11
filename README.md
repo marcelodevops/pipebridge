@@ -330,9 +330,11 @@ Schema 2 additionally accepts explicitly typed entries for static review:
 ```
 
 Schema 2 rejects invalid or duplicate secret names across all roles. String
-bindings retain their existing behavior. Username/password mappings appear in
-review reports only: the binding remains blocked (`PB-CRED`) and neither
-secret is emitted into the workflow. See the
+bindings retain their existing behavior. Username/password mappings remain review-only by default (`PB-CRED`).
+The additional `--enable-username-password` flag plus `--secrets-ready`
+opts into one bounded sequential pair; a generated preflight fails before
+consumers when either secret is empty. Secrets are referenced only in the
+preflight and owned steps. Hosted runtime evidence is pending. See the
 [design](docs/username-password-binding-design.md).
 
 ### Jenkins credential discovery (metadata & mapping assistance)
