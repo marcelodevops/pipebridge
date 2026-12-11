@@ -1,0 +1,23 @@
+pipeline {
+    agent any
+    parameters {
+        string(name: 'TEXT', defaultValue: '')
+        string(name: 'PAYLOAD', defaultValue: ' default 雪 ')
+        booleanParam(name: 'FLAG', defaultValue: false)
+        choice(name: 'MODE', choices: ['3.10', 'true'])
+    }
+    stages {
+        stage('Verify exact inputs') {
+            steps {
+                sh 'test "${TEXT+x}" = x && test -z "$TEXT"'
+                sh 'case "$FLAG" in false) test "$MODE" = 3.10 && test "$(printf %s "$PAYLOAD" | sha256sum | cut -c1-64)" = 8c6b21814ac4823ea3a12c664d3aa3bb07b172bd468ce4bb2d7e449a5d88c09b ;; true) test "$MODE" = true && test "$(printf %s "$PAYLOAD" | sha256sum | cut -c1-64)" = e74c0099b9bf92cd978951c213f361602159bafdd7e86e825356352d9b3e56f9 ;; *) exit 1 ;; esac'
+                sh 'test ! -e pb-parameter-injection-marker'
+            }
+        }
+        stage('Later consumer') {
+            steps {
+                sh 'test "${TEXT+x}" = x && test -z "$TEXT" && test ! -e pb-parameter-injection-marker'
+            }
+        }
+    }
+}
