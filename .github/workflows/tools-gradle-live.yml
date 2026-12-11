@@ -1,0 +1,73 @@
+# Disposable runtime experiment; not generated or enabled by Pipebridge.
+name: Gradle exact distribution runtime probe
+'on':
+  push:
+    branches:
+      - feat/tools-gradle-probe
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [positive, corrupt, network]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install exact Temurin JDK
+        id: jdk
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c
+        with:
+          distribution: temurin
+          architecture: x64
+          java-package: jdk
+          java-version: 17.0.13+11
+          cache-jdk: 'false'
+          check-latest: 'false'
+          force-download: 'true'
+          overwrite-settings: 'false'
+          problem-matcher: 'false'
+          set-default: 'true'
+          settings-path: ${{ runner.temp }}/pipebridge-gradle-jdk
+          verify-signature: 'true'
+      - name: Verify exact JDK
+        env:
+          PIPEBRIDGE_EXPECTED_JAVA: 17.0.13+11
+          PIPEBRIDGE_JAVA_PATH: ${{ steps.jdk.outputs.path }}
+          PIPEBRIDGE_JAVA_VERSION: ${{ steps.jdk.outputs.version }}
+        run: python3 examples/tools-opt-in/jdk17/scripts/pipebridge_tools.py jdk
+
+      - name: Download fixed Gradle distribution
+        if: matrix.scenario != 'network'
+        env:
+          HTTPS_PROXY: http://127.0.0.1:1
+          GITHUB_TOKEN: synthetic-not-a-secret
+        run: python3 experiments/tools-gradle/install.py download --archive "$RUNNER_TEMP/gradle.zip"
+      - name: Inject connection failure into actual downloader
+        if: matrix.scenario == 'network'
+        run: python3 experiments/tools-gradle/network_failure.py
+      - name: Corrupt ZIP for negative control
+        if: matrix.scenario == 'corrupt'
+        run: printf 'corrupt' >> "$RUNNER_TEMP/gradle.zip"
+      - name: Verify digest and install exact Gradle
+        env:
+          GRADLE_OPTS: -NotARealJavaOption
+          GITHUB_TOKEN: synthetic-not-a-secret
+        run: python3 experiments/tools-gradle/install.py install --archive "$RUNNER_TEMP/gradle.zip"
+      - name: Execute offline Gradle task
+        run: |
+          python3 experiments/tools-gradle/install.py verify
+          gradle --no-daemon --offline -p experiments/tools-gradle probe
+          printf 'consumer-ran\n' > "$RUNNER_TEMP/pb-gradle-consumer"
+      - name: Verify later consumer and workspace
+        run: |
+          python3 experiments/tools-gradle/install.py verify
+          test -f "$RUNNER_TEMP/pb-gradle-consumer"
+          test -f "$GITHUB_WORKSPACE/pyproject.toml"
