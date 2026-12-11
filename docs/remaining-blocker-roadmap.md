@@ -47,6 +47,8 @@ The existing separate conditions proposal owns the detailed grammar and slice pl
 
 ## 3. Credentials: expand bindings without extracting secrets
 
+The next bounded increment is specified in the [username/password binding design](username-password-binding-design.md).
+
 Jenkins supports multiple scoped binding types [J2]. GitHub exposes named secrets to steps and documents multiline/binary handling and event restrictions [G3].
 
 **First increment:** one literal usernamePassword binding with explicit credentialsId-to-username-secret and password-secret mappings. Preserve source variable names and inject only on owned steps. Define a versioned extension or separate manifest; do not reinterpret the existing single-secret schema. Preserve old schema behavior, inventory survival, collision checks, and the unverified setup acknowledgement.
