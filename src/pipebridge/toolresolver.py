@@ -13,7 +13,8 @@ from .analysis import AnalysisResult
 from .findings import (Finding, PB_AGENT, PB_CRED, PB_ENVVAL, PB_MATRIX, PB_MATRIX_LIMIT,
                        PB_PARALLEL, PB_TOOLS, PB_WHEN)
 from .model import Pipeline, Span, Stage, ToolDeclaration, ToolOwner, find_stage_for_binding
-from .toolmap import ToolEntry, ToolMap, ToolRunnerContract, valid_jdk_version, valid_tool_installation
+from .toolmap import (MappedToolEntry, MavenToolEntry, ToolEntry, ToolMap, ToolRunnerContract,
+                      valid_jdk_version, valid_maven_entry, valid_tool_installation)
 
 ToolStatus = Literal[
     "mapped", "missing_mapping", "unsupported_declaration", "unsupported_scope",
@@ -59,14 +60,14 @@ class ToolEnvironmentCollision:
 
 @dataclass(frozen=True)
 class UnusedToolMapping:
-    requested: ToolEntry
+    requested: MappedToolEntry
     entry_pointer: str | None
 
 
 @dataclass(frozen=True)
 class ResolvedTool:
     declaration: ToolDeclaration
-    requested: ToolEntry | None
+    requested: MappedToolEntry | None
     entry_pointer: str | None
     status: ToolStatus
     issues: tuple[ToolEligibilityIssue, ...]
@@ -183,6 +184,11 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_g
     mapping_issues = []
     if tool_map is not None:
         for key, entry in sorted(tool_map.entries.items()):
+            if isinstance(entry, MavenToolEntry):
+                if key != (entry.tool_type, entry.installation) or not valid_maven_entry(entry):
+                    invalid_mappings.add(key)
+                    mapping_issues.append(ToolEligibilityIssue("unsupported_declaration", "unsupported_mapping_target"))
+                continue
             if (key != (entry.tool_type, entry.installation) or entry.tool_type != "jdk"
                     or entry.adapter != "setup-java-temurin-jdk" or entry.distribution != "temurin"
                     or entry.package != "jdk" or entry.architecture != "x64"
@@ -275,8 +281,12 @@ def resolve_tools(analysis: AnalysisResult, tool_map: ToolMap | None, *, allow_g
     referenced = set()
     for declaration in inventory.entries:
         local = []
+        maven_mapping = (declaration.tool_type == "maven" and tool_map is not None
+                         and isinstance(tool_map.entries.get((declaration.tool_type, declaration.installation)), MavenToolEntry))
+        if maven_mapping:
+            local.append(ToolEligibilityIssue("unsupported_declaration", "maven_runtime_integration_pending"))
         if (declaration.syntax != "literal" or declaration.installation is None
-                or declaration.tool_type != "jdk"
+                or (declaration.tool_type != "jdk" and not maven_mapping)
                 or any(i not in ("unsupported_scope", "unsupported_type") for i in declaration.issues)):
             local.append(ToolEligibilityIssue("unsupported_declaration", "invalid_or_unsupported_declaration"))
         if (declaration.scope != "pipeline" or declaration.owners) and not (stage_scoped and declaration.scope == "stage" and len(declaration.owners) == 1):

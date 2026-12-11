@@ -81,6 +81,10 @@ Generation is staged: all artifacts are written to unique temporary files and th
 
 ### Static tools review (`--tool-map`)
 
+A bounded [static Maven mapping example](examples/tools-maven-map/) also records
+exact Apache Maven 3.9.11 and its reviewed SHA-512 pin. Maven conversion remains
+blocked, including with either tools opt-in flag.
+
 Current source supports `--tool-map` on both commands:
 
 ```sh
