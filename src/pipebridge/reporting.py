@@ -144,6 +144,15 @@ def build_report(analysis, source_path: str, validation: dict | None) -> dict:
                                "source_line": item.span.line, "source_col": item.span.col}
                               for item in section.declarations]} for section in sections],
         }
+        if analysis.parameters_enabled and any(
+            item.kind == "string" and item.default != ""
+            for section in sections for item in section.declarations
+        ):
+            report["parameters"]["dispatch_limitation"] = (
+                "GitHub replaces explicitly blank strings with their non-empty defaults "
+                "before dispatch contexts reach the runner. Do not use this migration "
+                "if an empty override must be distinguishable from using the default."
+            )
     tools = tools_section(analysis)
     if tools is not None:
         report["tools"] = tools
@@ -678,6 +687,8 @@ def render_markdown_report(report: dict) -> str:
         lines.extend(["## Parameter inventory" if enabled else "## Parameter inventory (review only)", "",
                       "Explicit opt-in: manual dispatch inputs; hosted runtime not verified."
                       if enabled else "Parameters are not translated; the workflow remains disabled.", ""])
+        if "dispatch_limitation" in report["parameters"]:
+            lines.extend([report["parameters"]["dispatch_limitation"], ""])
         for section in report["parameters"]["sections"]:
             lines.append(f"- Section at line {section['source_line']}: " +
                          (section["issue"] or "literal declarations retained in JSON report"))

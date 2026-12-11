@@ -140,3 +140,14 @@ def test_missing_nonempty_string_default_remains_blocked():
         text=True, capture_output=True)
     assert result.returncode != 0
     assert result.stderr == "Invalid workflow dispatch inputs\n"
+
+
+def test_report_warns_about_gitHub_blank_nonempty_default_normalization():
+    from pipebridge.reporting import render_markdown_report
+    _, result = generated(SOURCE.replace("defaultValue: ''", "defaultValue: 'nonempty'"))
+    report = build_report(result, "Jenkinsfile", None)
+    warning = report["parameters"]["dispatch_limitation"]
+    assert "explicitly blank" in warning and "non-empty defaults" in warning
+    assert warning in render_markdown_report(report)
+    _, empty_result = generated()
+    assert "dispatch_limitation" not in build_report(empty_result, "Jenkinsfile", None)["parameters"]
