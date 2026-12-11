@@ -315,17 +315,29 @@ pipeline {
 
 The decoded `variable` must full-match `^[A-Za-z_][A-Za-z0-9_]{0,127}$` and must not start with `GITHUB_` or `RUNNER_` (that check is case-insensitive). The credential ID is matched exactly: non-empty, no leading or trailing whitespace, and no control characters.
 
-Map that ID to a secret name in `credential-map.json`. This is the whole file format:
+Map that ID to a secret name in `credential-map.json`. The original schema 1 file format is:
 
 ```json
 {"schema_version":1,"credentials":{"npm-token":{"secret":"NPM_TOKEN_GH"}}}
 ```
 
-`schema_version` must be the integer `1`. `credentials` maps each Jenkins credential ID to an object with exactly one member, `secret`. The secret name must full-match `^[A-Z][A-Z0-9_]{0,99}$` and must not start with `GITHUB_` or `RUNNER_`. pipebridge does not guess either name and never reads a secret value.
+For schema 1, `schema_version` must be the integer `1`. `credentials` maps each Jenkins credential ID to an object with exactly one member, `secret`. The secret name must full-match `^[A-Z][A-Z0-9_]{0,99}$` and must not start with `GITHUB_`, `RUNNER_`, or `PIPEBRIDGE_`. pipebridge does not guess either name and never reads a secret value.
+
+Schema 2 additionally accepts explicitly typed entries for static review:
+
+```json
+{"schema_version":2,"credentials":{"npm-token":{"type":"string","secret":"NPM_TOKEN_GH"},"registry-login":{"type":"usernamePassword","username_secret":"REGISTRY_USERNAME","password_secret":"REGISTRY_PASSWORD"}}}
+```
+
+Schema 2 rejects invalid or duplicate secret names across all roles. String
+bindings retain their existing behavior. Username/password mappings appear in
+review reports only: the binding remains blocked (`PB-CRED`) and neither
+secret is emitted into the workflow. See the
+[design](docs/username-password-binding-design.md).
 
 ### Jenkins credential discovery (metadata & mapping assistance)
 
-`pipebridge discover-credentials` is an explicit, opt-in command that queries read-only Jenkins Credentials REST API metadata to propose a reviewable `schema_version: 1` credential map and provisioning checklist. Existing `analyze` and `convert` commands remain 100% offline.
+`pipebridge discover-credentials` is an explicit, opt-in command that queries read-only Jenkins Credentials REST API metadata to propose a reviewable credential map and provisioning checklist (schema 1 by default, preserving schema 2 when supplied). Existing `analyze` and `convert` commands remain 100% offline.
 
 - **Metadata only:** Discovery never reads, extracts, logs, or transfers secret values, never queries `config.xml` or Groovy Script Console, never provisions GitHub secrets, and makes no live Jenkins runtime equivalence claim.
 - **Authentication:** Supply credentials via `PIPEBRIDGE_JENKINS_USER` and `PIPEBRIDGE_JENKINS_API_TOKEN` (or `JENKINS_USER` / `JENKINS_API_TOKEN`), or an owner-only (`chmod 600`) `--jenkins-auth-file`. Command-line token flags and embedded `user:token@host` URLs are rejected.

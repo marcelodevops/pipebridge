@@ -129,7 +129,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_discover.add_argument(
         "--credential-map",
         help=(
-            "existing schema_version 1 credential map to preserve. "
+            "existing schema_version 1 or 2 credential map to preserve. "
             "Names only; pipebridge never reads secret values."
         ),
     )
