@@ -6,7 +6,7 @@ import json
 import unicodedata
 
 from .toolresolver import resolve_tools
-from .toolmap import MAVEN_SHA512, MAVEN_VERSION, MavenToolEntry
+from .toolmap import GRADLE_SHA256, GRADLE_VERSION, GradleToolEntry, MAVEN_SHA512, MAVEN_VERSION, MavenToolEntry
 
 _ACTION = {
     "uses": "actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c",
@@ -28,6 +28,13 @@ def tools_section(analysis) -> dict | None:
         "entries": [asdict(entry) for entry in resolution.entries],
         "map_metadata": asdict(resolution.map_metadata) if resolution.map_metadata else None,
         "action": dict(_ACTION),
+        **({"gradle_adapter": {
+            "version": GRADLE_VERSION,
+            "archive_sha256": GRADLE_SHA256,
+            "conversion_enabled": False,
+            "runtime_verification": "not_performed",
+            "integrity": "Reviewed distribution pin; not publisher signature verification.",
+        }} if any(isinstance(entry.requested, GradleToolEntry) for entry in resolution.entries) else {}),
         **({"maven_adapter": {
             "version": MAVEN_VERSION,
             "archive_sha512": MAVEN_SHA512,
