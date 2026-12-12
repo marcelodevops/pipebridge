@@ -745,6 +745,15 @@ def render_markdown_report(report: dict) -> str:
     if ws_lines:
         lines.extend(ws_lines)
 
+    finalizer = (report.get("workspace_contract") or {}).get("finalizer")
+    if finalizer:
+        lines.extend(["## Parallel finalizer artifact contract", "",
+                      f"- Status: `{finalizer['status']}`"])
+        for item in finalizer["inputs"]:
+            lines.append(f"- `{item['producer_job']}` source `{item['source']}` "
+                         f"to `.pipebridge-finalizer/{item['destination']}`")
+        lines.append("")
+
     matrix_lines = _markdown_matrix_jobs(report.get("jobs") or [])
     if matrix_lines:
         lines.extend(matrix_lines)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from .errors import PipebridgeError
@@ -33,14 +33,22 @@ class JobStashContract:
 
 
 @dataclass(frozen=True)
+class FinalizerInput:
+    producer_job: str
+    source: str
+    destination: str
+
+
+@dataclass(frozen=True)
 class WorkspaceContract:
     schema_version: int
     isolated_jobs_acknowledged: bool
     jobs: dict[str, JobStashContract] = field(default_factory=dict)
+    finalizer_inputs: tuple[FinalizerInput, ...] | None = None
 
 
 def load_workspace_contract(path: Path) -> WorkspaceContract:
-    """Load and validate a strict schema_version 1 workspace contract JSON file."""
+    """Load and validate a strict versioned workspace contract JSON file."""
     if not path.exists():
         raise WorkspaceContractError(f"workspace contract not found: {path}")
     if not path.is_file():
@@ -88,16 +96,44 @@ def _validate_stash_list(raw: object, field_name: str, job_id: str) -> tuple[str
     return tuple(items)
 
 
+def _validate_finalizer_inputs(raw: object) -> tuple[FinalizerInput, ...]:
+    if not isinstance(raw, list) or len(raw) > 16:
+        raise WorkspaceContractError("finalizer_inputs must be a list of at most 16 entries")
+    entries = []
+    destinations = set()
+    segment = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+    for item in raw:
+        if not isinstance(item, dict) or set(item) != {"producer_job", "source", "destination"}:
+            raise WorkspaceContractError("finalizer input requires producer_job, source, and destination")
+        producer, source, destination = (item[k] for k in ("producer_job", "source", "destination"))
+        if not isinstance(producer, str) or _JOB_ID_RE.fullmatch(producer) is None:
+            raise WorkspaceContractError("invalid finalizer producer job ID")
+        if (not isinstance(source, str) or len(source) > 240
+                or any(segment.fullmatch(part) is None for part in source.split("/"))):
+            raise WorkspaceContractError("finalizer source must be a bounded literal relative file path")
+        if not isinstance(destination, str) or segment.fullmatch(destination) is None:
+            raise WorkspaceContractError("finalizer destination must be a literal filename")
+        if destination in destinations:
+            raise WorkspaceContractError("duplicate finalizer destination")
+        destinations.add(destination)
+        entries.append(FinalizerInput(producer, source, destination))
+    return tuple(entries)
+
+
 def _validate_contract(data: object) -> WorkspaceContract:
     if not isinstance(data, dict):
         raise WorkspaceContractError("workspace contract must be a JSON object")
-    if set(data) != {"schema_version", "isolated_jobs_acknowledged", "jobs"}:
+    version = data.get("schema_version")
+    if type(version) is not int or version not in (1, 2):
+        raise WorkspaceContractError("workspace contract schema_version must be integer 1 or 2")
+    fields = {"schema_version", "isolated_jobs_acknowledged", "jobs"}
+    if version == 2:
+        fields.add("finalizer_inputs")
+    if set(data) != fields:
         raise WorkspaceContractError(
-            "workspace contract must contain exactly schema_version, isolated_jobs_acknowledged, and jobs"
+            "workspace contract fields do not match its schema version"
         )
-    version = data["schema_version"]
-    if type(version) is not int or version != 1:
-        raise WorkspaceContractError("workspace contract schema_version must be the integer 1")
+    inputs = _validate_finalizer_inputs(data["finalizer_inputs"]) if version == 2 else None
     ack = data["isolated_jobs_acknowledged"]
     if type(ack) is not bool:
         raise WorkspaceContractError(
@@ -123,9 +159,10 @@ def _validate_contract(data: object) -> WorkspaceContract:
             consumes_stashes=consumes,
         )
     return WorkspaceContract(
-        schema_version=1,
+        schema_version=version,
         isolated_jobs_acknowledged=ack,
         jobs=jobs,
+        finalizer_inputs=inputs,
     )
 
 
@@ -159,6 +196,36 @@ def validate_workspace_contract(
 
     Returns ``(findings, workspace_contract_report)``.
     """
+    if contract is not None and contract.finalizer_inputs is not None:
+        findings, report = validate_workspace_contract(
+            job_graph, pipeline, replace(contract, schema_version=1, finalizer_inputs=None)
+        )
+        producers = {job.id for job in job_graph.jobs
+                     if job.kind == "parallel-branch"}
+        invalid = sorted({item.producer_job for item in contract.finalizer_inputs} - producers)
+        eligible = (report["status"] == "satisfied" and bool(producers) and not invalid
+                    and not any(job.kind == "matrix" for job in job_graph.jobs))
+        report["finalizer"] = {
+            "status": "validated_pending_emission" if eligible else "mismatch",
+            "inputs": [asdict(item) for item in contract.finalizer_inputs],
+            "invalid_producers": invalid,
+        }
+        span = pipeline.span if pipeline is not None else Span(1, 1)
+        findings.append(Finding(
+            code=PB_WORKSPACE_TRANSFER,
+            severity=SEVERITY_BLOCKER,
+            construct="parallel finalizer artifact contract",
+            message=(
+                "The finalizer artifact contract matches the parallel graph. Workflow emission is pending."
+                if eligible else "The finalizer artifact contract requires a matching parallel graph "
+                "and each producer must be a parallel branch."
+            ),
+            line=span.line,
+            col=span.col,
+            suggestion="Review the finalizer contract and producer IDs in the migration report.",
+        ))
+        return findings, report
+
     findings: list[Finding] = []
     span = pipeline.span if pipeline is not None else Span(1, 1)
     required = not job_graph.is_legacy_sequential

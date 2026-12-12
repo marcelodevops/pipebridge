@@ -109,3 +109,18 @@ still requires a workspace contract. Finalizer inputs should come from
 explicitly declared artifacts with a producer and destination, and consumers
 should fail if a required artifact is missing. The finalizer must preserve
 the original failed workflow conclusion after successful cleanup.
+
+### Finalizer workspace contract version 2
+
+Version 2 extends the existing workspace contract with a required
+`finalizer_inputs` list. Each entry gives an exact `producer_job`,
+a literal workspace-relative `source` file, and a single `destination`
+filename under `.pipebridge-finalizer/` in the finalizer. The list is
+bounded to 16 entries and destinations must be unique. An empty list
+explicitly declares that cleanup needs no files from earlier jobs.
+
+The validator checks producer IDs against the planned parallel branches.
+Version 2 reports the handoff plan and blocks workflow execution until
+upload and retrieval are implemented. A later runtime must verify that
+sources are regular files within the producer workspace and that a required
+artifact was actually published before it runs file-dependent actions.
