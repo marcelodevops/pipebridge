@@ -160,3 +160,51 @@ pipeline {
     assert emitted["prepare"]["steps"][-1]["uses"].startswith("actions/upload-artifact@")
     assert all(not step.get("uses", "").startswith("actions/upload-artifact@")
                for job in jobs[1:] for step in emitted[job]["steps"])
+
+
+@pytest.mark.parametrize(("fail_fast", "inputs", "expected_exit"), [
+    ("false", [], 0),
+    ("true", [], 2),
+    ("false", [dict(ENTRY, producer_job="build")], 2),
+])
+def test_matrix_post_requires_completed_cells_and_rejects_matrix_producers(
+    tmp_path, fail_fast, inputs, expected_exit,
+):
+    import yaml
+
+    from pipebridge.cli import main
+
+    contract = tmp_path / "workspace.json"
+    contract.write_text(json.dumps({
+        "schema_version": 2,
+        "isolated_jobs_acknowledged": True,
+        "jobs": {"build": {"produces_stashes": [], "consumes_stashes": []}},
+        "finalizer_inputs": inputs,
+    }))
+    jenkinsfile = tmp_path / "Jenkinsfile"
+    jenkinsfile.write_text(f"""
+pipeline {{
+    agent any
+    stages {{
+        stage('Build') {{
+            failFast {fail_fast}
+            matrix {{
+                axes {{ axis {{ name 'TARGET'; values 'a', 'b' }} }}
+                stages {{ stage('Build cell') {{ steps {{ sh 'echo "$TARGET"' }} }} }}
+            }}
+        }}
+    }}
+    post {{ cleanup {{ echo 'cleanup' }} }}
+}}
+""")
+    output = tmp_path / "migration"
+    assert main(["convert", str(jenkinsfile), "--enable-pipeline-post", "--workspace-contract",
+                 str(contract), "--output", str(output)]) == expected_exit
+    jobs = yaml.safe_load((output / "workflow.yml").read_text())["jobs"]
+    if expected_exit:
+        assert jobs["build"]["if"] is False
+        assert "pipebridge-finalizer" not in jobs
+    else:
+        assert jobs["build"]["strategy"]["fail-fast"] is False
+        assert jobs["pipebridge-finalizer"]["needs"] == ["build"]
+        assert all("uses" not in step for step in jobs["pipebridge-finalizer"]["steps"])
