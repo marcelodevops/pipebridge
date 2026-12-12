@@ -92,8 +92,8 @@ Jenkins order against the accumulated job result, including failures in
 stage post or earlier pipeline post steps. Cleanup can run after failure and
 the failure remains visible in the job result.
 
-Graph finalizers, checkout failure handling, and cancellation parity remain
-outside the supported contract.
+Checkout failure handling and cancellation parity remain outside the
+sequential contract.
 
 ## Parallel finalizer outcome contract
 
@@ -104,11 +104,8 @@ takes precedence over success and downstream skips. Cancellation, unknown
 results, incomplete dependencies, and unexplained skips are ineligible.
 Conditional branches need a separate contract for intentional skips.
 
-The outcome reducer is testable independently. Graph workflow emission
-still requires a workspace contract. Finalizer inputs should come from
-explicitly declared artifacts with a producer and destination, and consumers
-should fail if a required artifact is missing. The finalizer must preserve
-the original failed workflow conclusion after successful cleanup.
+Graph workflow emission requires a workspace contract. The finalizer
+preserves the original failed workflow conclusion after successful cleanup.
 
 ### Finalizer workspace contract version 2
 
@@ -120,10 +117,14 @@ bounded to 16 entries and destinations must be unique. An empty list
 explicitly declares that cleanup needs no files from earlier jobs.
 
 The validator checks producer IDs against the planned parallel branches.
-Version 2 reports the handoff plan and blocks workflow execution until
-upload and retrieval are implemented. A later runtime must verify that
-sources are regular files within the producer workspace and that a required
-artifact was actually published before it runs file-dependent actions.
+Pass `--enable-pipeline-post` with a version 2 workspace contract to emit
+a graph finalizer for a single parallel stage on hosted runners, with
+literal shell and echo steps. Each successful producer stages and uploads
+its declared files. The finalizer has its own workspace without a checkout
+and restores the declared filenames before running any post commands.
+If any required artifact is missing, the finalizer fails and skips every
+post command, including cleanup. Artifact names include the run attempt,
+so rerun all jobs to recreate the handoff.
 
 ### Finalizer file staging
 
@@ -132,5 +133,4 @@ destination filename inside a pre-existing staging directory. It opens
 each source directory without following symlinks, requires a regular
 file with one link, and enforces a 16 MiB limit while copying. It publishes
 the completed bytes with restrictive permissions and fails if the
-destination already exists. The runner integration will use this boundary
-around the artifact transport.
+destination already exists. The runner applies this boundary before upload and after download.

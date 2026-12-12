@@ -144,3 +144,31 @@ def runtime_eligible(parsed) -> bool:
                 for step in stage.steps)
         for stage in pipeline.stages
     )
+
+
+def graph_runtime_eligible(parsed) -> bool:
+    """One hosted parallel stage with literal branches and pipeline post."""
+    pipeline = parsed.pipeline
+    if (pipeline is None or pipeline.blocked or parsed.has_blockers
+            or not pipeline.has_agent_any or pipeline.agent_label is not None
+            or pipeline.env or len(pipeline.stages) != 1
+            or parsed.credential_inventory.entries or parsed.tool_inventory.sections
+            or parsed.library_inventory.libraries or parsed.library_inventory.calls
+            or parsed.parameter_sections or len(parsed.post_sections) != 1):
+        return False
+    section = parsed.post_sections[0]
+    parent = pipeline.stages[0]
+    if (section.owner is not None or section.issue is not None or parent.blocked
+            or not parent.is_parallel or parent.is_matrix or parent.env
+            or parent.when is not None or parent.has_agent_any
+            or parent.agent_label is not None or not parent.branches):
+        return False
+    return all(
+        not (branch.blocked or branch.env or branch.when is not None
+             or branch.has_agent_any or branch.agent_label is not None)
+        and 0 < len(branch.steps) <= MAX_STEPS
+        and all(step.kind in ("sh", "echo") and step.script_path is None
+                and not step.parameter_reference and not step.credential_binding_ids
+                for step in branch.steps)
+        for branch in parent.branches
+    )

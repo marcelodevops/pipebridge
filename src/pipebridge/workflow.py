@@ -8,6 +8,7 @@ loudly instead of pretending to succeed.
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 from pathlib import Path
@@ -188,6 +189,9 @@ def generate_workflow(
             )
         )
     else:
+        finalizer = analysis.workspace_contract_report.get("finalizer", {})
+        graph_post = finalizer.get("status") == "enabled" and not blockers and not library_deferred
+        inputs = list(enumerate(finalizer["inputs"], 1)) if graph_post else []
         for job in job_graph.jobs:
             lines.extend(
                 _render_graph_job(
@@ -197,9 +201,14 @@ def generate_workflow(
                     library_deferred=library_deferred,
                     inventory=analysis.credential_inventory,
                     output_dir=output_dir,
+                    finalizer_inputs=[(i, item) for i, item in inputs
+                                      if item["producer_job"] == job.id],
                     tool_resolution=analysis.tool_resolution if analysis.tools_enabled else None,
                 )
             )
+
+        if graph_post:
+            lines.extend(_render_graph_finalizer(job_graph, analysis.post_sections[0], inputs))
 
     lines.append("")
     return "\n".join(lines)
@@ -347,6 +356,7 @@ def _render_graph_job(
     inventory: CredentialInventory | None,
     output_dir: Path | None,
     tool_resolution=None,
+    finalizer_inputs=(),
 ) -> list[str]:
     lines: list[str] = [f"  {job.id}:"]
     lines.append(f"    name: {_yaml_scalar(escape_github_expressions(job.name))}")
@@ -421,9 +431,113 @@ def _render_graph_job(
             *stage_lines,
             *_placeholder_step(job.name, codes),
         ]
+    if finalizer_inputs:
+        steps.extend(_render_finalizer_uploads(finalizer_inputs))
     if steps:
         lines.append("    steps:")
         lines.extend(steps)
+    return lines
+
+
+def _inline_python(program: str) -> str:
+    return _render_block("python3 -I - <<'PIPEBRIDGE_PY'\n" + program + "\nPIPEBRIDGE_PY", indent=8)
+
+
+def _render_finalizer_uploads(inputs) -> list[str]:
+    from . import finalizerfile
+
+    lines = []
+    helper = inspect.getsource(finalizerfile)
+    for index, item in inputs:
+        program = helper + (
+            "\nfrom tempfile import mkdtemp\n"
+            "root = Path(mkdtemp(prefix='pipebridge-finalizer-', dir=os.environ['RUNNER_TEMP']))\n"
+            f"stage_file(Path(os.environ['GITHUB_WORKSPACE']), {item['source']!r}, root, 'payload')\n"
+            "with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:\n"
+            "    print('path=' + str(root / \"payload\"), file=output)\n"
+        )
+        lines.extend([
+            f"      - name: Stage finalizer artifact {index}",
+            f"        id: pb_finalizer_upload_{index}",
+            f"        run: {_inline_python(program)}",
+            f"      - name: Upload finalizer artifact {index}",
+            f"        uses: {UPLOAD_ARTIFACT}",
+            "        with:",
+            f"          name: pipebridge-finalizer-{index}-${{{{ github.run_attempt }}}}",
+            f"          path: ${{{{ steps.pb_finalizer_upload_{index}.outputs.path }}}}",
+            "          if-no-files-found: error",
+        ])
+    return lines
+
+
+def _render_graph_finalizer(graph, section, inputs) -> list[str]:
+    from . import finalizerfile, graphpost
+    from .postactions import ORDER
+
+    needs = [job.id for job in graph.jobs]
+    job_id = "pipebridge-finalizer"
+    while job_id in needs:
+        job_id += "-post"
+    classify = inspect.getsource(graphpost) + (
+        "\nimport json, os\n"
+        "snapshot = json.loads(os.environ['PIPEBRIDGE_NEEDS'])\n"
+        f"outcome = aggregate_graph_outcome({needs!r}, "
+        "{key: value['result'] for key, value in snapshot.items()})\n"
+        "if outcome is GraphOutcome.INELIGIBLE:\n"
+        "    raise SystemExit('Parallel outcomes are ineligible for finalization')\n"
+        "with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:\n"
+        "    print(f'result={outcome.value}', file=output)\n"
+    )
+    lines = [
+        f"  {job_id}:",
+        "    name: Pipeline post",
+        f"    needs: {json.dumps(needs)}",
+        "    if: ${{ !cancelled() }}",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - name: Classify parallel outcomes",
+        "        id: pb_parallel_result",
+        "        env:",
+        "          PIPEBRIDGE_NEEDS: ${{ toJSON(needs) }}",
+        f"        run: {_inline_python(classify)}",
+    ]
+    restore = inspect.getsource(finalizerfile) + (
+        "\nroot = Path(os.environ['GITHUB_WORKSPACE']) / '.pipebridge-finalizer'\n"
+        "root.mkdir(mode=0o700)\n"
+    )
+    for index, item in inputs:
+        lines.extend([
+            f"      - name: Download finalizer artifact {index}",
+            f"        uses: {DOWNLOAD_ARTIFACT}",
+            "        with:",
+            f"          name: pipebridge-finalizer-{index}-${{{{ github.run_attempt }}}}",
+            f"          path: ${{{{ runner.temp }}}}/pipebridge-finalizer-{index}",
+        ])
+        restore += (f"stage_file(Path(os.environ['RUNNER_TEMP']) / 'pipebridge-finalizer-{index}', "
+                    f"'payload', root, {item['destination']!r})\n")
+    lines.extend(["      - name: Prepare finalizer workspace",
+                  "        id: pb_finalizer_ready",
+                  f"        run: {_inline_python(restore)}"])
+    ready = "!cancelled() && steps.pb_finalizer_ready.outcome == 'success'"
+    failed = ["steps.pb_parallel_result.outputs.result == 'failure'"]
+    conditions = {condition.kind: condition for condition in section.conditions}
+    for kind in ORDER:
+        if kind not in conditions:
+            continue
+        guard = ready
+        if kind in ("success", "failure"):
+            check = "(" + " || ".join(failed) + ")"
+            guard += " && " + ("!" if kind == "success" else "") + check
+        for number, step in enumerate(conditions[kind].steps, 1):
+            ident = f"pb_finalizer_{kind}_{number}"
+            command = (f"printf '%s\\n' {_expr_safe_shell_quote(step.text)}"
+                       if step.kind == "echo" else escape_github_expressions(step.text))
+            lines.extend([f"      - name: Pipeline post {kind} (step {number})",
+                          f"        id: {ident}",
+                          "        if: ${{ " + guard + " }}",
+                          f"        run: {_render_block(command, indent=8)}"])
+            failed.append(f"steps.{ident}.outcome == 'failure'")
+            guard = f"!cancelled() && steps.{ident}.outcome == 'success'"
     return lines
 
 
