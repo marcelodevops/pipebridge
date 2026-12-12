@@ -116,15 +116,18 @@ filename under `.pipebridge-finalizer/` in the finalizer. The list is
 bounded to 16 entries and destinations must be unique. An empty list
 explicitly declares that cleanup needs no files from earlier jobs.
 
-The validator checks producer IDs against the planned parallel branches.
+The validator checks producer IDs against the planned sequential jobs and
+parallel branches.
 Pass `--enable-pipeline-post` with a version 2 workspace contract to emit
-a graph finalizer for a single parallel stage on hosted runners, with
-literal shell and echo steps. Each successful producer stages and uploads
+a graph finalizer for hosted workflows with one or more parallel stages
+and optional sequential stages, with literal shell and echo steps. Each successful producer stages and uploads
 its declared files. The finalizer has its own workspace without a checkout
 and restores the declared filenames before running any post commands.
 If any required artifact is missing, the finalizer fails and skips every
 post command, including cleanup. Artifact names include the run attempt,
-so rerun all jobs to recreate the handoff.
+so rerun all jobs to recreate the handoff. A failed branch skips dependent
+jobs, but the finalizer can still run failure and cleanup actions if every
+declared input is available.
 
 ### Finalizer file staging
 

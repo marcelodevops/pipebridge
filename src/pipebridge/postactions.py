@@ -147,28 +147,30 @@ def runtime_eligible(parsed) -> bool:
 
 
 def graph_runtime_eligible(parsed) -> bool:
-    """One hosted parallel stage with literal branches and pipeline post."""
+    """Hosted sequential and parallel stages with literal steps and pipeline post."""
     pipeline = parsed.pipeline
     if (pipeline is None or pipeline.blocked or parsed.has_blockers
             or not pipeline.has_agent_any or pipeline.agent_label is not None
-            or pipeline.env or len(pipeline.stages) != 1
+            or pipeline.env or not pipeline.has_parallel or pipeline.has_matrix
             or parsed.credential_inventory.entries or parsed.tool_inventory.sections
             or parsed.library_inventory.libraries or parsed.library_inventory.calls
             or parsed.parameter_sections or len(parsed.post_sections) != 1):
         return False
     section = parsed.post_sections[0]
-    parent = pipeline.stages[0]
-    if (section.owner is not None or section.issue is not None or parent.blocked
-            or not parent.is_parallel or parent.is_matrix or parent.env
-            or parent.when is not None or parent.has_agent_any
-            or parent.agent_label is not None or not parent.branches):
+    if section.owner is not None or section.issue is not None:
         return False
-    return all(
-        not (branch.blocked or branch.env or branch.when is not None
-             or branch.has_agent_any or branch.agent_label is not None)
-        and 0 < len(branch.steps) <= MAX_STEPS
-        and all(step.kind in ("sh", "echo") and step.script_path is None
-                and not step.parameter_reference and not step.credential_binding_ids
-                for step in branch.steps)
-        for branch in parent.branches
-    )
+
+    def eligible_stage(stage) -> bool:
+        return not (stage.blocked or stage.env or stage.when is not None
+                    or stage.has_agent_any or stage.agent_label is not None)
+
+    for stage in pipeline.stages:
+        if not eligible_stage(stage) or (stage.is_parallel and not stage.branches):
+            return False
+        for leaf in stage.branches if stage.is_parallel else (stage,):
+            if (not eligible_stage(leaf) or not 0 < len(leaf.steps) <= MAX_STEPS
+                    or any(step.kind not in ("sh", "echo") or step.script_path is not None
+                           or step.parameter_reference or step.credential_binding_ids
+                           for step in leaf.steps)):
+                return False
+    return True
