@@ -100,8 +100,10 @@ sequential contract.
 A graph finalizer must explicitly depend on every executable job so its
 dependency context contains the complete set of outcomes. Exact job IDs
 are part of the contract. All-success produces success, while a failure
-takes precedence over success and downstream skips. Cancellation, unknown
-results, incomplete dependencies, and unexplained skips are ineligible.
+takes precedence over success and downstream skips. A skip must follow
+a failed or skipped direct prerequisite. Cancellation, unknown results,
+incomplete snapshots, and outcomes inconsistent with job dependencies
+are ineligible.
 Conditional branches need a separate contract for intentional skips.
 
 Graph workflow emission requires a workspace contract. The finalizer

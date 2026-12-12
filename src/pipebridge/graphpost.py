@@ -1,6 +1,6 @@
 """Interpret a complete GitHub needs snapshot for pipeline post actions."""
 
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping, Sequence
 from enum import Enum
 
 
@@ -11,24 +11,24 @@ class GraphOutcome(str, Enum):
 
 
 def aggregate_graph_outcome(
-    expected_jobs: Collection[str],
+    dependencies: Mapping[str, Sequence[str]],
     results: Mapping[str, str],
 ) -> GraphOutcome:
-    """Reduce the direct dependencies of a future graph finalizer.
+    """Reduce a complete snapshot of jobs ordered before their dependents.
 
-    Every executable job must be a direct dependency of the finalizer.
-    A skip after failure can represent an unentered downstream stage.
-    Without a failure, skipped jobs require a separate eligibility contract.
+    Jobs use the default success gate, so a job is skipped exactly when
+    at least one direct prerequisite did not succeed.
     """
-    expected = set(expected_jobs)
-    if not expected or len(expected) != len(expected_jobs) or results.keys() != expected:
+    if not dependencies or results.keys() != dependencies.keys():
         return GraphOutcome.INELIGIBLE
-
-    observed = set(results.values())
-    if not observed <= {"success", "failure", "skipped"}:
-        return GraphOutcome.INELIGIBLE
-    if "failure" in observed:
-        return GraphOutcome.FAILURE
-    if observed == {"success"}:
-        return GraphOutcome.SUCCESS
-    return GraphOutcome.INELIGIBLE
+    completed = set()
+    for job, prerequisites in dependencies.items():
+        result = results[job]
+        if (result not in {"success", "failure", "skipped"}
+                or not completed.issuperset(prerequisites)):
+            return GraphOutcome.INELIGIBLE
+        blocked = any(results[prerequisite] != "success" for prerequisite in prerequisites)
+        if (result == "skipped") != blocked:
+            return GraphOutcome.INELIGIBLE
+        completed.add(job)
+    return GraphOutcome.FAILURE if "failure" in results.values() else GraphOutcome.SUCCESS
