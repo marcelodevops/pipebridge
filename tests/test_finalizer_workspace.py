@@ -117,3 +117,46 @@ pipeline {
     assert finalizer["steps"][1]["uses"].startswith("actions/download-artifact@")
     assert producer["steps"][-1]["with"]["name"] == finalizer["steps"][1]["with"]["name"]
     assert "steps.pb_finalizer_ready.outcome == 'success'" in finalizer["steps"][-1]["if"]
+
+
+def test_mixed_pipeline_post_fans_in_and_accepts_sequential_producer(tmp_path):
+    import yaml
+
+    from pipebridge.cli import main
+
+    jobs = ("prepare", "build-left", "build-right", "verify")
+    contract = tmp_path / "workspace.json"
+    contract.write_text(json.dumps({
+        "schema_version": 2,
+        "isolated_jobs_acknowledged": True,
+        "jobs": {job: {"produces_stashes": [], "consumes_stashes": []} for job in jobs},
+        "finalizer_inputs": [dict(ENTRY, producer_job="prepare")],
+    }))
+    jenkinsfile = tmp_path / "Jenkinsfile"
+    jenkinsfile.write_text("""
+pipeline {
+    agent any
+    stages {
+        stage('Prepare') { steps { sh 'mkdir out && printf ok > out/result.json' } }
+        stage('Build') {
+            parallel {
+                stage('Left') { steps { echo 'left' } }
+                stage('Right') { steps { echo 'right' } }
+            }
+        }
+        stage('Verify') { steps { echo 'verify' } }
+    }
+    post { failure { sh 'test -f .pipebridge-finalizer/left.json' } }
+}
+""")
+    output = tmp_path / "migration"
+    assert main(["convert", str(jenkinsfile), "--enable-pipeline-post", "--workspace-contract",
+                 str(contract), "--output", str(output)]) == 0
+    emitted = yaml.safe_load((output / "workflow.yml").read_text())["jobs"]
+    assert emitted["build-left"]["needs"] == "prepare"
+    assert emitted["build-right"]["needs"] == "prepare"
+    assert emitted["verify"]["needs"] == ["build-left", "build-right"]
+    assert emitted["pipebridge-finalizer"]["needs"] == list(jobs)
+    assert emitted["prepare"]["steps"][-1]["uses"].startswith("actions/upload-artifact@")
+    assert all(not step.get("uses", "").startswith("actions/upload-artifact@")
+               for job in jobs[1:] for step in emitted[job]["steps"])
