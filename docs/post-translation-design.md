@@ -124,3 +124,13 @@ Version 2 reports the handoff plan and blocks workflow execution until
 upload and retrieval are implemented. A later runtime must verify that
 sources are regular files within the producer workspace and that a required
 artifact was actually published before it runs file-dependent actions.
+
+### Finalizer file staging
+
+The file staging helper accepts one workspace-relative source and one
+destination filename inside a pre-existing staging directory. It opens
+each source directory without following symlinks, requires a regular
+file with one link, and enforces a 16 MiB limit while copying. It publishes
+the completed bytes with restrictive permissions and fails if the
+destination already exists. The runner integration will use this boundary
+around the artifact transport.

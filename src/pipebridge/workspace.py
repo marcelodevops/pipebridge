@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from .errors import PipebridgeError
+from .finalizerfile import valid_filename, valid_source_path
 from .findings import (
     Finding,
     PB_ASSUME_WORKSPACE_ISOLATION,
@@ -101,17 +102,15 @@ def _validate_finalizer_inputs(raw: object) -> tuple[FinalizerInput, ...]:
         raise WorkspaceContractError("finalizer_inputs must be a list of at most 16 entries")
     entries = []
     destinations = set()
-    segment = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
     for item in raw:
         if not isinstance(item, dict) or set(item) != {"producer_job", "source", "destination"}:
             raise WorkspaceContractError("finalizer input requires producer_job, source, and destination")
         producer, source, destination = (item[k] for k in ("producer_job", "source", "destination"))
         if not isinstance(producer, str) or _JOB_ID_RE.fullmatch(producer) is None:
             raise WorkspaceContractError("invalid finalizer producer job ID")
-        if (not isinstance(source, str) or len(source) > 240
-                or any(segment.fullmatch(part) is None for part in source.split("/"))):
+        if not valid_source_path(source):
             raise WorkspaceContractError("finalizer source must be a bounded literal relative file path")
-        if not isinstance(destination, str) or segment.fullmatch(destination) is None:
+        if not valid_filename(destination):
             raise WorkspaceContractError("finalizer destination must be a literal filename")
         if destination in destinations:
             raise WorkspaceContractError("duplicate finalizer destination")
