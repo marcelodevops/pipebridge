@@ -103,8 +103,10 @@ are part of the contract. All-success produces success, while a failure
 takes precedence over success and downstream skips. A skip must follow
 a failed or skipped direct prerequisite. Cancellation, unknown results,
 incomplete snapshots, and outcomes inconsistent with job dependencies
-are ineligible.
-Conditional branches need a separate contract for intentional skips.
+are ineligible. Supported `when` conditions on executable stages gate
+steps inside the job. A false condition can skip stage steps while the
+job remains successful. A job containing a conditional stage cannot
+supply a required finalizer input.
 
 Graph workflow emission requires a workspace contract. The finalizer
 preserves the original failed workflow conclusion after successful cleanup.
