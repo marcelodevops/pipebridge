@@ -77,3 +77,11 @@ def test_unrelated_pipeline_has_no_post_report():
     result = analyze_source("pipeline { agent any; stages { stage('Build') { steps { echo 'x' } } } }")
     assert not result.conversion_blocked
     assert "post" not in build_report(result, "Jenkinsfile", None)
+
+
+def test_complex_blocked_pipeline_preserves_legacy_report_shape():
+    text = source("always { echo 'x' }").replace("agent any", "agent none")
+    result = analyze_source(text)
+    assert result.conversion_blocked
+    assert result.post_sections
+    assert "post" not in build_report(result, "Jenkinsfile", None)

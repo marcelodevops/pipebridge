@@ -157,7 +157,7 @@ def build_report(analysis, source_path: str, validation: dict | None) -> dict:
                 "if an empty override must be distinguishable from using the default."
             )
     post_sections = getattr(analysis, "post_sections", [])
-    if post_sections:
+    if post_sections and all(f.code == "PB-POST" for f in blockers):
         report["post"] = {
             "conversion_enabled": False,
             "runtime_verification": "not_performed",

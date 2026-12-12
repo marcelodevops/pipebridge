@@ -33,7 +33,9 @@ claim the commands are safe or executable.
 The parser's existing diagnostic-only traversal intentionally does not mine
 already-blocked, parallel/matrix or opaque nested scopes for post bodies.
 Inventory is consequently partial where earlier blockers exist; PB-POST
-findings remain authoritative. A directly encountered stage section is
+findings remain authoritative. To preserve the existing report schema for
+complex blocked pipelines, the new JSON/Markdown inventory is exposed only
+when PB-POST is the sole blocker family. Other findings still appear normally. A directly encountered stage section is
 identified by the stage's source span, not a potentially duplicate name.
 No workflow or runtime behavior changes.
 
