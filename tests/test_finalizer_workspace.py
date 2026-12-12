@@ -84,3 +84,36 @@ pipeline {
     workflow = (output / "workflow.yml").read_text()
     assert all(job["if"] is False for job in yaml.safe_load(workflow)["jobs"].values())
     assert "actions/upload-artifact" not in workflow
+
+
+def test_parallel_post_opt_in_emits_only_declared_transfers(tmp_path):
+    import yaml
+
+    from pipebridge.cli import main
+
+    load(tmp_path, [ENTRY])
+    jenkinsfile = tmp_path / "Jenkinsfile"
+    jenkinsfile.write_text("""
+pipeline {
+    agent any
+    stages {
+        stage('Build') {
+            parallel {
+                stage('Left') { steps { sh 'mkdir out; printf ok > out/result.json' } }
+            }
+        }
+    }
+    post { cleanup { sh 'test -f .pipebridge-finalizer/left.json' } }
+}
+""")
+    output = tmp_path / "migration"
+    assert main(["convert", str(jenkinsfile), "--enable-pipeline-post", "--workspace-contract",
+                 str(tmp_path / "workspace.json"), "--output", str(output)]) == 0
+    jobs = yaml.safe_load((output / "workflow.yml").read_text())["jobs"]
+    producer = jobs["build-left"]
+    finalizer = jobs["pipebridge-finalizer"]
+    assert finalizer["needs"] == ["build-left"]
+    assert producer["steps"][-1]["uses"].startswith("actions/upload-artifact@")
+    assert finalizer["steps"][1]["uses"].startswith("actions/download-artifact@")
+    assert producer["steps"][-1]["with"]["name"] == finalizer["steps"][1]["with"]["name"]
+    assert "steps.pb_finalizer_ready.outcome == 'success'" in finalizer["steps"][-1]["if"]

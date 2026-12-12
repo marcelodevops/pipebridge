@@ -190,6 +190,8 @@ def validate_workspace_contract(
     job_graph: JobGraph,
     pipeline: Pipeline | None,
     contract: WorkspaceContract | None,
+    *,
+    enable_finalizer: bool = False,
 ) -> tuple[list[Finding], dict]:
     """Validate workspace contract requirements against the lowered job graph.
 
@@ -205,10 +207,13 @@ def validate_workspace_contract(
         eligible = (report["status"] == "satisfied" and bool(producers) and not invalid
                     and not any(job.kind == "matrix" for job in job_graph.jobs))
         report["finalizer"] = {
-            "status": "validated_pending_emission" if eligible else "mismatch",
+            "status": ("enabled" if enable_finalizer else "validated_pending_emission")
+            if eligible else "mismatch",
             "inputs": [asdict(item) for item in contract.finalizer_inputs],
             "invalid_producers": invalid,
         }
+        if eligible and enable_finalizer:
+            return findings, report
         span = pipeline.span if pipeline is not None else Span(1, 1)
         findings.append(Finding(
             code=PB_WORKSPACE_TRANSFER,

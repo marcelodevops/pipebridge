@@ -228,16 +228,22 @@ def analyze_source(
         parsed = parse(source_text, source_path=source_path, allow_parameters=True)
         parameter_candidate = runtime_eligible(parsed)
     post_candidate = False
+    graph_post_candidate = False
     if (enable_stage_post is True or enable_pipeline_post is True) and not any((
         enable_username_password, enable_parameters, enable_tools, enable_stage_tools,
         enable_maven_tools, enable_gradle_tools, secrets_ready,
-    )) and all(v is None for v in (credential_map, library_map, tool_map, workspace_contract)):
-        from .postactions import runtime_eligible
+    )) and all(v is None for v in (credential_map, library_map, tool_map)):
+        from .postactions import graph_runtime_eligible, runtime_eligible
         parsed = parse(source_text, source_path=source_path,
                        allow_stage_post=enable_stage_post is True,
                        allow_pipeline_post=enable_pipeline_post is True)
-        post_candidate = runtime_eligible(parsed)
-    if candidate is None and not parameter_candidate and not post_candidate:
+        post_candidate = workspace_contract is None and runtime_eligible(parsed)
+        graph_post_candidate = (
+            enable_pipeline_post is True and enable_stage_post is False
+            and workspace_contract is not None and workspace_contract.finalizer_inputs is not None
+            and graph_runtime_eligible(parsed)
+        )
+    if candidate is None and not parameter_candidate and not post_candidate and not graph_post_candidate:
         parsed = parse(source_text, library_map=library_map, source_path=source_path)
     findings = list(parsed.findings)
     pipeline = parsed.pipeline
@@ -259,7 +265,7 @@ def analyze_source(
     job_graph = build_job_graph(pipeline)
     findings.extend(validate_graph_stashes(pipeline, job_graph))
     ws_findings, ws_report = validate_workspace_contract(
-        job_graph, pipeline, workspace_contract
+        job_graph, pipeline, workspace_contract, enable_finalizer=graph_post_candidate
     )
     findings.extend(ws_findings)
 
@@ -267,7 +273,7 @@ def analyze_source(
         findings.extend(_standard_assumptions(pipeline, job_graph))
         findings.extend(_scan_translated(pipeline))
 
-    if (candidate is not None or parameter_candidate or post_candidate) and any(f.is_blocker for f in findings):
+    if (candidate is not None or parameter_candidate or post_candidate or graph_post_candidate) and any(f.is_blocker for f in findings):
         return analyze_source(source_text, credential_map, secrets_ready, library_map, source_path,
                               workspace_contract, tool_map, enable_tools, enable_stage_tools,
                               enable_maven_tools, enable_gradle_tools)
@@ -289,7 +295,7 @@ def analyze_source(
     )
 
     result.parameters_enabled = parameter_candidate
-    if post_candidate:
+    if post_candidate or graph_post_candidate:
         result.stage_post_enabled = any(s.owner is not None for s in parsed.post_sections)
         result.pipeline_post_enabled = any(s.owner is None for s in parsed.post_sections)
 
