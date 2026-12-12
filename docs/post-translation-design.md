@@ -66,3 +66,18 @@ No workflow or runtime behavior changes.
    workspace contracts. Don't infer workspace availability in a new job.
    Cancellation and hard runner termination remain explicitly outside the
    initial executable contract. No release until separately reviewed.
+
+## Sequential stage opt-in
+
+Pass `--enable-stage-post` to analyze or convert a standalone sequential
+`agent any` pipeline with literal shell and echo steps. Run conditions in
+the declared Jenkins precedence using GitHub step outcomes. A condition
+only runs for a stage whose body entered. Steps within a selected condition
+run until the first failure. Later conditions see failures from the current
+stage body and earlier conditions. GitHub preserves the failed job result
+and skips downstream stage bodies. Cleanup is eligible after success or
+failure while the run is active.
+
+Pipeline-level post, cancellation semantics, and composition with conditions,
+parameters, tools, credentials, libraries, graph jobs or environment blocks
+are outside this opt-in. The disabled draft is preserved for those shapes.

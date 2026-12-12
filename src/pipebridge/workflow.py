@@ -182,6 +182,7 @@ def generate_workflow(
                 inventory=analysis.credential_inventory,
                 output_dir=output_dir,
                 parameters=parameters,
+                post_sections=analysis.post_sections if analysis.stage_post_enabled else (),
                 tool_resolution=(analysis.tool_resolution if analysis.tools_enabled or not (analysis.tool_resolution and analysis.tool_resolution.stage_scoped) else None),
             )
         )
@@ -212,6 +213,7 @@ def _render_legacy_single_job(
     output_dir: Path | None,
     tool_resolution=None,
     parameters=(),
+    post_sections=(),
 ) -> list[str]:
     lines: list[str] = ["  migrated-pipeline:"]
     if blockers:
@@ -239,10 +241,13 @@ def _render_legacy_single_job(
         for var in pipeline.env:
             lines.append(f"      {var.name}: {_yaml_scalar(escape_github_expressions(var.value))}")
 
-    steps = _generate_steps(
-        pipeline, blockers, inventory, output_dir=output_dir, tool_resolution=tool_resolution,
-        parameters=parameters
-    )
+    if post_sections and not blockers and not library_deferred:
+        steps = _generate_stage_post_steps(pipeline, post_sections)
+    else:
+        steps = _generate_steps(
+            pipeline, blockers, inventory, output_dir=output_dir,
+            tool_resolution=tool_resolution, parameters=parameters,
+        )
     if not blockers and library_deferred:
         steps = [
             "      # Shared-library script emission is not yet implemented.",
@@ -681,6 +686,52 @@ except (AssertionError, ValueError, TypeError, KeyError):
             "          PIPEBRIDGE_INPUTS_JSON: ${{ toJSON(inputs) }}",
             "          PIPEBRIDGE_EVENT_INPUTS_JSON: ${{ toJSON(github.event.inputs) }}",
             f"        run: {_render_block(command, indent=8)}"]
+
+
+def _generate_stage_post_steps(pipeline: Pipeline, sections) -> list[str]:
+    """Emit stage-owned conditions using actual, unsuppressed runner outcomes."""
+    from .postactions import ORDER
+
+    lines = _checkout_step_lines("Checkout source (implicit)")
+    by_owner = {section.owner: section for section in sections}
+
+    def emit(name, ident, step, guard=None):
+        lines.extend([f"      - name: {_yaml_scalar(escape_github_expressions(name))}",
+                      f"        id: {ident}"])
+        if guard:
+            lines.append("        if: " + "${{ " + guard + " }}")
+        command = (f"printf '%s\\n' {_expr_safe_shell_quote(step.text)}"
+                   if step.kind == "echo" else escape_github_expressions(step.text))
+        lines.append(f"        run: {_render_block(command, indent=8)}")
+
+    for index, stage in enumerate(pipeline.stages, 1):
+        prefix = f"pb_stage_{index}"
+        body = []
+        for number, step in enumerate(stage.steps, 1):
+            ident = f"{prefix}_body_{number}"
+            body.append(ident)
+            name = stage.name if number == 1 else f"{stage.name} (step {number})"
+            emit(name, ident, step)
+        section = by_owner.get(stage.span)
+        if section is None:
+            continue
+        first = f"steps.{body[0]}.outcome"
+        entered = f"!cancelled() && ({first} == 'success' || {first} == 'failure')"
+        preceding = body.copy()
+        conditions = {condition.kind: condition for condition in section.conditions}
+        for kind in ORDER:
+            if kind not in conditions:
+                continue
+            guard = entered
+            if kind in ("success", "failure"):
+                failed = " || ".join(f"steps.{ident}.outcome == 'failure'" for ident in preceding)
+                guard += (" && !(" if kind == "success" else " && (") + failed + ")"
+            for number, step in enumerate(conditions[kind].steps, 1):
+                ident = f"{prefix}_{kind}_{number}"
+                emit(f"{stage.name} post {kind} (step {number})", ident, step, guard)
+                preceding.append(ident)
+                guard = f"!cancelled() && steps.{ident}.outcome == 'success'"
+    return lines
 
 
 def _generate_steps(
