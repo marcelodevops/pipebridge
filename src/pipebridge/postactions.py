@@ -132,7 +132,8 @@ def runtime_eligible(parsed) -> bool:
             or parsed.parameter_sections or not sections):
         return False
     owners = {stage.span for stage in pipeline.stages}
-    if any(section.owner not in owners or section.issue is not None for section in sections):
+    if any((section.owner is not None and section.owner not in owners)
+           or section.issue is not None for section in sections):
         return False
     return all(
         not (stage.blocked or stage.env or stage.when is not None

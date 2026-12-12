@@ -159,7 +159,7 @@ def build_report(analysis, source_path: str, validation: dict | None) -> dict:
     post_sections = getattr(analysis, "post_sections", [])
     if post_sections and all(f.code == "PB-POST" for f in blockers):
         report["post"] = {
-            "conversion_enabled": analysis.stage_post_enabled,
+            "conversion_enabled": analysis.stage_post_enabled or analysis.pipeline_post_enabled,
             "runtime_verification": "not_performed",
             "sections": [
                 {"scope": "pipeline" if s.owner is None else "stage",
@@ -719,7 +719,7 @@ def render_markdown_report(report: dict) -> str:
     if "post" in report:
         enabled = report["post"]["conversion_enabled"]
         lines.extend(["## Post inventory" if enabled else "## Post inventory (review only)", "",
-                      "Explicit opt-in for sequential stage post actions."
+                      "Explicit opt-in for sequential post actions."
                       if enabled else "No post actions translated; the workflow remains disabled.", ""])
         for section in report["post"]["sections"]:
             lines.append(f"- {section['scope']} post at line {section['source_line']}: " +

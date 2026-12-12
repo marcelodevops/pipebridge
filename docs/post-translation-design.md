@@ -81,3 +81,16 @@ failure while the run is active.
 Pipeline-level post, cancellation semantics, and composition with conditions,
 parameters, tools, credentials, libraries, graph jobs or environment blocks
 are outside this opt-in. The disabled draft is preserved for those shapes.
+
+## Sequential pipeline opt-in
+
+Pass `--enable-pipeline-post` for the same standalone sequential hosted
+runner contract. Supply both post flags if the Jenkinsfile uses both scopes.
+Pipeline post steps run at the end of the same job and use its workspace.
+A successful implicit checkout is required. Conditions are evaluated in
+Jenkins order against the accumulated job result, including failures in
+stage post or earlier pipeline post steps. Cleanup can run after failure and
+the failure remains visible in the job result.
+
+Graph finalizers, checkout failure handling, and cancellation parity remain
+outside the supported contract.

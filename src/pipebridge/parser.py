@@ -205,10 +205,12 @@ class _Parser:
         allow_username_password: bool = False,
         allow_parameters: bool = False,
         allow_stage_post: bool = False,
+        allow_pipeline_post: bool = False,
     ) -> None:
         self.allow_username_password = allow_username_password
         self.allow_parameters = allow_parameters
         self.allow_stage_post = allow_stage_post
+        self.allow_pipeline_post = allow_pipeline_post
         self.library_map = library_map
         self.source_path = str(source_path) if source_path is not None else None
         self._tokens = tokenize(source)
@@ -1687,7 +1689,10 @@ class _Parser:
                 self._mark_pipeline_blocked()
                 self._advance()
                 self._skip_step_tail()
-            elif name in ("post",):
+            elif name == "post" and self.allow_pipeline_post:
+                self._advance()
+                self._inventory_post(tok, retain_text=True)
+            elif name == "post":
                 self._add(
                     PB_POST,
                     "post section",
@@ -6872,7 +6877,8 @@ def parse(
     allow_username_password: bool = False,
     allow_parameters: bool = False,
     allow_stage_post: bool = False,
+    allow_pipeline_post: bool = False,
 ) -> ParseResult:
     return _Parser(source, library_map=library_map, source_path=source_path,
                    allow_username_password=allow_username_password, allow_parameters=allow_parameters,
-                   allow_stage_post=allow_stage_post).parse()
+                   allow_stage_post=allow_stage_post, allow_pipeline_post=allow_pipeline_post).parse()

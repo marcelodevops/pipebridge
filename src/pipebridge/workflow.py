@@ -182,7 +182,8 @@ def generate_workflow(
                 inventory=analysis.credential_inventory,
                 output_dir=output_dir,
                 parameters=parameters,
-                post_sections=analysis.post_sections if analysis.stage_post_enabled else (),
+                post_sections=analysis.post_sections
+                if analysis.stage_post_enabled or analysis.pipeline_post_enabled else (),
                 tool_resolution=(analysis.tool_resolution if analysis.tools_enabled or not (analysis.tool_resolution and analysis.tool_resolution.stage_scoped) else None),
             )
         )
@@ -242,7 +243,7 @@ def _render_legacy_single_job(
             lines.append(f"      {var.name}: {_yaml_scalar(escape_github_expressions(var.value))}")
 
     if post_sections and not blockers and not library_deferred:
-        steps = _generate_stage_post_steps(pipeline, post_sections)
+        steps = _generate_post_steps(pipeline, post_sections)
     else:
         steps = _generate_steps(
             pipeline, blockers, inventory, output_dir=output_dir,
@@ -688,12 +689,15 @@ except (AssertionError, ValueError, TypeError, KeyError):
             f"        run: {_render_block(command, indent=8)}"]
 
 
-def _generate_stage_post_steps(pipeline: Pipeline, sections) -> list[str]:
-    """Emit stage-owned conditions using actual, unsuppressed runner outcomes."""
+def _generate_post_steps(pipeline: Pipeline, sections) -> list[str]:
+    """Emit sequential post conditions using unsuppressed runner outcomes."""
     from .postactions import ORDER
 
     lines = _checkout_step_lines("Checkout source (implicit)")
     by_owner = {section.owner: section for section in sections}
+    pipeline_post = by_owner.get(None)
+    if pipeline_post is not None:
+        lines.insert(1, "        id: pb_post_checkout")
 
     def emit(name, ident, step, guard=None):
         lines.extend([f"      - name: {_yaml_scalar(escape_github_expressions(name))}",
@@ -703,6 +707,23 @@ def _generate_stage_post_steps(pipeline: Pipeline, sections) -> list[str]:
         command = (f"printf '%s\\n' {_expr_safe_shell_quote(step.text)}"
                    if step.kind == "echo" else escape_github_expressions(step.text))
         lines.append(f"        run: {_render_block(command, indent=8)}")
+
+    def emit_conditions(section, name, prefix, entered, preceding=None):
+        conditions = {condition.kind: condition for condition in section.conditions}
+        for kind in ORDER:
+            if kind not in conditions:
+                continue
+            guard = entered
+            if kind in ("success", "failure"):
+                failed = (" || ".join(f"steps.{ident}.outcome == 'failure'" for ident in preceding)
+                          if preceding is not None else "failure()")
+                guard += (" && !(" if kind == "success" else " && (") + failed + ")"
+            for number, step in enumerate(conditions[kind].steps, 1):
+                ident = f"{prefix}_{kind}_{number}"
+                emit(f"{name} post {kind} (step {number})", ident, step, guard)
+                if preceding is not None:
+                    preceding.append(ident)
+                guard = f"!cancelled() && steps.{ident}.outcome == 'success'"
 
     for index, stage in enumerate(pipeline.stages, 1):
         prefix = f"pb_stage_{index}"
@@ -718,19 +739,12 @@ def _generate_stage_post_steps(pipeline: Pipeline, sections) -> list[str]:
         first = f"steps.{body[0]}.outcome"
         entered = f"!cancelled() && ({first} == 'success' || {first} == 'failure')"
         preceding = body.copy()
-        conditions = {condition.kind: condition for condition in section.conditions}
-        for kind in ORDER:
-            if kind not in conditions:
-                continue
-            guard = entered
-            if kind in ("success", "failure"):
-                failed = " || ".join(f"steps.{ident}.outcome == 'failure'" for ident in preceding)
-                guard += (" && !(" if kind == "success" else " && (") + failed + ")"
-            for number, step in enumerate(conditions[kind].steps, 1):
-                ident = f"{prefix}_{kind}_{number}"
-                emit(f"{stage.name} post {kind} (step {number})", ident, step, guard)
-                preceding.append(ident)
-                guard = f"!cancelled() && steps.{ident}.outcome == 'success'"
+        emit_conditions(section, stage.name, prefix, entered, preceding)
+    if pipeline_post is not None:
+        emit_conditions(
+            pipeline_post, "Pipeline", "pb_pipeline",
+            "!cancelled() && steps.pb_post_checkout.outcome == 'success'",
+        )
     return lines
 
 
