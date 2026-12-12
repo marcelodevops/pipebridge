@@ -474,17 +474,18 @@ def _render_graph_finalizer(graph, section, inputs) -> list[str]:
     from . import finalizerfile, graphpost
     from .postactions import ORDER
 
-    needs = [job.id for job in graph.jobs]
+    dependencies = {job.id: job.needs for job in graph.jobs}
+    needs = list(dependencies)
     job_id = "pipebridge-finalizer"
     while job_id in needs:
         job_id += "-post"
     classify = inspect.getsource(graphpost) + (
         "\nimport json, os\n"
         "snapshot = json.loads(os.environ['PIPEBRIDGE_NEEDS'])\n"
-        f"outcome = aggregate_graph_outcome({needs!r}, "
+        f"outcome = aggregate_graph_outcome({dependencies!r}, "
         "{key: value['result'] for key, value in snapshot.items()})\n"
         "if outcome is GraphOutcome.INELIGIBLE:\n"
-        "    raise SystemExit('Parallel outcomes are ineligible for finalization')\n"
+        "    raise SystemExit('Job outcomes are ineligible for finalization')\n"
         "with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:\n"
         "    print(f'result={outcome.value}', file=output)\n"
     )
@@ -495,7 +496,7 @@ def _render_graph_finalizer(graph, section, inputs) -> list[str]:
         "    if: ${{ !cancelled() }}",
         "    runs-on: ubuntu-latest",
         "    steps:",
-        "      - name: Classify parallel outcomes",
+        "      - name: Classify job outcomes",
         "        id: pb_parallel_result",
         "        env:",
         "          PIPEBRIDGE_NEEDS: ${{ toJSON(needs) }}",
