@@ -208,7 +208,7 @@ def generate_workflow(
             )
 
         if graph_post:
-            lines.extend(_render_graph_finalizer(job_graph, analysis.post_sections[0], inputs))
+            lines.extend(_render_graph_finalizer(job_graph, analysis.post_sections[0], inputs, pipeline.env))
 
     lines.append("")
     return "\n".join(lines)
@@ -470,7 +470,16 @@ def _render_finalizer_uploads(inputs) -> list[str]:
     return lines
 
 
-def _render_graph_finalizer(graph, section, inputs) -> list[str]:
+def _post_step_env(env) -> list[str]:
+    if not env:
+        return []
+    return [
+        "        env:",
+        *(f"          {var.name}: {_yaml_scalar(escape_github_expressions(var.value))}" for var in env),
+    ]
+
+
+def _render_graph_finalizer(graph, section, inputs, pipeline_env) -> list[str]:
     from . import finalizerfile, graphpost
     from .postactions import ORDER
 
@@ -536,6 +545,7 @@ def _render_graph_finalizer(graph, section, inputs) -> list[str]:
             lines.extend([f"      - name: Pipeline post {kind} (step {number})",
                           f"        id: {ident}",
                           "        if: ${{ " + guard + " }}",
+                          *_post_step_env(pipeline_env),
                           f"        run: {_render_block(command, indent=8)}"])
             failed.append(f"steps.{ident}.outcome == 'failure'")
             guard = f"!cancelled() && steps.{ident}.outcome == 'success'"
@@ -819,10 +829,7 @@ def _generate_post_steps(pipeline: Pipeline, sections, output_dir: Path | None) 
                       f"        id: {ident}"])
         if guard:
             lines.append("        if: " + "${{ " + guard + " }}")
-        if env:
-            lines.append("        env:")
-            for var in env:
-                lines.append(f"          {var.name}: {_yaml_scalar(escape_github_expressions(var.value))}")
+        lines.extend(_post_step_env(env))
         command = (f"printf '%s\\n' {_expr_safe_shell_quote(step.text)}"
                    if step.kind == "echo" else escape_github_expressions(step.text))
         lines.append(f"        run: {_render_block(command, indent=8)}")

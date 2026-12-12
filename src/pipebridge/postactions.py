@@ -151,7 +151,7 @@ def graph_runtime_eligible(parsed) -> bool:
     pipeline = parsed.pipeline
     if (pipeline is None or pipeline.blocked or parsed.has_blockers
             or not pipeline.has_agent_any or pipeline.agent_label is not None
-            or pipeline.env or not (pipeline.has_parallel or pipeline.has_matrix)
+            or not (pipeline.has_parallel or pipeline.has_matrix)
             or parsed.credential_inventory.entries or parsed.tool_inventory.sections
             or parsed.library_inventory.libraries or parsed.library_inventory.calls
             or parsed.parameter_sections or len(parsed.post_sections) != 1):
@@ -161,7 +161,7 @@ def graph_runtime_eligible(parsed) -> bool:
         return False
 
     def eligible_stage(stage) -> bool:
-        return not (stage.blocked or stage.env
+        return not (stage.blocked
                     or stage.has_agent_any or stage.agent_label is not None)
 
     for stage in pipeline.stages:
