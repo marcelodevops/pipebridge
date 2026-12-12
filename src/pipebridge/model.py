@@ -13,6 +13,7 @@ from .findings import Finding
 if TYPE_CHECKING:
     from .librarybody import Operation
     from .parameters import ParameterSection
+    from .postactions import PostSection
 
 
 @dataclass(frozen=True)
@@ -638,6 +639,7 @@ class ParseResult:
     library_inventory: LibraryInventory = field(default_factory=LibraryInventory)
     tool_inventory: ToolInventory = field(default_factory=ToolInventory)
     parameter_sections: list["ParameterSection"] = field(default_factory=list)
+    post_sections: list["PostSection"] = field(default_factory=list)
 
     @property
     def has_blockers(self) -> bool:

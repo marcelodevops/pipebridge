@@ -90,7 +90,9 @@ class AnalysisResult:
         workspace_contract_report: dict | None = None,
         tool_inventory: ToolInventory | None = None,
         parameter_sections=None,
+        post_sections=None,
     ) -> None:
+        self.post_sections = post_sections if post_sections is not None else []
         self.parameters_enabled = False
         self.parameter_sections = parameter_sections if parameter_sections is not None else []
         self.tool_resolution = None
@@ -269,6 +271,7 @@ def analyze_source(
         workspace_contract_report=ws_report,
         tool_inventory=parsed.tool_inventory,
         parameter_sections=parsed.parameter_sections,
+        post_sections=parsed.post_sections,
     )
 
     result.parameters_enabled = parameter_candidate

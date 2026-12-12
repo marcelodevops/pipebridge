@@ -87,6 +87,8 @@ Tests: false versus "false", empty/missing/default, choices, Unicode and shell m
 
 ## 6. Post actions: introduce stage outcomes before writing conditions
 
+The bounded review-only inventory and subsequent runtime gates are specified in [post translation design](post-translation-design.md).
+
 GitHub offers success(), failure(), cancelled(), always(), and step outcomes [G2]; these are not a complete Jenkins build-result model. Jenkins post also has ordering and historical/result distinctions [J1].
 
 **First increment:** stage-local always/success/failure/cleanup containing only supported operations, after defining an explicit stage record: entered/skipped, body outcome, post outcome, and final result. Specify ordering and whether post failures affect later post blocks and downstream stages. In a coalesced job, failure() sees more than one Jenkins stage; generate conditions from the stage record instead.
