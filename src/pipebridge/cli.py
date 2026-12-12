@@ -157,6 +157,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _add_credential_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--enable-pipeline-post", action="store_true",
+                        help="Opt in to bounded sequential pipeline post actions.")
     parser.add_argument("--enable-stage-post", action="store_true",
                         help="Opt in to bounded sequential stage post actions.")
     parser.add_argument("--enable-parameters", action="store_true",
@@ -296,6 +298,7 @@ def _cmd_analyze(args) -> int:
         enable_username_password=bool(args.enable_username_password),
         enable_parameters=bool(args.enable_parameters),
         enable_stage_post=bool(args.enable_stage_post),
+        enable_pipeline_post=bool(args.enable_pipeline_post),
         library_map=library_map,
         source_path=str(path),
         workspace_contract=workspace_contract,
@@ -461,6 +464,7 @@ def _cmd_convert(args) -> int:
         enable_username_password=bool(args.enable_username_password),
         enable_parameters=bool(args.enable_parameters),
         enable_stage_post=bool(args.enable_stage_post),
+        enable_pipeline_post=bool(args.enable_pipeline_post),
         library_map=library_map,
         source_path=str(path),
         workspace_contract=workspace_contract,
