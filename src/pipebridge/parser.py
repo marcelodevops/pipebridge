@@ -222,6 +222,7 @@ class _Parser:
         self.inventory = CredentialInventory()
         self.tool_inventory = ToolInventory()
         self.parameter_sections = []
+        self.post_sections = []
         self._tool_owners: list[ToolOwner] = []
         self._tool_sections_seen: set[tuple] = set()
         self.library_inventory = LibraryInventory(map_supplied=library_map is not None)
@@ -473,6 +474,7 @@ class _Parser:
                 credential_inventory=self.inventory,
                 tool_inventory=self.tool_inventory,
                 parameter_sections=self.parameter_sections,
+                post_sections=self.post_sections,
                 library_inventory=self.library_inventory,
             )
 
@@ -512,6 +514,7 @@ class _Parser:
             library_inventory=self.library_inventory,
             tool_inventory=self.tool_inventory,
             parameter_sections=self.parameter_sections,
+            post_sections=self.post_sections,
         )
 
     def _validate_job_stashes(self) -> None:
@@ -1694,7 +1697,7 @@ class _Parser:
                 )
                 self._mark_pipeline_blocked()
                 self._advance()
-                self._skip_step_tail()
+                self._inventory_post(tok)
             elif name in ("tools",):
                 self._add(
                     PB_TOOLS,
@@ -2596,6 +2599,8 @@ class _Parser:
                 self._advance()
                 if name == "tools":
                     self._parse_tools(tok)
+                elif name == "post":
+                    self._inventory_post(tok, stage.span)
                 else:
                     self._skip_step_tail()
             else:
@@ -2620,6 +2625,19 @@ class _Parser:
             if stage.blocked and stage.is_parallel:
                 self._diagnose_stage_remainder(stage.name)
                 return
+
+    def _inventory_post(self, tok, owner: Span | None = None) -> None:
+        from .postactions import PostSection, inventory_section
+        start = self._pos
+        self._skip_step_tail()
+        section = inventory_section(self._tokens[start:self._pos], Span(tok.line, tok.col), owner)
+        if any(prior.owner == owner for prior in self.post_sections):
+            self.post_sections = [
+                PostSection(prior.span, prior.owner, issue="duplicate post section")
+                if prior.owner == owner else prior for prior in self.post_sections
+            ]
+            section = PostSection(section.span, owner, issue="duplicate post section")
+        self.post_sections.append(section)
 
     def _parse_fail_fast(self, stage: Stage, tok):
         """Parse ``failFast true|false`` inside a stage body.

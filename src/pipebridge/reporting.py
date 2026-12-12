@@ -156,6 +156,24 @@ def build_report(analysis, source_path: str, validation: dict | None) -> dict:
                 "before dispatch contexts reach the runner. Do not use this migration "
                 "if an empty override must be distinguishable from using the default."
             )
+    post_sections = getattr(analysis, "post_sections", [])
+    if post_sections and all(f.code == "PB-POST" for f in blockers):
+        report["post"] = {
+            "conversion_enabled": False,
+            "runtime_verification": "not_performed",
+            "sections": [
+                {"scope": "pipeline" if s.owner is None else "stage",
+                 "owner_line": s.owner.line if s.owner is not None else None,
+                 "owner_col": s.owner.col if s.owner is not None else None,
+                 "source_line": s.span.line, "source_col": s.span.col,
+                 "issue": s.issue,
+                 "conditions": [
+                     {"kind": c.kind, "source_line": c.span.line, "source_col": c.span.col,
+                      "steps": [{"kind": step.kind, "source_line": step.span.line,
+                                 "source_col": step.span.col} for step in c.steps]}
+                     for c in s.conditions]}
+                for s in post_sections],
+        }
     tools = tools_section(analysis)
     if tools is not None:
         report["tools"] = tools
@@ -697,6 +715,15 @@ def render_markdown_report(report: dict) -> str:
                          (section["issue"] or "literal declarations retained in JSON report"))
             for item in section["declarations"]:
                 lines.append(f"  - {_md_cell(item['name'])}: {item['type']} (line {item['source_line']})")
+        lines.append("")
+    if "post" in report:
+        lines.extend(["## Post inventory (review only)", "",
+                      "No post actions translated; the workflow remains disabled.", ""])
+        for section in report["post"]["sections"]:
+            lines.append(f"- {section['scope']} post at line {section['source_line']}: " +
+                         (section["issue"] or "bounded literal shape"))
+            for condition in section["conditions"]:
+                lines.append(f"  - {condition['kind']}: {len(condition['steps'])} step(s)")
         lines.append("")
     if "tools" in report:
         lines.extend(markdown_tools(report["tools"]))

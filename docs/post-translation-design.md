@@ -1,0 +1,64 @@
+# Declarative post migration
+Status: review-only inventory; PB-POST and disabled jobs remain unchanged.
+
+## Source and target constraints
+
+[Jenkins Declarative Pipeline syntax](https://www.jenkins.io/doc/book/pipeline/syntax/#post)
+defines stage and pipeline post separately. Condition evaluation follows
+Jenkins' prescribed condition ordering, not the source declaration order.
+For the proposed bounded set this is always, failure, success, cleanup.
+Cleanup runs after the other conditions have been evaluated. Historical
+conditions and unstable/aborted/unsuccessful are not equivalent to a Boolean
+success flag.
+
+[GitHub Actions status checks](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions)
+operate in a different execution model: failure() sees previous job steps,
+and success() is the default unless a status function is present. always()
+also includes cancellation; it does not guarantee execution after worker
+loss. Never simply substitute status functions for stage-local results.
+
+## Inventory contract
+
+Direct pipeline and directly encountered top-level stage post sections:
+always, failure, success and cleanup, each at most once; one or more
+literal sh/echo arguments, with statement separators, at most 32 steps
+and 16 KiB UTF-8 per literal. Parenthesized and bare literal forms are
+recognized. Reject interpolation, GitHub expression-shaped text, NUL,
+unknown steps, nested closures, duplicate conditions and malformed sections
+atomically. Duplicate direct pipeline sections invalidate both. The report
+retains source order, condition/step kinds and line/column provenance;
+it discards all command text. This is shape inventory only and does not
+claim the commands are safe or executable.
+
+The parser's existing diagnostic-only traversal intentionally does not mine
+already-blocked, parallel/matrix or opaque nested scopes for post bodies.
+Inventory is consequently partial where earlier blockers exist; PB-POST
+findings remain authoritative. To preserve the existing report schema for
+complex blocked pipelines, the new JSON/Markdown inventory is exposed only
+when PB-POST is the sole blocker family. Other findings still appear normally. A directly encountered stage section is
+identified by the stage's source span, not a potentially duplicate name.
+No workflow or runtime behavior changes.
+
+## Next gates
+
+1. Inventory and source provenance (this slice).
+2. Define a stage outcome record for a single sequential hosted job:
+   entered, body result, per-condition state, post result, final stage
+   result. Explicitly distinguish not-entered from failed. Evaluate the
+   four conditions in source-language order, with post failures contributing
+   to later effective status; validate this against Jenkins implementation
+   and runtime fixtures before enabling. Within a condition, stop remaining
+   commands on the first failure while still considering later conditions.
+   A failed body or post must keep the overall job failed and stop subsequent
+   ordinary stages. Do not use continue-on-error to erase a failure.
+3. First executable opt-in limited to standalone sequential stages, literal
+   shell/echo, no when/graph/credentials/tools/parameters/helpers or mutable
+   environment composition. Stage status records must be isolated, and
+   conditions must not trigger for a stage never entered. Build tests for
+   success, body failure, post failure, skip, fixed condition order and cleanup
+   propagation. Runtime acceptance uses exact CLI-generated workflows and
+   positive/expected-red step evidence.
+4. Pipeline-level post and graph finalizers need complete dependency and
+   workspace contracts. Don't infer workspace availability in a new job.
+   Cancellation and hard runner termination remain explicitly outside the
+   initial executable contract. No release until separately reviewed.
