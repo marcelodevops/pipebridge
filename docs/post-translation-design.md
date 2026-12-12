@@ -83,8 +83,13 @@ the body and its stage post conditions are skipped. If the evaluator
 fails, stage post stays skipped and the evaluator failure contributes
 to the pipeline result.
 
+Literal pipeline environment values are available throughout the job.
+Stage environment values apply to the stage body and stage post, and
+can override pipeline values there. Evaluation of `when` and pipeline
+post both use the pipeline scope.
+
 Cancellation semantics and composition with parameters, tools, credentials,
-libraries, graph jobs or environment blocks are outside this stage opt-in.
+libraries or graph jobs are outside this stage opt-in.
 The disabled draft is preserved for those shapes.
 
 ## Sequential pipeline opt-in

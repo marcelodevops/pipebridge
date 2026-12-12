@@ -126,7 +126,7 @@ def runtime_eligible(parsed) -> bool:
     sections = parsed.post_sections
     if (pipeline is None or pipeline.blocked or parsed.has_blockers
             or not pipeline.has_agent_any or pipeline.agent_label is not None
-            or pipeline.has_parallel or pipeline.has_matrix or pipeline.env
+            or pipeline.has_parallel or pipeline.has_matrix
             or parsed.credential_inventory.entries or parsed.tool_inventory.sections
             or parsed.library_inventory.libraries or parsed.library_inventory.calls
             or parsed.parameter_sections or not sections):
@@ -136,7 +136,7 @@ def runtime_eligible(parsed) -> bool:
            or section.issue is not None for section in sections):
         return False
     return all(
-        not (stage.blocked or stage.env
+        not (stage.blocked
              or stage.has_agent_any or stage.agent_label is not None)
         and 0 < len(stage.steps) <= MAX_STEPS
         and all(step.kind in ("sh", "echo") and step.script_path is None
