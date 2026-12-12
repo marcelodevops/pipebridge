@@ -204,9 +204,8 @@ def validate_workspace_contract(
         producers = {job.id for job in job_graph.jobs
                      if job.kind in {"parallel-branch", "sequential"}}
         invalid = sorted({item.producer_job for item in contract.finalizer_inputs} - producers)
-        eligible = (report["status"] == "satisfied" and any(job.kind == "parallel-branch" for job in job_graph.jobs)
-                    and not invalid
-                    and not any(job.kind == "matrix" for job in job_graph.jobs))
+        eligible = (report["status"] == "satisfied" and not invalid
+                    and any(job.kind in {"parallel-branch", "matrix"} for job in job_graph.jobs))
         report["finalizer"] = {
             "status": ("enabled" if enable_finalizer else "validated_pending_emission")
             if eligible else "mismatch",
@@ -219,10 +218,10 @@ def validate_workspace_contract(
         findings.append(Finding(
             code=PB_WORKSPACE_TRANSFER,
             severity=SEVERITY_BLOCKER,
-            construct="parallel finalizer artifact contract",
+            construct="graph finalizer artifact contract",
             message=(
                 "The finalizer artifact contract matches the graph. Pipeline post is disabled for this conversion."
-                if eligible else "The finalizer artifact contract requires a matching parallel graph "
+                if eligible else "The finalizer artifact contract requires a matching parallel or matrix graph "
                 "and each producer must be a sequential job or parallel branch in that graph."
             ),
             line=span.line,

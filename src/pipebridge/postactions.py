@@ -147,11 +147,11 @@ def runtime_eligible(parsed) -> bool:
 
 
 def graph_runtime_eligible(parsed) -> bool:
-    """Hosted sequential and parallel stages with literal steps and pipeline post."""
+    """Hosted graph stages with literal steps and pipeline post."""
     pipeline = parsed.pipeline
     if (pipeline is None or pipeline.blocked or parsed.has_blockers
             or not pipeline.has_agent_any or pipeline.agent_label is not None
-            or pipeline.env or not pipeline.has_parallel or pipeline.has_matrix
+            or pipeline.env or not (pipeline.has_parallel or pipeline.has_matrix)
             or parsed.credential_inventory.entries or parsed.tool_inventory.sections
             or parsed.library_inventory.libraries or parsed.library_inventory.calls
             or parsed.parameter_sections or len(parsed.post_sections) != 1):
@@ -165,9 +165,19 @@ def graph_runtime_eligible(parsed) -> bool:
                     or stage.has_agent_any or stage.agent_label is not None)
 
     for stage in pipeline.stages:
-        if not eligible_stage(stage) or (stage.is_parallel and not stage.branches):
+        if not eligible_stage(stage):
             return False
-        for leaf in stage.branches if stage.is_parallel else (stage,):
+        if stage.is_matrix:
+            if stage.matrix is None or stage.matrix.fail_fast or not stage.matrix.stages:
+                return False
+            leaves = stage.matrix.stages
+        elif stage.is_parallel:
+            if not stage.branches:
+                return False
+            leaves = stage.branches
+        else:
+            leaves = (stage,)
+        for leaf in leaves:
             if (not eligible_stage(leaf) or not 0 < len(leaf.steps) <= MAX_STEPS
                     or any(step.kind not in ("sh", "echo") or step.script_path is not None
                            or step.parameter_reference or step.credential_binding_ids

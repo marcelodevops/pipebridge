@@ -95,7 +95,7 @@ the failure remains visible in the job result.
 Checkout failure handling and cancellation parity remain outside the
 sequential contract.
 
-## Parallel finalizer outcome contract
+## Graph finalizer outcome contract
 
 A graph finalizer must explicitly depend on every executable job so its
 dependency context contains the complete set of outcomes. Exact job IDs
@@ -119,8 +119,10 @@ explicitly declares that cleanup needs no files from earlier jobs.
 The validator checks producer IDs against the planned sequential jobs and
 parallel branches.
 Pass `--enable-pipeline-post` with a version 2 workspace contract to emit
-a graph finalizer for hosted workflows with one or more parallel stages
-and optional sequential stages, with literal shell and echo steps. Each successful producer stages and uploads
+a graph finalizer for hosted workflows containing parallel or matrix stages,
+with literal shell and echo steps. Matrix stages require fail-fast to be
+disabled. The finalizer uses the aggregate matrix job result, and artifact
+inputs may come from sequential jobs or parallel branches. Each successful producer stages and uploads
 its declared files. The finalizer has its own workspace without a checkout
 and restores the declared filenames before running any post commands.
 If any required artifact is missing, the finalizer fails and skips every
