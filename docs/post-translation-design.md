@@ -94,3 +94,18 @@ the failure remains visible in the job result.
 
 Graph finalizers, checkout failure handling, and cancellation parity remain
 outside the supported contract.
+
+## Parallel finalizer outcome contract
+
+A graph finalizer must explicitly depend on every executable job so its
+dependency context contains the complete set of outcomes. Exact job IDs
+are part of the contract. All-success produces success, while a failure
+takes precedence over success and downstream skips. Cancellation, unknown
+results, incomplete dependencies, and unexplained skips are ineligible.
+Conditional branches need a separate contract for intentional skips.
+
+The outcome reducer is testable independently. Graph workflow emission
+still requires a workspace contract. Finalizer inputs should come from
+explicitly declared artifacts with a producer and destination, and consumers
+should fail if a required artifact is missing. The finalizer must preserve
+the original failed workflow conclusion after successful cleanup.
