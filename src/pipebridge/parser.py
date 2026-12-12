@@ -204,9 +204,11 @@ class _Parser:
         source_path: str | Path | None = None,
         allow_username_password: bool = False,
         allow_parameters: bool = False,
+        allow_stage_post: bool = False,
     ) -> None:
         self.allow_username_password = allow_username_password
         self.allow_parameters = allow_parameters
+        self.allow_stage_post = allow_stage_post
         self.library_map = library_map
         self.source_path = str(source_path) if source_path is not None else None
         self._tokens = tokenize(source)
@@ -2566,6 +2568,9 @@ class _Parser:
                 self._diagnose_triggered(stage.name, "stages")
                 self._diagnose_stage_remainder(stage.name)
                 return
+            elif name == "post" and self.allow_stage_post:
+                self._advance()
+                self._inventory_post(tok, stage.span, retain_text=True)
             elif name in ("post", "options", "tools"):
                 label = {
                     "post": "post section",
@@ -2626,11 +2631,12 @@ class _Parser:
                 self._diagnose_stage_remainder(stage.name)
                 return
 
-    def _inventory_post(self, tok, owner: Span | None = None) -> None:
+    def _inventory_post(self, tok, owner: Span | None = None, *, retain_text: bool = False) -> None:
         from .postactions import PostSection, inventory_section
         start = self._pos
         self._skip_step_tail()
-        section = inventory_section(self._tokens[start:self._pos], Span(tok.line, tok.col), owner)
+        section = inventory_section(self._tokens[start:self._pos], Span(tok.line, tok.col), owner,
+                                    retain_text=retain_text)
         if any(prior.owner == owner for prior in self.post_sections):
             self.post_sections = [
                 PostSection(prior.span, prior.owner, issue="duplicate post section")
@@ -6865,6 +6871,8 @@ def parse(
     source_path: str | Path | None = None,
     allow_username_password: bool = False,
     allow_parameters: bool = False,
+    allow_stage_post: bool = False,
 ) -> ParseResult:
     return _Parser(source, library_map=library_map, source_path=source_path,
-                   allow_username_password=allow_username_password, allow_parameters=allow_parameters).parse()
+                   allow_username_password=allow_username_password, allow_parameters=allow_parameters,
+                   allow_stage_post=allow_stage_post).parse()

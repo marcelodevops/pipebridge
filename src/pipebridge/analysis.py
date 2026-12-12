@@ -94,6 +94,7 @@ class AnalysisResult:
     ) -> None:
         self.post_sections = post_sections if post_sections is not None else []
         self.parameters_enabled = False
+        self.stage_post_enabled = False
         self.parameter_sections = parameter_sections if parameter_sections is not None else []
         self.tool_resolution = None
         self.tools_enabled = False
@@ -202,6 +203,7 @@ def analyze_source(
     enable_gradle_tools: bool = False,
     enable_username_password: bool = False,
     enable_parameters: bool = False,
+    enable_stage_post: bool = False,
 ) -> AnalysisResult:
     """Parse and analyze a Jenkinsfile, producing ordered findings.
 
@@ -223,7 +225,15 @@ def analyze_source(
         from .parameters import runtime_eligible
         parsed = parse(source_text, source_path=source_path, allow_parameters=True)
         parameter_candidate = runtime_eligible(parsed)
-    if candidate is None and not parameter_candidate:
+    stage_post_candidate = False
+    if enable_stage_post is True and not any((
+        enable_username_password, enable_parameters, enable_tools, enable_stage_tools,
+        enable_maven_tools, enable_gradle_tools, secrets_ready,
+    )) and all(v is None for v in (credential_map, library_map, tool_map, workspace_contract)):
+        from .postactions import runtime_eligible
+        parsed = parse(source_text, source_path=source_path, allow_stage_post=True)
+        stage_post_candidate = runtime_eligible(parsed)
+    if candidate is None and not parameter_candidate and not stage_post_candidate:
         parsed = parse(source_text, library_map=library_map, source_path=source_path)
     findings = list(parsed.findings)
     pipeline = parsed.pipeline
@@ -253,7 +263,7 @@ def analyze_source(
         findings.extend(_standard_assumptions(pipeline, job_graph))
         findings.extend(_scan_translated(pipeline))
 
-    if (candidate is not None or parameter_candidate) and any(f.is_blocker for f in findings):
+    if (candidate is not None or parameter_candidate or stage_post_candidate) and any(f.is_blocker for f in findings):
         return analyze_source(source_text, credential_map, secrets_ready, library_map, source_path,
                               workspace_contract, tool_map, enable_tools, enable_stage_tools,
                               enable_maven_tools, enable_gradle_tools)
@@ -275,6 +285,7 @@ def analyze_source(
     )
 
     result.parameters_enabled = parameter_candidate
+    result.stage_post_enabled = stage_post_candidate
 
     if result.tool_inventory.sections or result.tool_inventory.entries:
         from .toolresolver import resolve_tools

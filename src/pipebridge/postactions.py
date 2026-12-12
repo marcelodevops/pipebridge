@@ -1,6 +1,6 @@
 """Review-only inventory for directly encountered Declarative post sections.
 
-No command text or executable steps survives inspection. Invalid sections
+Default inventory discards command text. Invalid sections
 are atomic, and this inventory never clears PB-POST.
 """
 from __future__ import annotations
@@ -20,6 +20,7 @@ MAX_COMMAND_BYTES = 16384
 class PostStep:
     kind: str
     span: Span
+    text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -41,8 +42,8 @@ class _Invalid(ValueError):
     pass
 
 
-def inventory_section(tokens, span: Span, owner: Span | None = None) -> PostSection:
-    """Strict bounded literal shape, source order retained; never retain text."""
+def inventory_section(tokens, span: Span, owner: Span | None = None, *, retain_text: bool = False) -> PostSection:
+    """Strict bounded literal shape, source order retained; retain text only for provisional conversion."""
     i = 0
     count = 0
     conditions = []
@@ -104,7 +105,7 @@ def inventory_section(tokens, span: Span, owner: Span | None = None) -> PostSect
                 count += 1
                 if count > MAX_STEPS:
                     raise _Invalid("post step count exceeds static bound")
-                steps.append(PostStep(step.value, Span(step.line, step.col)))
+                steps.append(PostStep(step.value, Span(step.line, step.col), decoded.value if retain_text else None))
                 skip()
             take(RBRACE)
             if not steps:
@@ -118,3 +119,27 @@ def inventory_section(tokens, span: Span, owner: Span | None = None) -> PostSect
         return PostSection(span, owner, tuple(conditions))
     except (ValueError, UnicodeError) as exc:
         return PostSection(span, owner, issue=str(exc) if isinstance(exc, _Invalid) else "unsupported post literal")
+
+
+def runtime_eligible(parsed) -> bool:
+    pipeline = parsed.pipeline
+    sections = parsed.post_sections
+    if (pipeline is None or pipeline.blocked or parsed.has_blockers
+            or not pipeline.has_agent_any or pipeline.agent_label is not None
+            or pipeline.has_parallel or pipeline.has_matrix or pipeline.env
+            or parsed.credential_inventory.entries or parsed.tool_inventory.sections
+            or parsed.library_inventory.libraries or parsed.library_inventory.calls
+            or parsed.parameter_sections or not sections):
+        return False
+    owners = {stage.span for stage in pipeline.stages}
+    if any(section.owner not in owners or section.issue is not None for section in sections):
+        return False
+    return all(
+        not (stage.blocked or stage.env or stage.when is not None
+             or stage.has_agent_any or stage.agent_label is not None)
+        and 0 < len(stage.steps) <= MAX_STEPS
+        and all(step.kind in ("sh", "echo") and step.script_path is None
+                and not step.parameter_reference and not step.credential_binding_ids
+                for step in stage.steps)
+        for stage in pipeline.stages
+    )
