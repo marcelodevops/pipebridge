@@ -1,0 +1,92 @@
+name: Sequential post environment true
+on:
+  push:
+    branches: [ci/sequential-post-env-evidence]
+
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  migrated-pipeline:
+    runs-on: ubuntu-latest
+    env:
+      SCOPE: pipeline
+    steps:
+      - name: "Checkout source (implicit)"
+        id: pb_post_checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (pinned to full commit SHA)
+      - name: "Evaluate when (Guarded)"
+        id: pb_when_guarded
+        run: |2-
+          python3 'migration/scripts/pipebridge_when.py' '{"op":"env","name":"SCOPE","value":"pipeline"}'
+      - name: Guarded
+        id: pb_stage_1_body_1
+        if: ${{ steps.pb_when_guarded.outputs.run == 'true' }}
+        env:
+          SCOPE: stage
+        run: |2-
+          test "$SCOPE" = stage
+      - name: "Guarded (step 2)"
+        id: pb_stage_1_body_2
+        if: ${{ steps.pb_when_guarded.outputs.run == 'true' }}
+        env:
+          SCOPE: stage
+        run: |2-
+          false
+      - name: "Guarded (step 3)"
+        id: pb_stage_1_body_3
+        if: ${{ steps.pb_when_guarded.outputs.run == 'true' }}
+        env:
+          SCOPE: stage
+        run: |2-
+          printf '%s\n' 'body tail'
+      - name: "Guarded post always (step 1)"
+        id: pb_stage_1_always_1
+        if: ${{ !cancelled() && (steps.pb_stage_1_body_1.outcome == 'success' || steps.pb_stage_1_body_1.outcome == 'failure') }}
+        env:
+          SCOPE: stage
+        run: |2-
+          test "$SCOPE" = stage
+      - name: "Guarded post failure (step 1)"
+        id: pb_stage_1_failure_1
+        if: ${{ !cancelled() && (steps.pb_stage_1_body_1.outcome == 'success' || steps.pb_stage_1_body_1.outcome == 'failure') && (steps.pb_stage_1_body_1.outcome == 'failure' || steps.pb_stage_1_body_2.outcome == 'failure' || steps.pb_stage_1_body_3.outcome == 'failure' || steps.pb_stage_1_always_1.outcome == 'failure') }}
+        env:
+          SCOPE: stage
+        run: |2-
+          test "$SCOPE" = stage
+      - name: "Guarded post success (step 1)"
+        id: pb_stage_1_success_1
+        if: ${{ !cancelled() && (steps.pb_stage_1_body_1.outcome == 'success' || steps.pb_stage_1_body_1.outcome == 'failure') && !(steps.pb_stage_1_body_1.outcome == 'failure' || steps.pb_stage_1_body_2.outcome == 'failure' || steps.pb_stage_1_body_3.outcome == 'failure' || steps.pb_stage_1_always_1.outcome == 'failure' || steps.pb_stage_1_failure_1.outcome == 'failure') }}
+        env:
+          SCOPE: stage
+        run: |2-
+          printf '%s\n' 'stage success'
+      - name: "Guarded post cleanup (step 1)"
+        id: pb_stage_1_cleanup_1
+        if: ${{ !cancelled() && (steps.pb_stage_1_body_1.outcome == 'success' || steps.pb_stage_1_body_1.outcome == 'failure') }}
+        env:
+          SCOPE: stage
+        run: |2-
+          test "$SCOPE" = stage
+      - name: Verify
+        id: pb_stage_2_body_1
+        run: |2-
+          test "$SCOPE" = pipeline
+      - name: "Pipeline post failure (step 1)"
+        id: pb_pipeline_failure_1
+        if: ${{ !cancelled() && steps.pb_post_checkout.outcome == 'success' && (failure()) }}
+        run: |2-
+          test "$SCOPE" = pipeline
+      - name: "Pipeline post success (step 1)"
+        id: pb_pipeline_success_1
+        if: ${{ !cancelled() && steps.pb_post_checkout.outcome == 'success' && !(failure()) }}
+        run: |2-
+          test "$SCOPE" = pipeline
+      - name: "Pipeline post cleanup (step 1)"
+        id: pb_pipeline_cleanup_1
+        if: ${{ !cancelled() && steps.pb_post_checkout.outcome == 'success' }}
+        run: |2-
+          test "$SCOPE" = pipeline
