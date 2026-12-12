@@ -78,9 +78,14 @@ stage body and earlier conditions. GitHub preserves the failed job result
 and skips downstream stage bodies. Cleanup is eligible after success or
 failure while the run is active.
 
-Pipeline-level post, cancellation semantics, and composition with conditions,
-parameters, tools, credentials, libraries, graph jobs or environment blocks
-are outside this opt-in. The disabled draft is preserved for those shapes.
+A supported stage `when` runs before the body. If it evaluates false,
+the body and its stage post conditions are skipped. If the evaluator
+fails, stage post stays skipped and the evaluator failure contributes
+to the pipeline result.
+
+Cancellation semantics and composition with parameters, tools, credentials,
+libraries, graph jobs or environment blocks are outside this stage opt-in.
+The disabled draft is preserved for those shapes.
 
 ## Sequential pipeline opt-in
 

@@ -252,7 +252,7 @@ def _render_legacy_single_job(
             lines.append(f"      {var.name}: {_yaml_scalar(escape_github_expressions(var.value))}")
 
     if post_sections and not blockers and not library_deferred:
-        steps = _generate_post_steps(pipeline, post_sections)
+        steps = _generate_post_steps(pipeline, post_sections, output_dir)
     else:
         steps = _generate_steps(
             pipeline, blockers, inventory, output_dir=output_dir,
@@ -804,7 +804,7 @@ except (AssertionError, ValueError, TypeError, KeyError):
             f"        run: {_render_block(command, indent=8)}"]
 
 
-def _generate_post_steps(pipeline: Pipeline, sections) -> list[str]:
+def _generate_post_steps(pipeline: Pipeline, sections, output_dir: Path | None) -> list[str]:
     """Emit sequential post conditions using unsuppressed runner outcomes."""
     from .postactions import ORDER
 
@@ -840,14 +840,20 @@ def _generate_post_steps(pipeline: Pipeline, sections) -> list[str]:
                     preceding.append(ident)
                 guard = f"!cancelled() && steps.{ident}.outcome == 'success'"
 
+    used_when_ids: set[str] = set()
     for index, stage in enumerate(pipeline.stages, 1):
         prefix = f"pb_stage_{index}"
+        stage_guard = None
+        if stage.when is not None:
+            eval_id, eval_lines = _emit_when_eval_step(stage, used_when_ids, output_dir)
+            lines.extend(eval_lines)
+            stage_guard = f"steps.{eval_id}.outputs.run == 'true'"
         body = []
         for number, step in enumerate(stage.steps, 1):
             ident = f"{prefix}_body_{number}"
             body.append(ident)
             name = stage.name if number == 1 else f"{stage.name} (step {number})"
-            emit(name, ident, step)
+            emit(name, ident, step, stage_guard)
         section = by_owner.get(stage.span)
         if section is None:
             continue
