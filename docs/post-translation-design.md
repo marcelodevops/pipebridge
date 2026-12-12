@@ -41,13 +41,17 @@ No workflow or runtime behavior changes.
 
 ## Next gates
 
-1. Inventory and source provenance (this slice).
-2. Define a stage outcome record for a single sequential hosted job:
+1. Inventory and source provenance (PR #99).
+2. Model the stage outcome record for a single sequential hosted job (this slice):
    entered, body result, per-condition state, post result, final stage
    result. Explicitly distinguish not-entered from failed. Evaluate the
    four conditions in source-language order, with post failures contributing
-   to later effective status; validate this against Jenkins implementation
-   and runtime fixtures before enabling. Within a condition, stop remaining
+   to later effective status. Jenkins recomputes its logical result before
+   each condition using the stage error and retains the first failure in
+   [ModelInterpreter](https://github.com/jenkinsci/pipeline-model-definition-plugin/blob/master/pipeline-model-definition/src/main/resources/org/jenkinsci/plugins/pipeline/modeldefinition/ModelInterpreter.groovy).
+   The bounded evaluator receives step results through a callback and exposes
+   a stage outcome to the future workflow integration. Validate generated
+   jobs with runtime fixtures before enabling conversion. Within a condition, stop remaining
    commands on the first failure while still considering later conditions.
    A failed body or post must keep the overall job failed and stop subsequent
    ordinary stages. Do not use continue-on-error to erase a failure.
