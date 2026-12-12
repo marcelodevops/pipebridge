@@ -202,7 +202,8 @@ def validate_workspace_contract(
             job_graph, pipeline, replace(contract, schema_version=1, finalizer_inputs=None)
         )
         producers = {job.id for job in job_graph.jobs
-                     if job.kind in {"parallel-branch", "sequential"}}
+                     if job.kind in {"parallel-branch", "sequential"}
+                     and all(stage.when is None for stage in job.stages)}
         invalid = sorted({item.producer_job for item in contract.finalizer_inputs} - producers)
         eligible = (report["status"] == "satisfied" and not invalid
                     and any(job.kind in {"parallel-branch", "matrix"} for job in job_graph.jobs))
@@ -222,7 +223,7 @@ def validate_workspace_contract(
             message=(
                 "The finalizer artifact contract matches the graph. Pipeline post is disabled for this conversion."
                 if eligible else "The finalizer artifact contract requires a matching parallel or matrix graph "
-                "and each producer must be a sequential job or parallel branch in that graph."
+                "and each producer must be an unconditional sequential job or parallel branch."
             ),
             line=span.line,
             col=span.col,

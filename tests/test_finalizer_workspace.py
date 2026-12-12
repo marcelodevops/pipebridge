@@ -208,3 +208,46 @@ pipeline {{
         assert jobs["build"]["strategy"]["fail-fast"] is False
         assert jobs["pipebridge-finalizer"]["needs"] == ["build"]
         assert all("uses" not in step for step in jobs["pipebridge-finalizer"]["steps"])
+
+
+@pytest.mark.parametrize(("inputs", "expected_exit"), [([], 0), ([ENTRY], 2)])
+def test_conditional_parallel_body_can_skip_but_cannot_supply_required_input(
+    tmp_path, monkeypatch, inputs, expected_exit,
+):
+    import yaml
+
+    from pipebridge.cli import main
+
+    monkeypatch.chdir(tmp_path)
+    load(tmp_path, inputs)
+    jenkinsfile = tmp_path / "Jenkinsfile"
+    jenkinsfile.write_text("""
+pipeline {
+    agent any
+    stages {
+        stage('Build') {
+            parallel {
+                stage('Left') {
+                    when { environment name: 'RUN_LEFT', value: 'yes' }
+                    steps { sh 'false' }
+                }
+            }
+        }
+    }
+    post { success { echo 'success' } }
+}
+""")
+    output = tmp_path / "migration"
+    assert main(["convert", str(jenkinsfile), "--enable-pipeline-post", "--workspace-contract",
+                 str(tmp_path / "workspace.json"), "--output", "migration"]) == expected_exit
+    jobs = yaml.safe_load((output / "workflow.yml").read_text())["jobs"]
+    if expected_exit:
+        assert jobs["build-left"]["if"] is False
+        assert "pipebridge-finalizer" not in jobs
+    else:
+        branch = jobs["build-left"]
+        assert "if" not in branch
+        evaluator, body = branch["steps"][-2:]
+        assert body["if"] == f"steps.{evaluator['id']}.outputs.run == 'true'"
+        assert jobs["pipebridge-finalizer"]["needs"] == ["build-left"]
+        assert (output / "scripts/pipebridge_when.py").is_file()

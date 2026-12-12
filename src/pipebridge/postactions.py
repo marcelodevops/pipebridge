@@ -161,18 +161,18 @@ def graph_runtime_eligible(parsed) -> bool:
         return False
 
     def eligible_stage(stage) -> bool:
-        return not (stage.blocked or stage.env or stage.when is not None
+        return not (stage.blocked or stage.env
                     or stage.has_agent_any or stage.agent_label is not None)
 
     for stage in pipeline.stages:
         if not eligible_stage(stage):
             return False
         if stage.is_matrix:
-            if stage.matrix is None or stage.matrix.fail_fast or not stage.matrix.stages:
+            if stage.when is not None or stage.matrix is None or stage.matrix.fail_fast or not stage.matrix.stages:
                 return False
             leaves = stage.matrix.stages
         elif stage.is_parallel:
-            if not stage.branches:
+            if stage.when is not None or not stage.branches:
                 return False
             leaves = stage.branches
         else:
