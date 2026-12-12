@@ -139,6 +139,9 @@ disabled. The finalizer uses the aggregate matrix job result, and artifact
 inputs may come from sequential jobs or parallel branches. Each successful producer stages and uploads
 its declared files. The finalizer has its own workspace without a checkout
 and restores the declared filenames before running any post commands.
+Post commands receive literal pipeline environment values. Stage and
+matrix environments stay in their own jobs. Finalizer artifact and
+outcome helpers run outside the post command environment.
 If any required artifact is missing, the finalizer fails and skips every
 post command, including cleanup. Artifact names include the run attempt,
 so rerun all jobs to recreate the handoff. A failed branch skips dependent

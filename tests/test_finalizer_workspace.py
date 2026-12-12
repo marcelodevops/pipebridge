@@ -136,11 +136,12 @@ def test_mixed_pipeline_post_fans_in_and_accepts_sequential_producer(tmp_path):
     jenkinsfile.write_text("""
 pipeline {
     agent any
+    environment { SCOPE = 'pipeline' }
     stages {
         stage('Prepare') { steps { sh 'mkdir out && printf ok > out/result.json' } }
         stage('Build') {
             parallel {
-                stage('Left') { steps { echo 'left' } }
+                stage('Left') { environment { SCOPE = 'branch' }; steps { echo 'left' } }
                 stage('Right') { steps { echo 'right' } }
             }
         }
@@ -155,6 +156,12 @@ pipeline {
     emitted = yaml.safe_load((output / "workflow.yml").read_text())["jobs"]
     assert emitted["build-left"]["needs"] == "prepare"
     assert emitted["build-right"]["needs"] == "prepare"
+    assert emitted["build-left"]["env"]["SCOPE"] == "pipeline"
+    assert emitted["build-left"]["steps"][-1]["env"]["SCOPE"] == "branch"
+    finalizer = emitted["pipebridge-finalizer"]
+    assert "env" not in finalizer
+    assert "SCOPE" not in finalizer["steps"][0]["env"]
+    assert finalizer["steps"][-1]["env"] == {"SCOPE": "pipeline"}
     assert emitted["verify"]["needs"] == ["build-left", "build-right"]
     assert emitted["pipebridge-finalizer"]["needs"] == list(jobs)
     assert emitted["prepare"]["steps"][-1]["uses"].startswith("actions/upload-artifact@")
