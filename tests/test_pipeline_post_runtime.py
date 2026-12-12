@@ -43,7 +43,7 @@ def test_both_opt_ins_required_for_combined_post():
 
 @pytest.mark.parametrize("text", [
     source("unstable { echo 'unsupported' }"),
-    source(POST).replace("agent any", "agent any; environment { FOO = 'x' }"),
+    source(POST).replace("agent any", "agent any; environment { FOO = credentials('unmapped') }"),
     source(POST).replace("steps {", "when { expression { return true } }; steps {"),
     source("always { echo 'one' }; post { always { echo 'two' } }"),
 ])
@@ -56,17 +56,22 @@ def test_invalid_pipeline_post_keeps_disabled_draft(text):
 def test_conditional_stage_body_gates_stage_post_and_keeps_pipeline_post(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     path = tmp_path / "Jenkinsfile"
-    text = source(POST).replace(
+    text = source(POST).replace("agent any", "agent any; environment { RUN_STAGE = 'yes' }").replace(
         "steps { echo 'body' };",
+        "environment { RUN_STAGE = 'no' }; "
         "when { environment name: 'RUN_STAGE', value: 'yes' }; "
         "steps { echo 'body'; echo 'second' }; post { always { echo 'stage' } };",
     )
     path.write_text(text)
     assert main(["convert", str(path), "--enable-stage-post", "--enable-pipeline-post",
                  "--output", "migration"]) == 0
-    steps = yaml.safe_load((tmp_path / "migration/workflow.yml").read_text())["jobs"]["migrated-pipeline"]["steps"]
+    job = yaml.safe_load((tmp_path / "migration/workflow.yml").read_text())["jobs"]["migrated-pipeline"]
+    assert job["env"] == {"RUN_STAGE": "yes"}
+    steps = job["steps"]
     _, evaluator, first_body, second_body, stage_post, pipeline_post, *_ = steps
     assert first_body["if"] == second_body["if"] == f"${{{{ steps.{evaluator['id']}.outputs.run == 'true' }}}}"
     assert "steps.pb_stage_1_body_1.outcome == 'success'" in stage_post["if"]
     assert "steps.pb_post_checkout.outcome == 'success'" in pipeline_post["if"]
+    assert first_body["env"] == second_body["env"] == stage_post["env"] == {"RUN_STAGE": "no"}
+    assert "env" not in evaluator and "env" not in pipeline_post
     assert (tmp_path / "migration/scripts/pipebridge_when.py").is_file()

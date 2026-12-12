@@ -814,16 +814,20 @@ def _generate_post_steps(pipeline: Pipeline, sections, output_dir: Path | None) 
     if pipeline_post is not None:
         lines.insert(1, "        id: pb_post_checkout")
 
-    def emit(name, ident, step, guard=None):
+    def emit(name, ident, step, guard=None, env=()):
         lines.extend([f"      - name: {_yaml_scalar(escape_github_expressions(name))}",
                       f"        id: {ident}"])
         if guard:
             lines.append("        if: " + "${{ " + guard + " }}")
+        if env:
+            lines.append("        env:")
+            for var in env:
+                lines.append(f"          {var.name}: {_yaml_scalar(escape_github_expressions(var.value))}")
         command = (f"printf '%s\\n' {_expr_safe_shell_quote(step.text)}"
                    if step.kind == "echo" else escape_github_expressions(step.text))
         lines.append(f"        run: {_render_block(command, indent=8)}")
 
-    def emit_conditions(section, name, prefix, entered, preceding=None):
+    def emit_conditions(section, name, prefix, entered, preceding=None, env=()):
         conditions = {condition.kind: condition for condition in section.conditions}
         for kind in ORDER:
             if kind not in conditions:
@@ -835,7 +839,7 @@ def _generate_post_steps(pipeline: Pipeline, sections, output_dir: Path | None) 
                 guard += (" && !(" if kind == "success" else " && (") + failed + ")"
             for number, step in enumerate(conditions[kind].steps, 1):
                 ident = f"{prefix}_{kind}_{number}"
-                emit(f"{name} post {kind} (step {number})", ident, step, guard)
+                emit(f"{name} post {kind} (step {number})", ident, step, guard, env)
                 if preceding is not None:
                     preceding.append(ident)
                 guard = f"!cancelled() && steps.{ident}.outcome == 'success'"
@@ -853,14 +857,14 @@ def _generate_post_steps(pipeline: Pipeline, sections, output_dir: Path | None) 
             ident = f"{prefix}_body_{number}"
             body.append(ident)
             name = stage.name if number == 1 else f"{stage.name} (step {number})"
-            emit(name, ident, step, stage_guard)
+            emit(name, ident, step, stage_guard, stage.env)
         section = by_owner.get(stage.span)
         if section is None:
             continue
         first = f"steps.{body[0]}.outcome"
         entered = f"!cancelled() && ({first} == 'success' || {first} == 'failure')"
         preceding = body.copy()
-        emit_conditions(section, stage.name, prefix, entered, preceding)
+        emit_conditions(section, stage.name, prefix, entered, preceding, stage.env)
     if pipeline_post is not None:
         emit_conditions(
             pipeline_post, "Pipeline", "pb_pipeline",
