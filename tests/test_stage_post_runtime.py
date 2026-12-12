@@ -43,7 +43,7 @@ def test_stage_post_generation_and_order(tmp_path):
     source("unstable { echo 'unsupported' }", stage=True),
     source("always { echo 'first' } }; post { always { echo 'second' }", stage=True),
     source(POST, stage=True).replace("agent any", "agent any; environment { FOO = 'x' }"),
-    source(POST, stage=True).replace("steps {", "when { environment name: 'X', value: 'x' }; steps {"),
+    source(POST, stage=True).replace("steps {", "when { expression { return true } }; steps {"),
 ])
 def test_unsupported_shape_uses_original_disabled_draft(text):
     result = analyze_source(text, enable_stage_post=True)

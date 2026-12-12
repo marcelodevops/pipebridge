@@ -136,7 +136,7 @@ def runtime_eligible(parsed) -> bool:
            or section.issue is not None for section in sections):
         return False
     return all(
-        not (stage.blocked or stage.env or stage.when is not None
+        not (stage.blocked or stage.env
              or stage.has_agent_any or stage.agent_label is not None)
         and 0 < len(stage.steps) <= MAX_STEPS
         and all(step.kind in ("sh", "echo") and step.script_path is None

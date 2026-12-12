@@ -44,10 +44,29 @@ def test_both_opt_ins_required_for_combined_post():
 @pytest.mark.parametrize("text", [
     source("unstable { echo 'unsupported' }"),
     source(POST).replace("agent any", "agent any; environment { FOO = 'x' }"),
-    source(POST).replace("steps {", "when { environment name: 'X', value: 'x' }; steps {"),
+    source(POST).replace("steps {", "when { expression { return true } }; steps {"),
     source("always { echo 'one' }; post { always { echo 'two' } }"),
 ])
 def test_invalid_pipeline_post_keeps_disabled_draft(text):
     result = analyze_source(text, enable_pipeline_post=True)
     assert result.conversion_blocked and not result.pipeline_post_enabled
     assert generate_workflow(result) == generate_workflow(analyze_source(text))
+
+
+def test_conditional_stage_body_gates_stage_post_and_keeps_pipeline_post(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "Jenkinsfile"
+    text = source(POST).replace(
+        "steps { echo 'body' };",
+        "when { environment name: 'RUN_STAGE', value: 'yes' }; "
+        "steps { echo 'body'; echo 'second' }; post { always { echo 'stage' } };",
+    )
+    path.write_text(text)
+    assert main(["convert", str(path), "--enable-stage-post", "--enable-pipeline-post",
+                 "--output", "migration"]) == 0
+    steps = yaml.safe_load((tmp_path / "migration/workflow.yml").read_text())["jobs"]["migrated-pipeline"]["steps"]
+    _, evaluator, first_body, second_body, stage_post, pipeline_post, *_ = steps
+    assert first_body["if"] == second_body["if"] == f"${{{{ steps.{evaluator['id']}.outputs.run == 'true' }}}}"
+    assert "steps.pb_stage_1_body_1.outcome == 'success'" in stage_post["if"]
+    assert "steps.pb_post_checkout.outcome == 'success'" in pipeline_post["if"]
+    assert (tmp_path / "migration/scripts/pipebridge_when.py").is_file()
