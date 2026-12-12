@@ -1,0 +1,86 @@
+import json
+
+import pytest
+
+from pipebridge.model import JobGraph, JobNode
+from pipebridge.workspace import (
+    WorkspaceContractError,
+    load_workspace_contract,
+    validate_workspace_contract,
+)
+
+
+ENTRY = {"producer_job": "build-left", "source": "out/result.json", "destination": "left.json"}
+
+
+def load(tmp_path, inputs):
+    path = tmp_path / "workspace.json"
+    path.write_text(json.dumps({
+        "schema_version": 2,
+        "isolated_jobs_acknowledged": True,
+        "jobs": {"build-left": {"produces_stashes": [], "consumes_stashes": []}},
+        "finalizer_inputs": inputs,
+    }))
+    return load_workspace_contract(path)
+
+
+@pytest.mark.parametrize("inputs", [
+    [dict(ENTRY, source="../result.json")],
+    [dict(ENTRY, source="/out/result.json")],
+    [dict(ENTRY, source="out/*.json")],
+    [dict(ENTRY, source=r"out\result.json")],
+    [dict(ENTRY, destination=".git")],
+    [dict(ENTRY, destination="out/left.json")],
+    [dict(ENTRY, producer_job="Invalid")],
+    [ENTRY, dict(ENTRY, source="out/other.json")],
+    [ENTRY] * 17,
+])
+def test_malformed_finalizer_inputs(tmp_path, inputs):
+    with pytest.raises(WorkspaceContractError):
+        load(tmp_path, inputs)
+
+
+@pytest.mark.parametrize(("producer", "kind", "status"), [
+    ("build-left", "parallel-branch", "validated_pending_emission"),
+    ("unknown", "parallel-branch", "mismatch"),
+    ("build-left", "sequential", "mismatch"),
+    ("build-left", "matrix", "mismatch"),
+])
+def test_finalizer_contract_matches_graph_and_keeps_workflow_blocked(tmp_path, producer, kind, status):
+    contract = load(tmp_path, [dict(ENTRY, producer_job=producer)])
+    graph = JobGraph([JobNode("build-left", "Build / Left", kind)], is_legacy_sequential=False)
+    findings, report = validate_workspace_contract(graph, None, contract)
+    assert report["finalizer"]["status"] == status
+    assert report["finalizer"]["inputs"] == [dict(ENTRY, producer_job=producer)]
+    assert any(f.severity == "blocker" and f.code == "PB-WORKSPACE-TRANSFER" for f in findings)
+
+
+def test_cli_reports_finalizer_inputs_without_emitting_an_artifact_transfer(tmp_path):
+    import yaml
+
+    from pipebridge.cli import main
+
+    load(tmp_path, [ENTRY])
+    jenkinsfile = tmp_path / "Jenkinsfile"
+    jenkinsfile.write_text("""
+pipeline {
+    agent any
+    stages {
+        stage('Build') {
+            parallel {
+                stage('Left') { steps { echo 'build' } }
+            }
+        }
+    }
+    post { cleanup { echo 'cleanup' } }
+}
+""")
+    output = tmp_path / "migration"
+    assert main(["convert", str(jenkinsfile), "--workspace-contract",
+                 str(tmp_path / "workspace.json"), "--output", str(output)]) == 2
+    report = json.loads((output / "migration-report.json").read_text())
+    assert report["workspace_contract"]["finalizer"]["status"] == "validated_pending_emission"
+    assert ".pipebridge-finalizer/left.json" in (output / "migration-report.md").read_text()
+    workflow = (output / "workflow.yml").read_text()
+    assert all(job["if"] is False for job in yaml.safe_load(workflow)["jobs"].values())
+    assert "actions/upload-artifact" not in workflow
