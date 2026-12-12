@@ -1,0 +1,266 @@
+name: Graph finalizer branch-failure
+on:
+  push:
+    branches: [ci/finalizer-artifact-runtime-evidence]
+
+jobs:
+  build-left:
+    name: Build / Left
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Checkout source (implicit)"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (pinned to full commit SHA)
+      - name: Left
+        run: |2-
+          mkdir out && printf ok > out/result.json
+      - name: Stage finalizer artifact 1
+        id: pb_finalizer_upload_1
+        run: |2-
+          python3 -I - <<'PIPEBRIDGE_PY'
+          """Bounded file staging for producer and finalizer workspaces on Linux runners."""
+
+          from __future__ import annotations
+
+          import os
+          from pathlib import Path
+          import re
+          import secrets
+          import stat
+          from contextlib import ExitStack
+
+          MAX_FILE_BYTES = 16 * 1024 * 1024
+          _CHUNK_BYTES = 64 * 1024
+          _SEGMENT = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+
+
+          def valid_filename(value: object) -> bool:
+              return isinstance(value, str) and _SEGMENT.fullmatch(value) is not None
+
+
+          def valid_source_path(value: object) -> bool:
+              return (isinstance(value, str) and len(value) <= 240
+                      and all(valid_filename(part) for part in value.split("/")))
+
+
+          def stage_file(source_root: Path, source: str, destination_root: Path, destination: str) -> None:
+              """Copy one regular file between pre-existing roots, without replacing a target.
+
+              Open descendant directories relative to their parents so a concurrent
+              symlink replacement cannot redirect the copy. Publish only complete files.
+              """
+              if not valid_source_path(source) or not valid_filename(destination):
+                  raise ValueError("invalid finalizer file path")
+
+              directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+              parts = source.split("/")
+              with ExitStack() as stack:
+                  def open_directory(path, parent=None):
+                      fd = os.open(path, directory_flags, dir_fd=parent)
+                      stack.callback(os.close, fd)
+                      return fd
+
+                  source_parent = open_directory(source_root)
+                  for part in parts[:-1]:
+                      source_parent = open_directory(part, source_parent)
+                  fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                               dir_fd=source_parent)
+                  stream = stack.enter_context(os.fdopen(fd, "rb"))
+                  info = os.fstat(stream.fileno())
+                  if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                      raise ValueError("finalizer source must be a regular file with one link")
+                  if info.st_size > MAX_FILE_BYTES:
+                      raise ValueError("finalizer source exceeds file size limit")
+
+                  target_parent = open_directory(destination_root)
+                  temporary = ".pipebridge-copy-" + secrets.token_hex(16)
+                  fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=target_parent)
+                  try:
+                      with os.fdopen(fd, "wb") as output:
+                          remaining = MAX_FILE_BYTES
+                          while chunk := stream.read(min(_CHUNK_BYTES, remaining + 1)):
+                              remaining -= len(chunk)
+                              if remaining < 0:
+                                  raise ValueError("finalizer source exceeds file size limit")
+                              output.write(chunk)
+                      os.link(temporary, destination, src_dir_fd=target_parent,
+                              dst_dir_fd=target_parent, follow_symlinks=False)
+                  finally:
+                      os.unlink(temporary, dir_fd=target_parent)
+
+          from tempfile import mkdtemp
+          root = Path(mkdtemp(prefix='pipebridge-finalizer-', dir=os.environ['RUNNER_TEMP']))
+          stage_file(Path(os.environ['GITHUB_WORKSPACE']), 'out/result.json', root, 'payload')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              print('path=' + str(root / "payload"), file=output)
+
+          PIPEBRIDGE_PY
+      - name: Upload finalizer artifact 1
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pipebridge-finalizer-1-${{ github.run_attempt }}
+          path: ${{ steps.pb_finalizer_upload_1.outputs.path }}
+          if-no-files-found: error
+  build-right:
+    name: Build / Right
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Checkout source (implicit)"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (pinned to full commit SHA)
+      - name: Right
+        run: |2-
+          false
+  pipebridge-finalizer:
+    name: Pipeline post
+    needs: ["build-left", "build-right"]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Classify parallel outcomes
+        id: pb_parallel_result
+        env:
+          PIPEBRIDGE_NEEDS: ${{ toJSON(needs) }}
+        run: |2-
+          python3 -I - <<'PIPEBRIDGE_PY'
+          """Interpret a complete GitHub needs snapshot for pipeline post actions."""
+
+          from collections.abc import Collection, Mapping
+          from enum import Enum
+
+
+          class GraphOutcome(str, Enum):
+              SUCCESS = "success"
+              FAILURE = "failure"
+              INELIGIBLE = "ineligible"
+
+
+          def aggregate_graph_outcome(
+              expected_jobs: Collection[str],
+              results: Mapping[str, str],
+          ) -> GraphOutcome:
+              """Reduce the direct dependencies of a future graph finalizer.
+
+              Every executable job must be a direct dependency of the finalizer.
+              A skip after failure can represent an unentered downstream stage.
+              Without a failure, skipped jobs require a separate eligibility contract.
+              """
+              expected = set(expected_jobs)
+              if not expected or len(expected) != len(expected_jobs) or results.keys() != expected:
+                  return GraphOutcome.INELIGIBLE
+
+              observed = set(results.values())
+              if not observed <= {"success", "failure", "skipped"}:
+                  return GraphOutcome.INELIGIBLE
+              if "failure" in observed:
+                  return GraphOutcome.FAILURE
+              if observed == {"success"}:
+                  return GraphOutcome.SUCCESS
+              return GraphOutcome.INELIGIBLE
+
+          import json, os
+          snapshot = json.loads(os.environ['PIPEBRIDGE_NEEDS'])
+          outcome = aggregate_graph_outcome(['build-left', 'build-right'], {key: value['result'] for key, value in snapshot.items()})
+          if outcome is GraphOutcome.INELIGIBLE:
+              raise SystemExit('Parallel outcomes are ineligible for finalization')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              print(f'result={outcome.value}', file=output)
+
+          PIPEBRIDGE_PY
+      - name: Download finalizer artifact 1
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pipebridge-finalizer-1-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pipebridge-finalizer-1
+      - name: Prepare finalizer workspace
+        id: pb_finalizer_ready
+        run: |2-
+          python3 -I - <<'PIPEBRIDGE_PY'
+          """Bounded file staging for producer and finalizer workspaces on Linux runners."""
+
+          from __future__ import annotations
+
+          import os
+          from pathlib import Path
+          import re
+          import secrets
+          import stat
+          from contextlib import ExitStack
+
+          MAX_FILE_BYTES = 16 * 1024 * 1024
+          _CHUNK_BYTES = 64 * 1024
+          _SEGMENT = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+
+
+          def valid_filename(value: object) -> bool:
+              return isinstance(value, str) and _SEGMENT.fullmatch(value) is not None
+
+
+          def valid_source_path(value: object) -> bool:
+              return (isinstance(value, str) and len(value) <= 240
+                      and all(valid_filename(part) for part in value.split("/")))
+
+
+          def stage_file(source_root: Path, source: str, destination_root: Path, destination: str) -> None:
+              """Copy one regular file between pre-existing roots, without replacing a target.
+
+              Open descendant directories relative to their parents so a concurrent
+              symlink replacement cannot redirect the copy. Publish only complete files.
+              """
+              if not valid_source_path(source) or not valid_filename(destination):
+                  raise ValueError("invalid finalizer file path")
+
+              directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+              parts = source.split("/")
+              with ExitStack() as stack:
+                  def open_directory(path, parent=None):
+                      fd = os.open(path, directory_flags, dir_fd=parent)
+                      stack.callback(os.close, fd)
+                      return fd
+
+                  source_parent = open_directory(source_root)
+                  for part in parts[:-1]:
+                      source_parent = open_directory(part, source_parent)
+                  fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                               dir_fd=source_parent)
+                  stream = stack.enter_context(os.fdopen(fd, "rb"))
+                  info = os.fstat(stream.fileno())
+                  if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                      raise ValueError("finalizer source must be a regular file with one link")
+                  if info.st_size > MAX_FILE_BYTES:
+                      raise ValueError("finalizer source exceeds file size limit")
+
+                  target_parent = open_directory(destination_root)
+                  temporary = ".pipebridge-copy-" + secrets.token_hex(16)
+                  fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=target_parent)
+                  try:
+                      with os.fdopen(fd, "wb") as output:
+                          remaining = MAX_FILE_BYTES
+                          while chunk := stream.read(min(_CHUNK_BYTES, remaining + 1)):
+                              remaining -= len(chunk)
+                              if remaining < 0:
+                                  raise ValueError("finalizer source exceeds file size limit")
+                              output.write(chunk)
+                      os.link(temporary, destination, src_dir_fd=target_parent,
+                              dst_dir_fd=target_parent, follow_symlinks=False)
+                  finally:
+                      os.unlink(temporary, dir_fd=target_parent)
+
+          root = Path(os.environ['GITHUB_WORKSPACE']) / '.pipebridge-finalizer'
+          root.mkdir(mode=0o700)
+          stage_file(Path(os.environ['RUNNER_TEMP']) / 'pipebridge-finalizer-1', 'payload', root, 'left.json')
+
+          PIPEBRIDGE_PY
+      - name: Pipeline post failure (step 1)
+        id: pb_finalizer_failure_1
+        if: ${{ !cancelled() && steps.pb_finalizer_ready.outcome == 'success' && (steps.pb_parallel_result.outputs.result == 'failure') }}
+        run: |2-
+          test "$(cat .pipebridge-finalizer/left.json)" = ok
+      - name: Pipeline post success (step 1)
+        id: pb_finalizer_success_1
+        if: ${{ !cancelled() && steps.pb_finalizer_ready.outcome == 'success' && !(steps.pb_parallel_result.outputs.result == 'failure' || steps.pb_finalizer_failure_1.outcome == 'failure') }}
+        run: |2-
+          test "$(cat .pipebridge-finalizer/left.json)" = ok
+      - name: Pipeline post cleanup (step 1)
+        id: pb_finalizer_cleanup_1
+        if: ${{ !cancelled() && steps.pb_finalizer_ready.outcome == 'success' }}
+        run: |2-
+          test -f .pipebridge-finalizer/left.json
