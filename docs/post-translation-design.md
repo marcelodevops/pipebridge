@@ -110,11 +110,12 @@ sequential contract.
 ## Stage post in graph workflows
 
 With `--enable-stage-post` and a version 1 workspace contract, top-level
-sequential stages in a parallel or matrix workflow and individual parallel
-branches can run stage post in the same job as their body. A failed
+sequential stages, individual parallel branches, and inner stages of a
+matrix with fail-fast disabled can run stage post in the same job as their
+body. Matrix axes remain available to each cell's post steps. A failed
 stage post keeps that job failed and skips dependent jobs. To add pipeline
 post, supply both opt-ins and a version 2 workspace contract. Post on the
-enclosing parallel or matrix stage and on matrix inner stages remains blocked.
+enclosing parallel or matrix stage remains blocked.
 
 ## Graph finalizer outcome contract
 

@@ -4748,6 +4748,9 @@ class _Parser:
                     tok,
                     saw_when_tok,
                 )
+            elif name == "post" and self.allow_stage_post:
+                self._advance()
+                self._inventory_post(tok, inner.span, retain_text=True)
             elif name in ("input", "post", "options", "tools", "failFast"):
                 code_map = {
                     "input": PB_INPUT,

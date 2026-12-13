@@ -349,3 +349,46 @@ pipeline {
     assert cleanup["env"] == {"SCOPE": "left"}
     assert "steps.pb_stage_1_body_1.outcome" in cleanup["if"]
     assert len(jobs["build-right"]["steps"]) == 2
+
+
+def test_matrix_inner_stage_post_keeps_axis_and_stage_scope(tmp_path):
+    import yaml
+
+    from pipebridge.cli import main
+
+    contract = tmp_path / "workspace.json"
+    contract.write_text(json.dumps({
+        "schema_version": 1,
+        "isolated_jobs_acknowledged": True,
+        "jobs": {"build": {"produces_stashes": [], "consumes_stashes": []}},
+    }))
+    jenkinsfile = tmp_path / "Jenkinsfile"
+    jenkinsfile.write_text("""
+pipeline {
+    agent any
+    stages {
+        stage('Build') {
+            matrix {
+                axes { axis { name 'TARGET'; values 'a', 'b' } }
+                stages {
+                    stage('Cell') {
+                        environment { SCOPE = 'cell' }
+                        steps { echo 'cell' }
+                        post { cleanup { sh 'test "$SCOPE" = cell && test -n "$TARGET"' } }
+                    }
+                }
+            }
+        }
+    }
+}
+""")
+    output = tmp_path / "migration"
+    args = ["convert", str(jenkinsfile), "--workspace-contract", str(contract), "--output", str(output)]
+    assert main(args) == 2
+    assert main([*args, "--enable-stage-post", "--force"]) == 0
+    job = yaml.safe_load((output / "workflow.yml").read_text())["jobs"]["build"]
+    assert job["strategy"]["fail-fast"] is False
+    assert job["env"]["TARGET"] == "${{ matrix.TARGET }}"
+    body, cleanup = job["steps"][-2:]
+    assert body["env"] == cleanup["env"] == {"SCOPE": "cell"}
+    assert f"steps.{body['id']}.outcome" in cleanup["if"]

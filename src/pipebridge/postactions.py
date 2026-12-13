@@ -156,19 +156,11 @@ def graph_runtime_eligible(parsed) -> bool:
             or parsed.library_inventory.libraries or parsed.library_inventory.calls
             or parsed.parameter_sections or not parsed.post_sections):
         return False
-    owners = {
-        leaf.span
-        for stage in pipeline.stages if not stage.is_matrix
-        for leaf in (stage.branches if stage.is_parallel else (stage,))
-    }
-    if any(section.issue is not None or (section.owner is not None and section.owner not in owners)
-           for section in parsed.post_sections):
-        return False
-
     def eligible_stage(stage) -> bool:
         return not (stage.blocked
                     or stage.has_agent_any or stage.agent_label is not None)
 
+    owners: set[Span] = set()
     for stage in pipeline.stages:
         if not eligible_stage(stage):
             return False
@@ -183,9 +175,11 @@ def graph_runtime_eligible(parsed) -> bool:
         else:
             leaves = (stage,)
         for leaf in leaves:
+            owners.add(leaf.span)
             if (not eligible_stage(leaf) or not 0 < len(leaf.steps) <= MAX_STEPS
                     or any(step.kind not in ("sh", "echo") or step.script_path is not None
                            or step.parameter_reference or step.credential_binding_ids
                            for step in leaf.steps)):
                 return False
-    return True
+    return all(section.issue is None and (section.owner is None or section.owner in owners)
+               for section in parsed.post_sections)
