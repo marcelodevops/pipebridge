@@ -9,6 +9,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -89,6 +90,13 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_library_arg(p_convert)
     _add_workspace_contract_arg(p_convert)
     _add_tool_map_arg(p_convert)
+
+    p_approval = sub.add_parser(
+        "inspect-approval-environment", help="check reviewer policy in a saved GitHub environment response"
+    )
+    p_approval.add_argument("snapshot", help="JSON response from the GitHub environment endpoint")
+    p_approval.add_argument("--repository", required=True, help="expected GitHub owner/repository")
+    p_approval.add_argument("--environment", required=True, help="expected environment name")
 
     p_discover = sub.add_parser(
         "discover-credentials",
@@ -227,13 +235,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = parser.parse_args(argv)
         if not getattr(args, "command", None):
-            parser.error(
-                "a command is required: 'analyze', 'convert', or 'discover-credentials'"
-            )
+            parser.error("a command is required")
         if args.command == "analyze":
             return _cmd_analyze(args)
         if args.command == "discover-credentials":
             return _cmd_discover_credentials(args)
+        if args.command == "inspect-approval-environment":
+            return _cmd_inspect_approval_environment(args)
         return _cmd_convert(args)
     except SystemExit as exc:  # --version / -h exit via SystemExit(0)
         return int(exc.code or 0)
@@ -243,6 +251,19 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # internal error: report honestly, exit 1
         print(f"pipebridge: internal error: {exc!r}", file=sys.stderr)
         return 1
+
+
+def _cmd_inspect_approval_environment(args) -> int:
+    from .approvalevidence import inspect_environment
+
+    _, text = _read_source(args.snapshot)
+    try:
+        snapshot = json.loads(text)
+    except (ValueError, RecursionError) as exc:
+        raise PipebridgeError("environment snapshot is not valid JSON") from exc
+    report = inspect_environment(snapshot, args.repository, args.environment)
+    print(render_json_report(report), end="")
+    return 2 if report["blockers"] else 0
 
 
 # ---- shared helpers -----------------------------------------------------
