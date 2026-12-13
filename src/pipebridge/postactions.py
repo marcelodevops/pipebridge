@@ -154,10 +154,11 @@ def graph_runtime_eligible(parsed) -> bool:
             or not (pipeline.has_parallel or pipeline.has_matrix)
             or parsed.credential_inventory.entries or parsed.tool_inventory.sections
             or parsed.library_inventory.libraries or parsed.library_inventory.calls
-            or parsed.parameter_sections or len(parsed.post_sections) != 1):
+            or parsed.parameter_sections or not parsed.post_sections):
         return False
-    section = parsed.post_sections[0]
-    if section.owner is not None or section.issue is not None:
+    owners = {stage.span for stage in pipeline.stages if not (stage.is_parallel or stage.is_matrix)}
+    if any(section.issue is not None or (section.owner is not None and section.owner not in owners)
+           for section in parsed.post_sections):
         return False
 
     def eligible_stage(stage) -> bool:

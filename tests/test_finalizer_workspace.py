@@ -258,3 +258,50 @@ pipeline {
         assert body["if"] == f"steps.{evaluator['id']}.outputs.run == 'true'"
         assert jobs["pipebridge-finalizer"]["needs"] == ["build-left"]
         assert (output / "scripts/pipebridge_when.py").is_file()
+
+
+@pytest.mark.parametrize("pipeline_post", [False, True])
+def test_top_level_stage_post_runs_inside_graph_job(tmp_path, pipeline_post):
+    import yaml
+
+    from pipebridge.cli import main
+
+    contract = tmp_path / "workspace.json"
+    payload = {
+        "schema_version": 2 if pipeline_post else 1,
+        "isolated_jobs_acknowledged": True,
+        "jobs": {job: {"produces_stashes": [], "consumes_stashes": []}
+                 for job in ("prepare", "build-left")},
+    }
+    if pipeline_post:
+        payload["finalizer_inputs"] = []
+    contract.write_text(json.dumps(payload))
+    source = tmp_path / "Jenkinsfile"
+    post = "post { failure { echo 'pipeline failure' } }" if pipeline_post else ""
+    source.write_text(f"""
+pipeline {{
+    agent any
+    stages {{
+        stage('Prepare') {{
+            steps {{ echo 'prepare' }}
+            post {{ always {{ sh 'false' }} cleanup {{ echo 'stage cleanup' }} }}
+        }}
+        stage('Build') {{
+            parallel {{ stage('Left') {{ steps {{ echo 'left' }} }} }}
+        }}
+    }}
+    {post}
+}}
+""")
+    args = ["convert", str(source), "--workspace-contract", str(contract),
+            "--output", str(tmp_path / "out")]
+    if pipeline_post:
+        args.append("--enable-pipeline-post")
+    assert main(args) == 2
+    assert main([*args, "--enable-stage-post", "--force"]) == 0
+    jobs = yaml.safe_load((tmp_path / "out/workflow.yml").read_text())["jobs"]
+    assert jobs["build-left"]["needs"] == "prepare"
+    assert [step["id"] for step in jobs["prepare"]["steps"][1:]] == [
+        "pb_stage_1_body_1", "pb_stage_1_always_1", "pb_stage_1_cleanup_1",
+    ]
+    assert ("pipebridge-finalizer" in jobs) == pipeline_post
