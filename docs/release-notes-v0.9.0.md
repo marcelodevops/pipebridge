@@ -1,6 +1,6 @@
-# Pipebridge v0.9.0 alpha candidate
+# Pipebridge v0.9.0 alpha
 
-This candidate adds opt-in migration for bounded Jenkins Declarative
+The [published alpha prerelease](https://github.com/marcelodevops/pipebridge/releases/tag/v0.9.0) adds opt-in migration for bounded Jenkins Declarative
 `post` actions. Conversion defaults to reporting and disabling workflows
 with post actions until the applicable opt-in is supplied.
 
@@ -45,3 +45,7 @@ the supported scope. Hosted verification covers bounded cases.
   triggered unsuccessful and cleanup while preserving the failure.
 - [Distribution smoke checks](https://github.com/marcelodevops/pipebridge/actions/runs/49153010495)
   exercised the default and opt-in paths with installed wheel and source packages.
+- The tag resolves to `6fe151d2bb49d789dd91be5660cf25b9831445b3`.
+  [Main CI](https://github.com/marcelodevops/pipebridge/actions/runs/49157919176)
+  passed on that commit. Both downloaded packages matched the published
+  SHA-256 manifest after upload.
