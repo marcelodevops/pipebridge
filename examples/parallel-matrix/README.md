@@ -11,6 +11,30 @@
 > (Local helper execution tests emitted stash/unstash scripts across simulated cell workspaces;
 > it does **not** invoke live GitHub Actions schedulers, sibling `fail-fast` cancellation, or Actions artifact APIs.)
 
+## Matrix stage post and pipeline post
+
+Convert the [example Jenkinsfile](success/matrix-post.Jenkinsfile) with its
+[version 2 workspace contract](success/matrix-post.workspace-contract.json)
+from the repository root. Use a Pipebridge build that includes the post
+opt-ins.
+
+```sh
+pipebridge convert examples/parallel-matrix/success/matrix-post.Jenkinsfile \
+  --workspace-contract examples/parallel-matrix/success/matrix-post.workspace-contract.json \
+  --enable-stage-post --enable-pipeline-post --output migration
+```
+
+Prepare writes a summary file and publishes it for the pipeline finalizer.
+Two hosted matrix jobs use the axis values `linux` and `macos` as test
+inputs. Each cell's post steps verify and remove its own result file.
+After all jobs finish, the pipeline finalizer restores the declared summary,
+checks its contents on success, and removes its local copy during cleanup.
+
+To run it on GitHub, review the migration report and copy
+`migration/workflow.yml` to `.github/workflows/matrix-post.yml`, then use
+**Run workflow** in Actions. See the [post migration guide](../../docs/post-translation-design.md)
+for supported scopes and failure behavior.
+
 ## Fixture Catalog
 
 ### Success Fixtures
