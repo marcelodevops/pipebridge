@@ -38,3 +38,43 @@ def test_inspect_approval_environment_is_offline_and_review_only(tmp_path, capsy
     assert "administrator bypass" in result["not_checked"]
     assert "PRIVATE_REVIEWER" not in output
     assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize(("selected", "count", "extra", "kind", "name", "expected"), [
+    (True, 1, False, "branch", "release/prod", 0),
+    (False, 1, False, "branch", "release/prod", 2),
+    (True, 2, False, "branch", "release/prod", 2),
+    (True, 1, True, "branch", "release/prod", 2),
+    (True, 1, False, "tag", "release/prod", 2),
+    (True, 1, False, "branch", "release/*", 2),
+    (True, 1, False, None, "release/prod", 2),
+])
+def test_inspect_approval_environment_checks_exact_branch_snapshot(
+    tmp_path, capsys, selected, count, extra, kind, name, expected,
+):
+    environment = tmp_path / "environment.json"
+    environment.write_text(json.dumps({
+        "url": "https://api.github.com/repos/demo/service/environments/production",
+        "name": "production",
+        "protection_rules": [{
+            "type": "required_reviewers", "prevent_self_review": True,
+            "reviewers": [{"type": "Team", "reviewer": {"id": 42}}],
+        }],
+        "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": selected},
+    }))
+    branches = tmp_path / "branches.json"
+    policies = [{"name": name, "type": kind}]
+    if extra:
+        policies.append({"name": "main", "type": "branch"})
+    branches.write_text(json.dumps({"total_count": count, "branch_policies": policies}))
+    args = ["inspect-approval-environment", str(environment), "--repository", "demo/service",
+            "--environment", "production", "--branch", "release/prod"]
+    assert main(args) == 1
+    capsys.readouterr()
+    assert main([*args, "--branch-policies", str(branches)]) == expected
+    report = json.loads(capsys.readouterr().out)
+    assert report["reviewer_policy"] == "present_in_snapshot"
+    assert report["deployment_branch"]["policy"] == (
+        "exact_match_in_snapshots" if expected == 0 else "unconfirmed"
+    )
+    assert report["workflow_enablement"] is False

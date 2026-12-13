@@ -58,8 +58,29 @@ reviewers with self-review prevention. Exit 2 means that evidence is
 missing or inconsistent. Invalid JSON or usage errors return exit 1.
 The command makes no requests and emits no reviewer names. It does not
 authenticate the snapshot, establish current reviewer authorization, or
-check administrator bypass, ref policy, or runtime enforcement. It never
+check administrator bypass or runtime enforcement. The reviewer-only
+invocation leaves ref policy unchecked. It never
 enables conversion or clears `PB-INPUT`.
+
+### Inspect an explicit deployment branch
+
+For an environment configured to allow one literal branch, save the
+deployment policy response from the same repository and environment and
+pass both optional arguments.
+
+```sh
+gh api repos/OWNER/REPO/environments/production/deployment-branch-policies > branches.json
+pipebridge inspect-approval-environment environment.json \
+  --repository OWNER/REPO --environment production \
+  --branch main --branch-policies branches.json
+```
+
+Exit 0 additionally requires one complete policy of type `branch` with
+the exact name supplied. Additional policies, tags, patterns, missing
+policy types, and incomplete results leave branch evidence unconfirmed.
+The branch policy response does not identify its environment, so pair
+the two snapshots from the same target. The check does not verify that
+the intended workflow runs on that ref or that the saved policy is current.
 
 ## Acceptance before runtime enablement
 
