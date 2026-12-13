@@ -66,7 +66,27 @@ def validate(cli, version):
         assert (out / "scripts/pipebridge_when.py").is_file()
         assert "Evaluate when (Build)" in (out / "workflow.yml").read_text()
         assert "if: false" not in (out / "workflow.yml").read_text()
-    print(f"Installed CLI {version}: Maven/Gradle disabled and enabled, and when smoke passed")
+        project = root / "post"
+        project.mkdir()
+        example = ROOT / "examples/parallel-matrix/success"
+        shutil.copyfile(example / "matrix-post.Jenkinsfile", project / "Jenkinsfile")
+        shutil.copyfile(example / "matrix-post.workspace-contract.json", project / "workspace.json")
+        base = ["convert", "Jenkinsfile", "--workspace-contract", "workspace.json"]
+        run(cli, project, [*base, "--output", "blocked"], 2)
+        blocked = (project / "blocked/workflow.yml").read_text()
+        assert "if: false" in blocked and "pipebridge-finalizer:" not in blocked
+        run(cli, project, [*base, "--enable-stage-post", "--enable-pipeline-post",
+                           "--output", "enabled"])
+        workflow = project / "enabled/workflow.yml"
+        text = workflow.read_text()
+        assert "if: false" not in text
+        assert "Build cell post cleanup" in text
+        assert "pipebridge-finalizer:" in text
+        assert "def aggregate_graph_outcome(" in text and "def stage_file(" in text
+        assert "retention-days: 1" in text
+        if shutil.which("actionlint"):
+            subprocess.run(["actionlint", str(workflow)], cwd=project, check=True, timeout=60)
+    print(f"Installed CLI {version}: tools, when, and matrix post smoke passed")
 
 
 if __name__ == "__main__":
