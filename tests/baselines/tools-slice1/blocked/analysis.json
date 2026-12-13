@@ -209,5 +209,15 @@
       "performed": false,
       "note": "not performed (no workflow generated)"
     }
-  }
+  },
+  "input_approvals": [
+    {
+      "stage": "Deploy",
+      "stage_line": 19,
+      "stage_col": 9,
+      "source_line": 20,
+      "source_col": 13,
+      "issue": null
+    }
+  ]
 }

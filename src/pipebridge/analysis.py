@@ -91,7 +91,9 @@ class AnalysisResult:
         tool_inventory: ToolInventory | None = None,
         parameter_sections=None,
         post_sections=None,
+        input_approvals=None,
     ) -> None:
+        self.input_approvals = input_approvals if input_approvals is not None else []
         self.post_sections = post_sections if post_sections is not None else []
         self.parameters_enabled = False
         self.stage_post_enabled = False
@@ -294,6 +296,7 @@ def analyze_source(
         tool_inventory=parsed.tool_inventory,
         parameter_sections=parsed.parameter_sections,
         post_sections=parsed.post_sections,
+        input_approvals=parsed.input_approvals,
     )
 
     result.parameters_enabled = parameter_candidate

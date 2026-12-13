@@ -210,5 +210,15 @@
       "performed": false,
       "note": "Not performed: pipebridge does not execute generated workflows. YAML parsing and actionlint are static checks only; validate at runtime by dispatching the workflow manually."
     }
-  }
+  },
+  "input_approvals": [
+    {
+      "stage": "Deploy",
+      "stage_line": 19,
+      "stage_col": 9,
+      "source_line": 20,
+      "source_col": 13,
+      "issue": null
+    }
+  ]
 }
