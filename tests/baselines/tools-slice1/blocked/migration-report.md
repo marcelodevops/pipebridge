@@ -26,6 +26,10 @@
 | Plan | sh | 16 | `echo "Plan for build $BUILD_NUMBER ready"` |
 | Deploy | — | 19 | **not migrated** (contains blockers; placeholder step fails loudly) |
 
+## Input approvals (review only)
+
+- `Deploy` at line 20: parameterless approval
+
 ## Blockers
 
 ### PB-INPUT — input approval gate (line 20, col 13)
