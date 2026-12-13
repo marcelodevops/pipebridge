@@ -41,6 +41,26 @@ may read a named target repository using explicit authorization. Provisioning
 environments, changing reviewers, or granting bypass permissions are
 separate operator actions.
 
+## Inspect a saved reviewer policy
+
+For a GitHub.com repository, save the read-only environment response
+and inspect it locally. Substitute your repository and environment name.
+URL-encode the environment name in the API path when required.
+
+```sh
+gh api repos/OWNER/REPO/environments/production > environment.json
+pipebridge inspect-approval-environment environment.json \
+  --repository OWNER/REPO --environment production
+```
+
+Exit 0 means the snapshot names the expected target and contains required
+reviewers with self-review prevention. Exit 2 means that evidence is
+missing or inconsistent. Invalid JSON or usage errors return exit 1.
+The command makes no requests and emits no reviewer names. It does not
+authenticate the snapshot, establish current reviewer authorization, or
+check administrator bypass, ref policy, or runtime enforcement. It never
+enables conversion or clears `PB-INPUT`.
+
 ## Acceptance before runtime enablement
 
 | Case | Required observation |
