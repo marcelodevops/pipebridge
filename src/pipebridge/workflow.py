@@ -192,6 +192,8 @@ def generate_workflow(
         finalizer = analysis.workspace_contract_report.get("finalizer", {})
         graph_post = finalizer.get("status") == "enabled" and not blockers and not library_deferred
         inputs = list(enumerate(finalizer["inputs"], 1)) if graph_post else []
+        stage_posts = {section.owner: section for section in analysis.post_sections
+                       if section.owner is not None} if analysis.stage_post_enabled else {}
         for job in job_graph.jobs:
             lines.extend(
                 _render_graph_job(
@@ -201,6 +203,7 @@ def generate_workflow(
                     library_deferred=library_deferred,
                     inventory=analysis.credential_inventory,
                     output_dir=output_dir,
+                    stage_posts=[stage_posts[stage.span] for stage in job.stages if stage.span in stage_posts],
                     finalizer_inputs=[(i, item) for i, item in inputs
                                       if item["producer_job"] == job.id],
                     tool_resolution=analysis.tool_resolution if analysis.tools_enabled else None,
@@ -208,7 +211,8 @@ def generate_workflow(
             )
 
         if graph_post:
-            lines.extend(_render_graph_finalizer(job_graph, analysis.post_sections[0], inputs, pipeline.env))
+            pipeline_post = next(section for section in analysis.post_sections if section.owner is None)
+            lines.extend(_render_graph_finalizer(job_graph, pipeline_post, inputs, pipeline.env))
 
     lines.append("")
     return "\n".join(lines)
@@ -252,7 +256,7 @@ def _render_legacy_single_job(
             lines.append(f"      {var.name}: {_yaml_scalar(escape_github_expressions(var.value))}")
 
     if post_sections and not blockers and not library_deferred:
-        steps = _generate_post_steps(pipeline, post_sections, output_dir)
+        steps = _generate_post_steps(pipeline.stages, post_sections, output_dir)
     else:
         steps = _generate_steps(
             pipeline, blockers, inventory, output_dir=output_dir,
@@ -356,6 +360,7 @@ def _render_graph_job(
     inventory: CredentialInventory | None,
     output_dir: Path | None,
     tool_resolution=None,
+    stage_posts=(),
     finalizer_inputs=(),
 ) -> list[str]:
     lines: list[str] = [f"  {job.id}:"]
@@ -406,14 +411,17 @@ def _render_graph_job(
             )
         lines.extend(axis_env_lines)
 
-    steps = _generate_job_steps(
-        job=job,
-        pipeline=pipeline,
-        blockers=blockers,
-        inventory=inventory,
-        output_dir=output_dir,
-        tool_resolution=tool_resolution,
-    )
+    if stage_posts and not blockers and not library_deferred:
+        steps = _generate_post_steps(job.stages, stage_posts, output_dir)
+    else:
+        steps = _generate_job_steps(
+            job=job,
+            pipeline=pipeline,
+            blockers=blockers,
+            inventory=inventory,
+            output_dir=output_dir,
+            tool_resolution=tool_resolution,
+        )
     if not blockers and library_deferred:
         steps = [
             "      # Shared-library script emission is not yet implemented.",
@@ -814,7 +822,7 @@ except (AssertionError, ValueError, TypeError, KeyError):
             f"        run: {_render_block(command, indent=8)}"]
 
 
-def _generate_post_steps(pipeline: Pipeline, sections, output_dir: Path | None) -> list[str]:
+def _generate_post_steps(stages, sections, output_dir: Path | None) -> list[str]:
     """Emit sequential post conditions using unsuppressed runner outcomes."""
     from .postactions import ORDER
 
@@ -852,7 +860,7 @@ def _generate_post_steps(pipeline: Pipeline, sections, output_dir: Path | None) 
                 guard = f"!cancelled() && steps.{ident}.outcome == 'success'"
 
     used_when_ids: set[str] = set()
-    for index, stage in enumerate(pipeline.stages, 1):
+    for index, stage in enumerate(stages, 1):
         prefix = f"pb_stage_{index}"
         stage_guard = None
         if stage.when is not None:

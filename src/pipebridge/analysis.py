@@ -229,6 +229,7 @@ def analyze_source(
         parameter_candidate = runtime_eligible(parsed)
     post_candidate = False
     graph_post_candidate = False
+    has_pipeline_post = False
     if (enable_stage_post is True or enable_pipeline_post is True) and not any((
         enable_username_password, enable_parameters, enable_tools, enable_stage_tools,
         enable_maven_tools, enable_gradle_tools, secrets_ready,
@@ -238,9 +239,10 @@ def analyze_source(
                        allow_stage_post=enable_stage_post is True,
                        allow_pipeline_post=enable_pipeline_post is True)
         post_candidate = workspace_contract is None and runtime_eligible(parsed)
+        has_pipeline_post = any(section.owner is None for section in parsed.post_sections)
         graph_post_candidate = (
-            enable_pipeline_post is True and enable_stage_post is False
-            and workspace_contract is not None and workspace_contract.finalizer_inputs is not None
+            workspace_contract is not None
+            and has_pipeline_post == (workspace_contract.finalizer_inputs is not None)
             and graph_runtime_eligible(parsed)
         )
     if candidate is None and not parameter_candidate and not post_candidate and not graph_post_candidate:
@@ -265,7 +267,7 @@ def analyze_source(
     job_graph = build_job_graph(pipeline)
     findings.extend(validate_graph_stashes(pipeline, job_graph))
     ws_findings, ws_report = validate_workspace_contract(
-        job_graph, pipeline, workspace_contract, enable_finalizer=graph_post_candidate
+        job_graph, pipeline, workspace_contract, enable_finalizer=graph_post_candidate and has_pipeline_post
     )
     findings.extend(ws_findings)
 

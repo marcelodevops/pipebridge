@@ -89,7 +89,7 @@ can override pipeline values there. Evaluation of `when` and pipeline
 post both use the pipeline scope.
 
 Cancellation semantics and composition with parameters, tools, credentials,
-libraries or graph jobs are outside this stage opt-in.
+and libraries are outside this stage opt-in.
 The disabled draft is preserved for those shapes.
 
 ## Sequential pipeline opt-in
@@ -104,6 +104,14 @@ the failure remains visible in the job result.
 
 Checkout failure handling and cancellation parity remain outside the
 sequential contract.
+
+## Stage post in graph workflows
+
+With `--enable-stage-post` and a version 1 workspace contract, top-level
+sequential stages in a parallel or matrix workflow can run stage post in
+the same job as their body. A failed stage post keeps that job failed and
+skips dependent jobs. To add pipeline post, supply both opt-ins and a
+version 2 workspace contract.
 
 ## Graph finalizer outcome contract
 
