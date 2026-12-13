@@ -305,3 +305,47 @@ pipeline {{
         "pb_stage_1_body_1", "pb_stage_1_always_1", "pb_stage_1_cleanup_1",
     ]
     assert ("pipebridge-finalizer" in jobs) == pipeline_post
+
+
+def test_parallel_stage_post_stays_in_its_branch(tmp_path):
+    import yaml
+
+    from pipebridge.cli import main
+
+    contract = tmp_path / "workspace.json"
+    contract.write_text(json.dumps({
+        "schema_version": 1,
+        "isolated_jobs_acknowledged": True,
+        "jobs": {job: {"produces_stashes": [], "consumes_stashes": []}
+                 for job in ("build-left", "build-right")},
+    }))
+    jenkinsfile = tmp_path / "Jenkinsfile"
+    jenkinsfile.write_text("""
+pipeline {
+    agent any
+    stages {
+        stage('Build') {
+            parallel {
+                stage('Left') {
+                    environment { SCOPE = 'left' }
+                    steps { echo 'left' }
+                    post { cleanup { sh 'test "$SCOPE" = left' } }
+                }
+                stage('Right') { steps { echo 'right' } }
+            }
+        }
+    }
+}
+""")
+    output = tmp_path / "migration"
+    args = ["convert", str(jenkinsfile), "--workspace-contract", str(contract), "--output", str(output)]
+    assert main(args) == 2
+    assert main([*args, "--enable-stage-post", "--force"]) == 0
+    jobs = yaml.safe_load((output / "workflow.yml").read_text())["jobs"]
+    assert set(jobs) == {"build-left", "build-right"}
+    body, cleanup = jobs["build-left"]["steps"][-2:]
+    assert body["id"] == "pb_stage_1_body_1"
+    assert cleanup["id"] == "pb_stage_1_cleanup_1"
+    assert cleanup["env"] == {"SCOPE": "left"}
+    assert "steps.pb_stage_1_body_1.outcome" in cleanup["if"]
+    assert len(jobs["build-right"]["steps"]) == 2
