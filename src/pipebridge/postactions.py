@@ -156,7 +156,11 @@ def graph_runtime_eligible(parsed) -> bool:
             or parsed.library_inventory.libraries or parsed.library_inventory.calls
             or parsed.parameter_sections or not parsed.post_sections):
         return False
-    owners = {stage.span for stage in pipeline.stages if not (stage.is_parallel or stage.is_matrix)}
+    owners = {
+        leaf.span
+        for stage in pipeline.stages if not stage.is_matrix
+        for leaf in (stage.branches if stage.is_parallel else (stage,))
+    }
     if any(section.issue is not None or (section.owner is not None and section.owner not in owners)
            for section in parsed.post_sections):
         return False

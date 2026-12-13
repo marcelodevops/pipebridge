@@ -3536,6 +3536,9 @@ class _Parser:
                     self._scope.pop()
                     self._scope.pop()
                 return
+            elif name == "post" and self.allow_stage_post:
+                self._advance()
+                self._inventory_post(tok, branch.span, retain_text=True)
             elif name in ("post", "options", "tools"):
                 label = {
                     "post": "post section",
