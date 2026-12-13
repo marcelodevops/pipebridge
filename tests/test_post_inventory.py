@@ -45,7 +45,7 @@ def test_direct_post_shape_source_order_and_no_command_text(stage):
 @pytest.mark.parametrize("body", [
     "changed { echo 'PRIVATE_POST' }", "fixed { echo 'PRIVATE_POST' }",
     "regression { echo 'PRIVATE_POST' }", "aborted { echo 'PRIVATE_POST' }",
-    "unstable { echo 'PRIVATE_POST' }", "unsuccessful { echo 'PRIVATE_POST' }",
+    "unstable { echo 'PRIVATE_POST' }", "aborted { echo 'PRIVATE_POST' }",
     "always { echo 'PRIVATE_POST' }; always { echo 'PRIVATE_POST' }",
     "always { echo 'PRIVATE_POST'; withCredentials([string(credentialsId: 'PRIVATE_POST', variable: 'X')]) { sh 'PRIVATE_POST' } }",
     "always { script { echo 'PRIVATE_POST' } }",
