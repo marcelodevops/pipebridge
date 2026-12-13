@@ -4,6 +4,21 @@ All notable changes to pipebridge are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.9.0] — Alpha candidate
+
+- Opt-in Declarative stage and pipeline `post` with literal shell and echo
+  actions for `always`, `failure`, `success`, `unsuccessful`, and `cleanup`.
+- Stage post runs in the owning sequential job, parallel branch, or
+  matrix cell. It respects supported `when` conditions and literal
+  environment scope.
+- Pipeline finalizers validate graph outcomes and restore explicitly
+  declared files from one-day artifacts. The workspace contract and
+  opt-in flags keep unsupported conversions disabled.
+- A runnable matrix example and fresh wheel and source distribution
+  checks cover the default and opt-in paths.
+
+See [release notes](docs/release-notes-v0.9.0.md) for scope and hosted evidence.
+
 ## [0.8.0] — Alpha (2026-12-11)
 
 Published as a [GitHub alpha prerelease](https://github.com/marcelodevops/pipebridge/releases/tag/v0.8.0).
