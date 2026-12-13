@@ -68,7 +68,9 @@ def test_documented_matrix_post_example(tmp_path, omitted_flag):
     assert build["strategy"]["matrix"]["TARGET"] == ["linux", "macos"]
     assert build["steps"][-1]["id"] == "pb_stage_1_cleanup_1"
     assert finalizer["needs"] == ["prepare", "build"]
-    assert prepare["steps"][-1]["with"]["name"] == finalizer["steps"][1]["with"]["name"]
+    upload = prepare["steps"][-1]["with"]
+    assert upload["name"] == finalizer["steps"][1]["with"]["name"]
+    assert upload["retention-days"] == 1
     assert "summary.txt" in finalizer["steps"][-1]["run"]
     _assert_actionlint(workflow)
 
