@@ -43,6 +43,36 @@ def _assert_actionlint(wf_path: Path, *, allow_if_false: bool = False) -> None:
     assert result["ok"] is True, f"actionlint failed: {result}"
 
 
+@pytest.mark.parametrize("omitted_flag", [None, "--enable-stage-post", "--enable-pipeline-post"])
+def test_documented_matrix_post_example(tmp_path, omitted_flag):
+    example = MATRIX_DIR / "success"
+    flags = ("--enable-stage-post", "--enable-pipeline-post")
+    args = [
+        "convert", str(example / "matrix-post.Jenkinsfile"),
+        "--workspace-contract", str(example / "matrix-post.workspace-contract.json"),
+        "--output", str(tmp_path),
+        *(flag for flag in flags if flag != omitted_flag),
+    ]
+    assert cli_main(args) == (2 if omitted_flag else 0)
+    workflow = tmp_path / "workflow.yml"
+    jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+
+    if omitted_flag:
+        assert set(jobs) == {"prepare", "build"}
+        assert all(job["if"] is False for job in jobs.values())
+        return
+
+    prepare, build, finalizer = (jobs[job] for job in ("prepare", "build", "pipebridge-finalizer"))
+    assert build["needs"] == "prepare"
+    assert build["strategy"]["fail-fast"] is False
+    assert build["strategy"]["matrix"]["TARGET"] == ["linux", "macos"]
+    assert build["steps"][-1]["id"] == "pb_stage_1_cleanup_1"
+    assert finalizer["needs"] == ["prepare", "build"]
+    assert prepare["steps"][-1]["with"]["name"] == finalizer["steps"][1]["with"]["name"]
+    assert "summary.txt" in finalizer["steps"][-1]["run"]
+    _assert_actionlint(workflow)
+
+
 class TestPromotedSuccessFixturesE2E:
     def test_matrix_two_axis_e2e_cli_and_committed_outputs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
