@@ -474,6 +474,7 @@ def _render_finalizer_uploads(inputs) -> list[str]:
             f"          name: pipebridge-finalizer-{index}-${{{{ github.run_attempt }}}}",
             f"          path: ${{{{ steps.pb_finalizer_upload_{index}.outputs.path }}}}",
             "          if-no-files-found: error",
+            "          retention-days: 1",
         ])
     return lines
 

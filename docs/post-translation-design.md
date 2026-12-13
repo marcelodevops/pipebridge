@@ -154,7 +154,8 @@ a graph finalizer for hosted workflows containing parallel or matrix stages,
 with literal shell and echo steps. Matrix stages require fail-fast to be
 disabled. The finalizer uses the aggregate matrix job result, and artifact
 inputs may come from sequential jobs or parallel branches. Each successful producer stages and uploads
-its declared files. The finalizer has its own workspace without a checkout
+its declared files with a one-day GitHub artifact retention period.
+Finalizer cleanup affects the local copy. The finalizer has its own workspace without a checkout
 and restores the declared filenames before running any post commands.
 Post commands receive literal pipeline environment values. Stage and
 matrix environments stay in their own jobs. Finalizer artifact and
