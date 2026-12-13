@@ -85,7 +85,7 @@ jobs:
           test -f migration/workflow.yml
           grep -q "actions/checkout@" migration/workflow.yml
 
-      - name: Smoke-test wheel and source distribution tools and when support
+      - name: Smoke-test wheel and source distribution tools, when, and post support
         run: |
           version=$(python -c 'import sys; sys.path.insert(0, "src"); import pipebridge; print(pipebridge.__version__)')
           python scripts/validate-release-tools.py --pipebridge /tmp/smoke-venv/bin/pipebridge --version "$version"
