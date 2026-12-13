@@ -227,6 +227,7 @@ class _Parser:
         self.tool_inventory = ToolInventory()
         self.parameter_sections = []
         self.post_sections = []
+        self.input_approvals = []
         self._tool_owners: list[ToolOwner] = []
         self._tool_sections_seen: set[tuple] = set()
         self.library_inventory = LibraryInventory(map_supplied=library_map is not None)
@@ -519,6 +520,7 @@ class _Parser:
             tool_inventory=self.tool_inventory,
             parameter_sections=self.parameter_sections,
             post_sections=self.post_sections,
+            input_approvals=self.input_approvals,
         )
 
     def _validate_job_stashes(self) -> None:
@@ -2324,7 +2326,16 @@ class _Parser:
                 self._advance()  # '{'
                 self._diagnose_stage_body(stage.name)
                 return
+            start = len(self.input_approvals)
             self._parse_stage_body(stage)
+            approvals = self.input_approvals[start:]
+            issue = None
+            if len(approvals) > 1:
+                issue = "duplicate input directive"
+            elif stage.is_parallel or stage.is_matrix or stage.when is not None:
+                issue = "input requires a standalone sequential stage without when"
+            if issue:
+                self.input_approvals[start:] = [replace(item, issue=issue) for item in approvals]
 
     def _parse_stage_body(self, stage: Stage) -> None:
         self._current_stage = stage
@@ -2484,7 +2495,7 @@ class _Parser:
                 )
                 self._mark_stage_blocked(stage)
                 self._advance()
-                self._skip_step_tail()
+                self._inventory_input(tok, stage)
             elif name == "parallel":
                 if saw_parallel_tok is not None:
                     self._add(
@@ -2627,14 +2638,24 @@ class _Parser:
                 self._advance()
                 self._skip_step_tail()
 
-            if stage.blocked and not stage.is_parallel and failfast_true_tok is None:
-                # Translation stops here. Diagnosis continues through the
-                # remaining siblings so the findings list stays complete.
-                self._diagnose_stage_remainder(stage.name)
+            if stage.blocked and (stage.is_parallel or failfast_true_tok is None):
+                # Translation stops here. Diagnose siblings, including any
+                # duplicate input after a directly encountered approval.
+                owner = stage if self.input_approvals and self.input_approvals[-1].owner == stage.span else None
+                self._diagnose_stage_body(stage.name, approval_owner=owner)
                 return
-            if stage.blocked and stage.is_parallel:
-                self._diagnose_stage_remainder(stage.name)
-                return
+
+    def _inventory_input(self, tok, stage: Stage, *, diagnostic: bool = False) -> None:
+        from .inputinventory import inspect_approval
+
+        start = self._pos
+        if diagnostic:
+            self._skip_opaque_body()
+        else:
+            self._skip_step_tail()
+        self.input_approvals.append(inspect_approval(
+            self._tokens[start:self._pos], stage, Span(tok.line, tok.col),
+        ))
 
     def _inventory_post(self, tok, owner: Span | None = None, *, retain_text: bool = False) -> None:
         from .postactions import PostSection, inventory_section
@@ -5971,11 +5992,11 @@ class _Parser:
         self._skip_rest_of_block()
         return True
 
-    def _diagnose_stage_body(self, stage_name: str) -> None:
+    def _diagnose_stage_body(self, stage_name: str, *, approval_owner: Stage | None = None) -> None:
         """Diagnose the inside of a stage body (opening brace consumed)."""
         self._scope.append(f"stage '{stage_name}'")
         try:
-            self._diagnose_stage_sections(stage_name)
+            self._diagnose_stage_sections(stage_name, approval_owner=approval_owner)
         finally:
             self._scope.pop()
 
@@ -6004,7 +6025,7 @@ class _Parser:
         finally:
             self._scope.pop()
 
-    def _diagnose_stage_sections(self, stage_name: str) -> None:
+    def _diagnose_stage_sections(self, stage_name: str, *, approval_owner: Stage | None = None) -> None:
         self.tool_inventory.incomplete_analysis = True
         if self._depth_limited():
             return
@@ -6013,6 +6034,9 @@ class _Parser:
             while True:
                 self._skip_newlines()
                 tok = self._peek()
+                if approval_owner is not None and tok.kind == SEMI:
+                    self._advance()
+                    continue
                 if tok.kind == RBRACE:
                     self._advance()
                     return
@@ -6040,11 +6064,17 @@ class _Parser:
                     self._skip_rest_of_block()
                     return
                 section = self._advance()
-                self._diagnose_stage_section(stage_name, section)
+                if approval_owner is not None and section.value in {"when", "parallel", "matrix", "stages"}:
+                    self.input_approvals = [
+                        replace(item, issue="input requires a standalone sequential stage without when")
+                        if item.owner == approval_owner.span else item
+                        for item in self.input_approvals
+                    ]
+                self._diagnose_stage_section(stage_name, section, approval_owner=approval_owner)
         finally:
             self._diag_depth -= 1
 
-    def _diagnose_stage_section(self, stage_name: str, section) -> None:
+    def _diagnose_stage_section(self, stage_name: str, section, *, approval_owner: Stage | None = None) -> None:
         name = section.value
         if name == "agent":
             self._diagnose_agent()
@@ -6073,7 +6103,10 @@ class _Parser:
                 section.col,
                 "Use a GitHub environment with required reviewers.",
             )
-            self._skip_opaque_body()
+            if approval_owner is None:
+                self._skip_opaque_body()
+            else:
+                self._inventory_input(section, approval_owner, diagnostic=True)
         elif name == "options":
             self._add_scoped(
                 PB_SYNTAX,

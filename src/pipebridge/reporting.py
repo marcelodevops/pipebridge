@@ -174,6 +174,12 @@ def build_report(analysis, source_path: str, validation: dict | None) -> dict:
                      for c in s.conditions]}
                 for s in post_sections],
         }
+    if analysis.input_approvals:
+        report["input_approvals"] = [
+            {"stage": item.stage_name, "stage_line": item.owner.line, "stage_col": item.owner.col,
+             "source_line": item.span.line, "source_col": item.span.col, "issue": item.issue}
+            for item in analysis.input_approvals
+        ]
     tools = tools_section(analysis)
     if tools is not None:
         report["tools"] = tools
@@ -715,6 +721,12 @@ def render_markdown_report(report: dict) -> str:
                          (section["issue"] or "literal declarations retained in JSON report"))
             for item in section["declarations"]:
                 lines.append(f"  - {_md_cell(item['name'])}: {item['type']} (line {item['source_line']})")
+        lines.append("")
+    if "input_approvals" in report:
+        lines.extend(["## Input approvals (review only)", ""])
+        for item in report["input_approvals"]:
+            status = item["issue"] or "parameterless approval"
+            lines.append(f"- {_md_cell(item['stage'])} at line {item['source_line']}: {status}")
         lines.append("")
     if "post" in report:
         enabled = report["post"]["conversion_enabled"]

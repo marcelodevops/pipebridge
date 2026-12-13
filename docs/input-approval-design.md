@@ -2,7 +2,7 @@
 
 ## First deliverable
 
-Add review-only inventory for a top-level sequential stage with one
+Pipebridge reports review-only inventory for a top-level sequential stage with one
 Declarative `input` directive and a literal message. Accept literal
 optional `id` and `ok` as source metadata. Identify the stage by source
 span, since stage names can repeat. Reports should identify the stage,
