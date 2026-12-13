@@ -115,7 +115,10 @@ Tests: selected events, ref filters, timezone conversion/DST policy, default-bra
 
 Jenkins input can pause execution and collect submitted data [J4]. GitHub protected environments are a candidate for approval-only gates; jobs referencing them wait for applicable protection rules before execution/access to environment secrets [G7].
 
-**First increment:** parameterless approval mapped explicitly to a named environment and a separate job boundary. A workflow reference does not prove required reviewers exist. Do not clear PB-INPUT solely because YAML names an environment: require configuration evidence or an explicitly unverified configuration acknowledgement with a checklist, preserving the distinction.
+**First increment:** review-only inventory for a parameterless stage approval.
+The [input approval design](input-approval-design.md) specifies the bounded
+source shape, preserved blocker, environment verification, and runtime
+acceptance criteria.
 
 Define approver identity, self-approval policy, bypass permissions, rejection, timeout, and plan/repository eligibility. A new job requires explicit workspace transfer. Environment approvals cannot supply arbitrary mid-run parameter values or directly reproduce Jenkins submitter return values.
 
