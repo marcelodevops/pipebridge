@@ -61,6 +61,7 @@ def evaluate_stage_post(
         condition = Outcome.SKIPPED
         if body is not Outcome.SKIPPED and (
             kind in ("always", "cleanup") or kind == effective.value
+            or (kind == "unsuccessful" and effective is Outcome.FAILURE)
         ):
             condition = Outcome.SUCCESS
             for step in declared[kind].steps:

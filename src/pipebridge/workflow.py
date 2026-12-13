@@ -543,7 +543,7 @@ def _render_graph_finalizer(graph, section, inputs, pipeline_env) -> list[str]:
         if kind not in conditions:
             continue
         guard = ready
-        if kind in ("success", "failure"):
+        if kind in ("success", "failure", "unsuccessful"):
             check = "(" + " || ".join(failed) + ")"
             guard += " && " + ("!" if kind == "success" else "") + check
         for number, step in enumerate(conditions[kind].steps, 1):
@@ -848,7 +848,7 @@ def _generate_post_steps(stages, sections, output_dir: Path | None) -> list[str]
             if kind not in conditions:
                 continue
             guard = entered
-            if kind in ("success", "failure"):
+            if kind in ("success", "failure", "unsuccessful"):
                 failed = (" || ".join(f"steps.{ident}.outcome == 'failure'" for ident in preceding)
                           if preceding is not None else "failure()")
                 guard += (" && !(" if kind == "success" else " && (") + failed + ")"

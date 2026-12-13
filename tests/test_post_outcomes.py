@@ -57,3 +57,13 @@ def test_unexpected_runner_result_and_invalid_section_fail_closed():
         evaluate_stage_post(section("always { echo 'x' }"), S, lambda _: K)
     with pytest.raises(ValueError, match="valid bounded stage"):
         evaluate_stage_post(section("changed { echo 'x' }"), S, lambda _: pytest.fail())
+
+
+@pytest.mark.parametrize(("success_step", "expected"), [(S, K), (F, S)])
+def test_unsuccessful_sees_failure_in_success_condition(success_step, expected):
+    parsed = section("unsuccessful { echo 'notify' }; cleanup { echo 'cleanup' }; success { sh 'check' }")
+    result = evaluate_stage_post(parsed, S, lambda step: success_step if step.kind == "sh" else S)
+    assert [(item.kind, item.outcome) for item in result.conditions] == [
+        ("success", success_step), ("unsuccessful", expected), ("cleanup", S),
+    ]
+    assert result.final is success_step

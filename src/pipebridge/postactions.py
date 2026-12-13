@@ -11,7 +11,7 @@ from .groovystrings import decode_string
 from .lexer import IDENT, LBRACE, LPAREN, NEWLINE, RBRACE, RPAREN, SEMI, STRING_SQ, STRING_DQ, STRING_TS, STRING_TD
 from .model import Span
 
-ORDER = ("always", "failure", "success", "cleanup")
+ORDER = ("always", "failure", "success", "unsuccessful", "cleanup")
 MAX_STEPS = 32
 MAX_COMMAND_BYTES = 16384
 

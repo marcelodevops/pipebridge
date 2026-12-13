@@ -8,10 +8,12 @@ The supported scopes and workspace contracts are described below.
 [Jenkins Declarative Pipeline syntax](https://www.jenkins.io/doc/book/pipeline/syntax/#post)
 defines stage and pipeline post separately. Condition evaluation follows
 Jenkins' prescribed condition ordering, not the source declaration order.
-For the proposed bounded set this is always, failure, success, cleanup.
+The supported order is always, failure, success, unsuccessful, cleanup.
 Cleanup runs after the other conditions have been evaluated. Historical
-conditions and unstable/aborted/unsuccessful are not equivalent to a Boolean
-success flag.
+conditions and unstable or aborted outcomes remain outside the executable
+contract. Within the supported success and failure outcomes, unsuccessful
+runs when the current result is failure, including a failure in an earlier
+post condition.
 
 [GitHub Actions status checks](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions)
 operate in a different execution model: failure() sees previous job steps,
@@ -22,7 +24,7 @@ loss. Never simply substitute status functions for stage-local results.
 ## Inventory contract
 
 Direct pipeline and directly encountered top-level stage post sections:
-always, failure, success and cleanup, each at most once; one or more
+always, failure, success, unsuccessful and cleanup, each at most once; one or more
 literal sh/echo arguments, with statement separators, at most 32 steps
 and 16 KiB UTF-8 per literal. Parenthesized and bare literal forms are
 recognized. Reject interpolation, GitHub expression-shaped text, NUL,
