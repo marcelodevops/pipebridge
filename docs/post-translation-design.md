@@ -1,5 +1,7 @@
 # Declarative post migration
-Status: review-only inventory; PB-POST and disabled jobs remain unchanged.
+By default, Pipebridge inventories Declarative post actions and blocks execution
+with `PB-POST`. Bounded stage and pipeline post can be enabled separately.
+The supported scopes and workspace contracts are described below.
 
 ## Source and target constraints
 
@@ -39,7 +41,7 @@ when PB-POST is the sole blocker family. Other findings still appear normally. A
 identified by the stage's source span, not a potentially duplicate name.
 No workflow or runtime behavior changes.
 
-## Next gates
+## Implementation history
 
 1. Inventory and source provenance (PR #99).
 2. Model the stage outcome record for a single sequential hosted job (this slice):
@@ -64,8 +66,8 @@ No workflow or runtime behavior changes.
    positive/expected-red step evidence.
 4. Pipeline-level post and graph finalizers need complete dependency and
    workspace contracts. Don't infer workspace availability in a new job.
-   Cancellation and hard runner termination remain explicitly outside the
-   initial executable contract. No release until separately reviewed.
+   Cancellation and hard runner termination remain outside the executable
+   contract.
 
 ## Sequential stage opt-in
 
@@ -110,9 +112,9 @@ sequential contract.
 With `--enable-stage-post` and a version 1 workspace contract, top-level
 sequential stages in a parallel or matrix workflow and individual parallel
 branches can run stage post in the same job as their body. A failed
-stage post keeps that job failed and
-skips dependent jobs. To add pipeline post, supply both opt-ins and a
-version 2 workspace contract.
+stage post keeps that job failed and skips dependent jobs. To add pipeline
+post, supply both opt-ins and a version 2 workspace contract. Post on the
+enclosing parallel or matrix stage and on matrix inner stages remains blocked.
 
 ## Graph finalizer outcome contract
 
