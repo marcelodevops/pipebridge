@@ -117,6 +117,9 @@ stage post keeps that job failed and skips dependent jobs. To add pipeline
 post, supply both opt-ins and a version 2 workspace contract. Post on the
 enclosing parallel or matrix stage remains blocked.
 
+See the [matrix post example](../examples/parallel-matrix/README.md#matrix-stage-post-and-pipeline-post)
+for a Jenkinsfile, a workspace contract, and a conversion command.
+
 ## Graph finalizer outcome contract
 
 A graph finalizer must explicitly depend on every executable job so its

@@ -1,0 +1,11 @@
+{
+  "schema_version": 2,
+  "isolated_jobs_acknowledged": true,
+  "jobs": {
+    "prepare": {"produces_stashes": [], "consumes_stashes": []},
+    "build": {"produces_stashes": [], "consumes_stashes": []}
+  },
+  "finalizer_inputs": [
+    {"producer_job": "prepare", "source": "out/summary.txt", "destination": "summary.txt"}
+  ]
+}
