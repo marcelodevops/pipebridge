@@ -9,6 +9,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import shutil
 import sys
@@ -269,15 +270,29 @@ def _cmd_inspect_approval_environment(args) -> int:
     if args.input_line is not None and args.input_line < 1:
         raise PipebridgeError("--input-line must be a positive line number")
 
-    def read_snapshot(path):
-        _, text = _read_source(path)
-        return parse_snapshot(text)
+    def read_snapshot(path_text):
+        path = Path(path_text)
+        if not path.is_file():
+            raise PipebridgeError(f"snapshot path is not a regular file: {path}")
+        try:
+            raw = path.read_bytes()
+            source = raw.decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise PipebridgeError(f"cannot read snapshot {path}: {exc}") from exc
+        return parse_snapshot(source), hashlib.sha256(raw).hexdigest()
+
+    environment_snapshot, environment_digest = read_snapshot(args.snapshot)
+    digests = {"environment": environment_digest}
+    branch_snapshot = None
+    if args.branch_policies is not None:
+        branch_snapshot, digests["branch_policies"] = read_snapshot(args.branch_policies)
 
     report = inspect_environment(
-        read_snapshot(args.snapshot), args.repository, args.environment,
+        environment_snapshot, args.repository, args.environment,
         branch=args.branch, expected_reviewers=tuple(args.reviewer),
-        branch_snapshot=read_snapshot(args.branch_policies) if args.branch_policies is not None else None,
+        branch_snapshot=branch_snapshot,
     )
+    report["snapshot_sha256"] = digests
     if args.jenkinsfile is not None:
         _, source = _read_source(args.jenkinsfile)
         analysis = analyze_source(source)

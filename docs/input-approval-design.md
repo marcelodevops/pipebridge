@@ -91,6 +91,11 @@ The branch policy response does not identify its environment, so pair
 the two snapshots from the same target. The check does not verify that
 the intended workflow runs on that ref or that the saved policy is current.
 
+The report includes SHA-256 digests of the exact saved snapshot bytes it
+inspected. This lets a reviewer compare the report with archived inputs,
+including reports with policy blockers. A digest does not verify who
+captured the snapshot or whether it is current.
+
 ### Identify the source approval
 
 Add `--jenkinsfile Jenkinsfile --input-line 12` to select a single
