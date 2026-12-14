@@ -1,7 +1,7 @@
 # Migration report
 
 - **Source:** `Jenkinsfile` (sha256 `3301e6a9ec83ae09a17a892f7a51ddb84e588bbb460f5488baa444b4086e442f`)
-- **Tool:** pipebridge 0.9.0
+- **Tool:** pipebridge 0.10.0
 - **Generated:** 2026-12-07T00:00:00Z
 - **Result:** converted without blockers (review assumptions below)
 - **Exit code:** 0

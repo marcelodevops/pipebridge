@@ -4,6 +4,18 @@ All notable changes to pipebridge are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.10.0] — Alpha candidate
+
+- Review-only inventory locates parameterless Declarative stage approvals
+  in JSON and Markdown migration reports.
+- The offline approval inspector checks saved environment and optional
+  branch policies, compares expected reviewer identities, and can identify
+  the source directive in a Jenkinsfile. The report records snapshot digests.
+- A runnable example and wheel and source distribution smoke checks cover
+  matching evidence, a deliberate mismatch, and disabled conversion.
+
+See the [candidate release notes](docs/release-notes-v0.10.0.md).
+
 ## [0.9.0] — Alpha (2026-12-13)
 
 Published as a [GitHub alpha prerelease](https://github.com/marcelodevops/pipebridge/releases/tag/v0.9.0).
