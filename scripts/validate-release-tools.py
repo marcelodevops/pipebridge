@@ -86,7 +86,25 @@ def validate(cli, version):
         assert "retention-days: 1" in text
         if shutil.which("actionlint"):
             subprocess.run(["actionlint", str(workflow)], cwd=project, check=True, timeout=60)
-    print(f"Installed CLI {version}: tools, when, and matrix post smoke passed")
+        project = root / "approval"
+        shutil.copytree(ROOT / "examples/approval-evidence", project)
+        base = [
+            "inspect-approval-environment", "environment.json",
+            "--repository", "example-org/example-app", "--environment", "production",
+            "--reviewer", "User:101", "--reviewer", "Team:202",
+            "--jenkinsfile", "Jenkinsfile", "--input-line", "5",
+            "--branch-policies", "branches.json",
+        ]
+        evidence = json.loads(run(cli, project, [*base, "--branch", "main"]))
+        assert evidence["source_approval"]["status"] == "parameterless_input_identified"
+        assert evidence["reviewer_identity_match"] == "exact_match_in_snapshot"
+        assert evidence["deployment_branch"]["policy"] == "exact_match_in_snapshots"
+        assert evidence["workflow_enablement"] is False
+        mismatch = json.loads(run(cli, project, [*base, "--branch", "develop"], 2))
+        assert mismatch["deployment_branch"]["policy"] == "unconfirmed"
+        run(cli, project, ["convert", "Jenkinsfile", "--output", "blocked"], 2)
+        assert "if: false" in (project / "blocked/workflow.yml").read_text()
+    print(f"Installed CLI {version}: tools, when, matrix post, and approval evidence smoke passed")
 
 
 if __name__ == "__main__":
