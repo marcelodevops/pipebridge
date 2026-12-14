@@ -1,9 +1,31 @@
 """Inspect saved GitHub environment metadata without authorizing a deployment."""
 
+import json
 import re
 from urllib.parse import unquote, urlsplit
 
 from .errors import PipebridgeError
+
+
+def parse_snapshot(text: str) -> object:
+    """Reject ambiguous object members and non-JSON constants at any depth."""
+    try:
+        return json.loads(text, object_pairs_hook=_unique_members, parse_constant=_reject_constant)
+    except (ValueError, RecursionError) as exc:
+        raise PipebridgeError("approval snapshot must be valid JSON with unique object members") from exc
+
+
+def _unique_members(pairs: list[tuple[str, object]]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object member")
+        result[key] = value
+    return result
+
+
+def _reject_constant(_: str) -> None:
+    raise ValueError("non-JSON numeric constant")
 
 
 def inspect_environment(

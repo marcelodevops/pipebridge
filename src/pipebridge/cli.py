@@ -9,7 +9,6 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import shutil
 import sys
@@ -258,17 +257,14 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _cmd_inspect_approval_environment(args) -> int:
-    from .approvalevidence import inspect_environment
+    from .approvalevidence import inspect_environment, parse_snapshot
 
     if (args.branch is None) != (args.branch_policies is None):
         raise PipebridgeError("--branch and --branch-policies must be supplied together")
 
     def read_snapshot(path):
         _, text = _read_source(path)
-        try:
-            return json.loads(text)
-        except (ValueError, RecursionError) as exc:
-            raise PipebridgeError("approval snapshot is not valid JSON") from exc
+        return parse_snapshot(text)
 
     report = inspect_environment(
         read_snapshot(args.snapshot), args.repository, args.environment,
