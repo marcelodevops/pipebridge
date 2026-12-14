@@ -105,6 +105,9 @@ SHA-256. A missing or ambiguous match or an unsupported directive exits 2.
 This identifies the source gate for review. Other Jenkinsfile constructs
 and the suitability of the target mapping still require separate review.
 
+The [complete offline example](../examples/approval-evidence/README.md)
+exercises reviewer matching, branch matching, and source selection together.
+
 ## Acceptance before runtime enablement
 
 | Case | Required observation |

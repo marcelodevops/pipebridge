@@ -183,3 +183,36 @@ def test_approval_inspection_identifies_source_directive(tmp_path, capsys, direc
     assert bool(report["blockers"]) == bool(expected)
     assert report["workflow_enablement"] is False
     assert "PRIVATE" not in output
+
+
+def test_documented_approval_example_matches_evidence_and_preserves_blocker(tmp_path, capsys):
+    from pathlib import Path
+
+    import yaml
+
+    example = Path(__file__).resolve().parents[1] / "examples" / "approval-evidence"
+    source = example / "Jenkinsfile"
+    args = [
+        "inspect-approval-environment", str(example / "environment.json"),
+        "--repository", "example-org/example-app", "--environment", "production",
+        "--reviewer", "User:101", "--reviewer", "Team:202",
+        "--branch", "main", "--branch-policies", str(example / "branches.json"),
+        "--jenkinsfile", str(source), "--input-line", "5",
+    ]
+    assert main(args) == 0
+    evidence = json.loads(capsys.readouterr().out)
+    assert evidence["reviewer_identity_match"] == "exact_match_in_snapshot"
+    assert evidence["deployment_branch"]["policy"] == "exact_match_in_snapshots"
+    assert evidence["source_approval"]["status"] == "parameterless_input_identified"
+    assert evidence["workflow_enablement"] is False
+
+    args[args.index("--branch") + 1] = "develop"
+    assert main(args) == 2
+    mismatch = json.loads(capsys.readouterr().out)
+    assert mismatch["deployment_branch"]["policy"] == "unconfirmed"
+
+    assert main(["convert", str(source), "--output", str(tmp_path)]) == 2
+    report = json.loads((tmp_path / "migration-report.json").read_text())
+    assert any(finding["code"] == "PB-INPUT" for finding in report["findings"])
+    jobs = yaml.safe_load((tmp_path / "workflow.yml").read_text())["jobs"]
+    assert jobs and all(job["if"] is False for job in jobs.values())
