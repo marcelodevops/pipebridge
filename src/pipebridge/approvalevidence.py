@@ -9,6 +9,7 @@ from .errors import PipebridgeError
 def inspect_environment(
     snapshot: object, repository: str, environment: str, *,
     branch: str | None = None, branch_snapshot: object = None,
+    expected_reviewers: tuple[str, ...] = (),
 ) -> dict:
     """Check the named target and the required-reviewer policy in a REST snapshot."""
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repository) or not environment.strip():
@@ -16,6 +17,7 @@ def inspect_environment(
     if not isinstance(snapshot, dict):
         raise PipebridgeError("environment snapshot must be a JSON object")
 
+    expected = _expected_reviewer_keys(expected_reviewers)
     blockers = []
     url = snapshot.get("url")
     try:
@@ -37,12 +39,18 @@ def inspect_environment(
     rules = snapshot.get("protection_rules")
     reviewers = [rule for rule in rules if isinstance(rule, dict)
                  and rule.get("type") == "required_reviewers"] if isinstance(rules, list) else []
+    reviewer_set_matches = False
     if len(reviewers) != 1:
         blockers.append("snapshot must contain exactly one required-reviewers rule")
     else:
         entries = reviewers[0].get("reviewers")
-        if not isinstance(entries, list) or not entries or not all(_valid_reviewer(item) for item in entries):
+        keys = [_reviewer_key(item) for item in entries] if isinstance(entries, list) else []
+        if not keys or None in keys:
             blockers.append("required-reviewers rule must contain valid user or team IDs")
+        elif expected:
+            reviewer_set_matches = set(keys) == expected and len(keys) == len(expected)
+            if not reviewer_set_matches:
+                blockers.append("saved reviewer list does not match the expected user and team IDs")
         if reviewers[0].get("prevent_self_review") is not True:
             blockers.append("required-reviewers rule must prevent self-review")
 
@@ -56,6 +64,10 @@ def inspect_environment(
         "workflow_enablement": False,
     }
 
+    if expected:
+        report["reviewer_identity_match"] = (
+            "exact_match_in_snapshot" if reviewer_set_matches and target_matches else "unconfirmed"
+        )
     if branch is not None:
         issue = _branch_issue(snapshot, branch_snapshot, branch)
         if issue:
@@ -89,11 +101,26 @@ def _branch_issue(environment: dict, snapshot: object, branch: str) -> str | Non
     return None
 
 
-def _valid_reviewer(entry: object) -> bool:
+def _expected_reviewer_keys(values: tuple[str, ...]) -> set[tuple[str, int]]:
+    keys = set()
+    for value in values:
+        match = re.fullmatch(r"(User|Team):([1-9][0-9]{0,19})", value)
+        if not match:
+            raise PipebridgeError("expected reviewer must be User:ID or Team:ID with a positive integer ID")
+        kind, identity = match.groups()
+        keys.add((kind, int(identity)))
+    if len(keys) != len(values):
+        raise PipebridgeError("expected reviewer IDs must be unique within each reviewer type")
+    return keys
+
+
+def _reviewer_key(entry: object) -> tuple[str, int] | None:
     if not isinstance(entry, dict) or entry.get("type") not in ("User", "Team"):
-        return False
+        return None
     reviewer = entry.get("reviewer")
     if not isinstance(reviewer, dict):
-        return False
+        return None
     identity = reviewer.get("id")
-    return type(identity) is int and identity > 0
+    if type(identity) is int and identity > 0:
+        return entry["type"], identity
+    return None
