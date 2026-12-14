@@ -4,7 +4,9 @@ All notable changes to pipebridge are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 the project adheres to [Semantic Versioning](https://semver.org/).
 
-## [0.10.0] — Alpha candidate
+## [0.10.0] — Alpha
+
+Published as a [GitHub alpha prerelease](https://github.com/marcelodevops/pipebridge/releases/tag/v0.10.0).
 
 - Review-only inventory locates parameterless Declarative stage approvals
   in JSON and Markdown migration reports.
@@ -14,7 +16,7 @@ the project adheres to [Semantic Versioning](https://semver.org/).
 - A runnable example and wheel and source distribution smoke checks cover
   matching evidence, a deliberate mismatch, and disabled conversion.
 
-See the [candidate release notes](docs/release-notes-v0.10.0.md).
+See the [release notes](docs/release-notes-v0.10.0.md).
 
 ## [0.9.0] — Alpha (2026-12-13)
 
