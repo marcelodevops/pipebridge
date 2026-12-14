@@ -62,6 +62,15 @@ check administrator bypass or runtime enforcement. The reviewer-only
 invocation leaves ref policy unchecked. It never
 enables conversion or clears `PB-INPUT`.
 
+### Compare the expected reviewer list
+
+Repeat `--reviewer User:ID` or `--reviewer Team:ID` for every intended
+reviewer. The comparison is order independent and distinguishes user
+IDs from team IDs. A missing, extra, or duplicate saved reviewer leaves
+the match unconfirmed. Without the option, the command checks the presence
+of the reviewer rule. A match establishes the saved identities only.
+Current repository access and team membership require separate review.
+
 ### Inspect an explicit deployment branch
 
 For an environment configured to allow one literal branch, save the

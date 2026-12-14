@@ -78,3 +78,39 @@ def test_inspect_approval_environment_checks_exact_branch_snapshot(
         "exact_match_in_snapshots" if expected == 0 else "unconfirmed"
     )
     assert report["workflow_enablement"] is False
+
+
+@pytest.mark.parametrize(("expected_ids", "saved_ids", "exit_code"), [
+    (["Team:42", "User:42"], [("User", 42), ("Team", 42)], 0),
+    (["User:42"], [("Team", 42)], 2),
+    (["User:42"], [("User", 42), ("Team", 42)], 2),
+    (["User:42"], [("User", 42), ("User", 42)], 2),
+    (["User:42", "User:42"], [("User", 42)], 1),
+])
+def test_inspect_approval_environment_matches_typed_reviewer_ids(
+    tmp_path, capsys, expected_ids, saved_ids, exit_code,
+):
+    path = tmp_path / "snapshot.json"
+    path.write_text(json.dumps({
+        "url": "https://api.github.com/repos/demo/service/environments/production",
+        "name": "production",
+        "protection_rules": [{
+            "type": "required_reviewers",
+            "prevent_self_review": True,
+            "reviewers": [{"type": kind, "reviewer": {"id": identity}} for kind, identity in saved_ids],
+        }],
+    }))
+    args = ["inspect-approval-environment", str(path), "--repository", "demo/service",
+            "--environment", "production"]
+    for reviewer in expected_ids:
+        args.extend(["--reviewer", reviewer])
+    assert main(args) == exit_code
+    output = capsys.readouterr().out
+    if exit_code != 1:
+        report = json.loads(output)
+        assert report["reviewer_identity_match"] == (
+            "exact_match_in_snapshot" if exit_code == 0 else "unconfirmed"
+        )
+        assert "reviewer authorization" in report["not_checked"]
+        assert report["workflow_enablement"] is False
+        assert "42" not in output

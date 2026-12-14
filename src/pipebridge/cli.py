@@ -97,6 +97,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_approval.add_argument("snapshot", help="JSON response from the GitHub environment endpoint")
     p_approval.add_argument("--repository", required=True, help="expected GitHub owner/repository")
     p_approval.add_argument("--environment", required=True, help="expected environment name")
+    p_approval.add_argument("--reviewer", action="append", default=[],
+                            help="expected reviewer User:ID or Team:ID (repeat for the complete set)")
     p_approval.add_argument("--branch", help="expected literal deployment branch")
     p_approval.add_argument("--branch-policies", help="saved deployment branch policies JSON response")
 
@@ -270,7 +272,7 @@ def _cmd_inspect_approval_environment(args) -> int:
 
     report = inspect_environment(
         read_snapshot(args.snapshot), args.repository, args.environment,
-        branch=args.branch,
+        branch=args.branch, expected_reviewers=tuple(args.reviewer),
         branch_snapshot=read_snapshot(args.branch_policies) if args.branch_policies is not None else None,
     )
     print(render_json_report(report), end="")
