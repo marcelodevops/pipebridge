@@ -1,0 +1,6 @@
+{
+  "total_count": 1,
+  "branch_policies": [
+    {"id": 303, "type": "branch", "name": "main"}
+  ]
+}

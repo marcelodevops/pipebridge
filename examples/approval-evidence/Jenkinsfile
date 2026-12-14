@@ -1,0 +1,9 @@
+pipeline {
+    agent any
+    stages {
+        stage('Deploy') {
+            input { message 'Approve the deployment example?' }
+            steps { echo 'Approved example' }
+        }
+    }
+}
