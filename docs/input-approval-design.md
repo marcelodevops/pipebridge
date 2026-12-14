@@ -119,6 +119,9 @@ exercises reviewer matching, branch matching, and source selection together.
 | Rejected, cancelled, or unauthorized | The protected body and its downstream consumers do not execute. |
 | Configuration changed after verification | The operator can identify stale evidence and the design defines how execution remains gated. |
 
+See the [hosted validation runbook](input-approval-hosted-validation.md) for
+the inert fixture and evidence to capture.
+
 Use an isolated repository and inert steps for the approval probes. Record
 the exact commit, environment policy, and observed job outcomes before
 considering a runtime opt-in.
