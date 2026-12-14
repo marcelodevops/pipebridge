@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 import pytest
@@ -35,6 +36,7 @@ def test_inspect_approval_environment_is_offline_and_review_only(tmp_path, capsy
     assert result["reviewer_policy"] == ("present_in_snapshot" if expected == 0 else "unconfirmed")
     assert result["workflow_enablement"] is False
     assert bool(result["blockers"]) == bool(expected)
+    assert result["snapshot_sha256"] == {"environment": hashlib.sha256(path.read_bytes()).hexdigest()}
     assert "administrator bypass" in result["not_checked"]
     assert "PRIVATE_REVIEWER" not in output
     assert list(tmp_path.iterdir()) == [path]
@@ -66,13 +68,17 @@ def test_inspect_approval_environment_checks_exact_branch_snapshot(
     policies = [{"name": name, "type": kind}]
     if extra:
         policies.append({"name": "main", "type": "branch"})
-    branches.write_text(json.dumps({"total_count": count, "branch_policies": policies}))
+    branches.write_bytes(json.dumps({"total_count": count, "branch_policies": policies}).encode() + b"\r\n")
     args = ["inspect-approval-environment", str(environment), "--repository", "demo/service",
             "--environment", "production", "--branch", "release/prod"]
     assert main(args) == 1
     capsys.readouterr()
     assert main([*args, "--branch-policies", str(branches)]) == expected
     report = json.loads(capsys.readouterr().out)
+    assert report["snapshot_sha256"] == {
+        "environment": hashlib.sha256(environment.read_bytes()).hexdigest(),
+        "branch_policies": hashlib.sha256(branches.read_bytes()).hexdigest(),
+    }
     assert report["reviewer_policy"] == "present_in_snapshot"
     assert report["deployment_branch"]["policy"] == (
         "exact_match_in_snapshots" if expected == 0 else "unconfirmed"
@@ -113,7 +119,7 @@ def test_inspect_approval_environment_matches_typed_reviewer_ids(
         )
         assert "reviewer authorization" in report["not_checked"]
         assert report["workflow_enablement"] is False
-        assert "42" not in output
+        assert "42" not in json.dumps({key: value for key, value in report.items() if key != "snapshot_sha256"})
 
 
 @pytest.mark.parametrize(("snapshot_name", "ambiguous_json"), [
@@ -144,8 +150,6 @@ def test_approval_inspector_rejects_ambiguous_json(tmp_path, capsys, snapshot_na
     ("input { message 'PRIVATE' }; input { message 'other' }", 5, 2),
 ])
 def test_approval_inspection_identifies_source_directive(tmp_path, capsys, directive, line, expected):
-    import hashlib
-
     source = f"""pipeline {{
     agent any
     stages {{
