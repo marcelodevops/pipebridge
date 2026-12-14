@@ -648,7 +648,7 @@ The live workflow has been dispatched for real: a successful run and an intentio
 
 ## Changelog and releases
 
-The [v0.10.0 alpha candidate notes](docs/release-notes-v0.10.0.md) cover offline approval review.
+The [v0.10.0 alpha prerelease](https://github.com/marcelodevops/pipebridge/releases/tag/v0.10.0) adds offline approval review. See the [release notes](docs/release-notes-v0.10.0.md).
 
 The [v0.9.0 alpha prerelease](https://github.com/marcelodevops/pipebridge/releases/tag/v0.9.0) adds Declarative post opt-ins. See the [release notes](docs/release-notes-v0.9.0.md).
 

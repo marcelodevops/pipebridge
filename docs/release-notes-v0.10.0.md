@@ -1,6 +1,6 @@
-# Pipebridge v0.10.0 alpha candidate
+# Pipebridge v0.10.0 alpha
 
-This candidate adds offline review for Jenkins Declarative stage approvals.
+The [published alpha prerelease](https://github.com/marcelodevops/pipebridge/releases/tag/v0.10.0) adds offline review for Jenkins Declarative stage approvals.
 Conversion reports the location of directly inventoried approval directives
 and classifies the bounded parameterless shape while keeping the generated
 workflow disabled under `PB-INPUT`.
@@ -30,3 +30,8 @@ documents the scope and remaining runtime acceptance work.
 
 The [distribution smoke checks](https://github.com/marcelodevops/pipebridge/actions/runs/49372813011)
 exercise the example using fresh wheel and source distribution installs.
+
+The release tag resolves to `9a87a5bce93b3a56c9335457a39cb293fabb87db`.
+[Main CI](https://github.com/marcelodevops/pipebridge/actions/runs/49379328085)
+passed on that commit. Fresh local installs from both packages passed,
+and both packages downloaded from the release matched `SHA256SUMS`.
