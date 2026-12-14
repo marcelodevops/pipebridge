@@ -91,6 +91,15 @@ The branch policy response does not identify its environment, so pair
 the two snapshots from the same target. The check does not verify that
 the intended workflow runs on that ref or that the saved policy is current.
 
+### Identify the source approval
+
+Add `--jenkinsfile Jenkinsfile --input-line 12` to select a single
+`input` directive by the line reported in the approval inventory.
+The report includes the stage, directive position, and analyzed source
+SHA-256. A missing or ambiguous match or an unsupported directive exits 2.
+This identifies the source gate for review. Other Jenkinsfile constructs
+and the suitability of the target mapping still require separate review.
+
 ## Acceptance before runtime enablement
 
 | Case | Required observation |

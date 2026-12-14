@@ -135,3 +135,47 @@ def test_approval_inspector_rejects_ambiguous_json(tmp_path, capsys, snapshot_na
     assert not captured.out
     assert "valid JSON with unique object members" in captured.err
     assert ambiguous_json not in captured.err
+
+
+@pytest.mark.parametrize(("directive", "line", "expected"), [
+    ("input { message 'PRIVATE' }", 5, 0),
+    ("input { message 'PRIVATE' }", 4, 2),
+    ("input { message 'PRIVATE'; submitter 'alice' }", 5, 2),
+    ("input { message 'PRIVATE' }; input { message 'other' }", 5, 2),
+])
+def test_approval_inspection_identifies_source_directive(tmp_path, capsys, directive, line, expected):
+    import hashlib
+
+    source = f"""pipeline {{
+    agent any
+    stages {{
+        stage('Deploy') {{
+            {directive}
+            steps {{ echo 'deploy' }}
+        }}
+    }}
+}}
+"""
+    jenkinsfile = tmp_path / "Jenkinsfile"
+    jenkinsfile.write_text(source)
+    snapshot = tmp_path / "environment.json"
+    snapshot.write_text(json.dumps({
+        "url": "https://api.github.com/repos/demo/service/environments/production",
+        "name": "production",
+        "protection_rules": [{
+            "type": "required_reviewers", "prevent_self_review": True,
+            "reviewers": [{"type": "User", "reviewer": {"id": 42}}],
+        }],
+    }))
+    assert main(["inspect-approval-environment", str(snapshot),
+                 "--repository", "demo/service", "--environment", "production",
+                 "--jenkinsfile", str(jenkinsfile), "--input-line", str(line)]) == expected
+    output = capsys.readouterr().out
+    report = json.loads(output)
+    assert report["source_approval"]["source_sha256"] == hashlib.sha256(source.encode()).hexdigest()
+    assert report["source_approval"]["status"] == (
+        "parameterless_input_identified" if expected == 0 else "unconfirmed"
+    )
+    assert bool(report["blockers"]) == bool(expected)
+    assert report["workflow_enablement"] is False
+    assert "PRIVATE" not in output

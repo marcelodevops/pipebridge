@@ -98,6 +98,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_approval.add_argument("--environment", required=True, help="expected environment name")
     p_approval.add_argument("--reviewer", action="append", default=[],
                             help="expected reviewer User:ID or Team:ID (repeat for the complete set)")
+    p_approval.add_argument("--jenkinsfile", help="source Jenkinsfile for a specific approval directive")
+    p_approval.add_argument("--input-line", type=int, help="one-based line of that input directive")
     p_approval.add_argument("--branch", help="expected literal deployment branch")
     p_approval.add_argument("--branch-policies", help="saved deployment branch policies JSON response")
 
@@ -262,6 +264,11 @@ def _cmd_inspect_approval_environment(args) -> int:
     if (args.branch is None) != (args.branch_policies is None):
         raise PipebridgeError("--branch and --branch-policies must be supplied together")
 
+    if (args.jenkinsfile is None) != (args.input_line is None):
+        raise PipebridgeError("--jenkinsfile and --input-line must be supplied together")
+    if args.input_line is not None and args.input_line < 1:
+        raise PipebridgeError("--input-line must be a positive line number")
+
     def read_snapshot(path):
         _, text = _read_source(path)
         return parse_snapshot(text)
@@ -271,6 +278,26 @@ def _cmd_inspect_approval_environment(args) -> int:
         branch=args.branch, expected_reviewers=tuple(args.reviewer),
         branch_snapshot=read_snapshot(args.branch_policies) if args.branch_policies is not None else None,
     )
+    if args.jenkinsfile is not None:
+        _, source = _read_source(args.jenkinsfile)
+        analysis = analyze_source(source)
+        matches = [item for item in analysis.input_approvals if item.span.line == args.input_line]
+        source_approval = {
+            "source_sha256": analysis.source_sha256,
+            "line": args.input_line,
+            "status": "unconfirmed",
+        }
+        if len(matches) != 1:
+            report["blockers"].append("source line must identify exactly one inventoried input directive")
+        else:
+            approval = matches[0]
+            source_approval.update(stage=approval.stage_name, column=approval.span.col)
+            if approval.issue is not None:
+                report["blockers"].append("selected input directive is outside the parameterless approval subset")
+            else:
+                source_approval["status"] = "parameterless_input_identified"
+        report["source_approval"] = source_approval
+
     print(render_json_report(report), end="")
     return 2 if report["blockers"] else 0
 
