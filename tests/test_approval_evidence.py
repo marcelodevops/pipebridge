@@ -114,3 +114,24 @@ def test_inspect_approval_environment_matches_typed_reviewer_ids(
         assert "reviewer authorization" in report["not_checked"]
         assert report["workflow_enablement"] is False
         assert "42" not in output
+
+
+@pytest.mark.parametrize(("snapshot_name", "ambiguous_json"), [
+    ("environment.json", '"prevent_self_review": false, "prevent_self_review": true'),
+    ("branches.json", '"type": "tag", "type": "branch"'),
+    ("branches.json", '"id": NaN'),
+])
+def test_approval_inspector_rejects_ambiguous_json(tmp_path, capsys, snapshot_name, ambiguous_json):
+    environment = tmp_path / "environment.json"
+    branches = tmp_path / "branches.json"
+    environment.write_text('{"protection_rules": [{"prevent_self_review": true}]}')
+    branches.write_text('{"branch_policies": [{"type": "branch"}]}')
+    (tmp_path / snapshot_name).write_text('{"nested": [{' + ambiguous_json + '}]}')
+
+    assert main(["inspect-approval-environment", str(environment), "--repository", "demo/service",
+                 "--environment", "production", "--branch", "main",
+                 "--branch-policies", str(branches)]) == 1
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "valid JSON with unique object members" in captured.err
+    assert ambiguous_json not in captured.err
