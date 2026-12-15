@@ -58,8 +58,8 @@ reviewers with self-review prevention. Exit 2 means that evidence is
 missing or inconsistent. Invalid JSON, duplicate object members, or usage errors return exit 1.
 The command makes no requests and emits no reviewer names. It does not
 authenticate the snapshot, establish current reviewer authorization, or
-check administrator bypass or runtime enforcement. The reviewer-only
-invocation leaves ref policy unchecked. It never
+check runtime enforcement. The reviewer-only invocation leaves
+administrator bypass and ref policy unchecked. It never
 enables conversion or clears `PB-INPUT`.
 
 ### Compare the expected reviewer list
