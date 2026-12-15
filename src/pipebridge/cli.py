@@ -101,6 +101,8 @@ def _build_parser() -> argparse.ArgumentParser:
                             help="expected reviewer User:ID or Team:ID (repeat for the complete set)")
     p_approval.add_argument("--jenkinsfile", help="source Jenkinsfile for a specific approval directive")
     p_approval.add_argument("--input-line", type=int, help="one-based line of that input directive")
+    p_approval.add_argument("--require-no-admin-bypass", action="store_true",
+                            help="require explicit evidence that administrator bypass is disabled")
     p_approval.add_argument("--branch", help="expected literal deployment branch")
     p_approval.add_argument("--branch-policies", help="saved deployment branch policies JSON response")
 
@@ -290,6 +292,7 @@ def _cmd_inspect_approval_environment(args) -> int:
     report = inspect_environment(
         environment_snapshot, args.repository, args.environment,
         branch=args.branch, expected_reviewers=tuple(args.reviewer),
+        require_no_admin_bypass=args.require_no_admin_bypass,
         branch_snapshot=branch_snapshot,
     )
     report["snapshot_sha256"] = digests

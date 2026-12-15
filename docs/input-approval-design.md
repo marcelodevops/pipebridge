@@ -58,8 +58,8 @@ reviewers with self-review prevention. Exit 2 means that evidence is
 missing or inconsistent. Invalid JSON, duplicate object members, or usage errors return exit 1.
 The command makes no requests and emits no reviewer names. It does not
 authenticate the snapshot, establish current reviewer authorization, or
-check administrator bypass or runtime enforcement. The reviewer-only
-invocation leaves ref policy unchecked. It never
+check runtime enforcement. The reviewer-only invocation leaves
+administrator bypass and ref policy unchecked. It never
 enables conversion or clears `PB-INPUT`.
 
 ### Compare the expected reviewer list
@@ -107,6 +107,12 @@ and the suitability of the target mapping still require separate review.
 
 The [complete offline example](../examples/approval-evidence/README.md)
 exercises reviewer matching, branch matching, and source selection together.
+
+Use `--require-no-admin-bypass` to require the saved environment
+response to contain `"can_admins_bypass": false`. An enabled, absent, or
+malformed setting leaves this check unconfirmed and returns exit 2.
+This is a snapshot check. Live enforcement and configuration changes
+after capture require separate verification.
 
 ## Acceptance before runtime enablement
 
