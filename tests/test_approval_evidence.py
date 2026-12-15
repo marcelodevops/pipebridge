@@ -216,3 +216,28 @@ def test_documented_approval_example_matches_evidence_and_preserves_blocker(tmp_
     assert any(finding["code"] == "PB-INPUT" for finding in report["findings"])
     jobs = yaml.safe_load((tmp_path / "workflow.yml").read_text())["jobs"]
     assert jobs and all(job["if"] is False for job in jobs.values())
+
+
+@pytest.mark.parametrize(("setting", "expected"), [
+    ({"can_admins_bypass": False}, 0),
+    ({"can_admins_bypass": True}, 2),
+    ({}, 2),
+    ({"can_admins_bypass": 0}, 2),
+])
+def test_approval_inspector_requires_explicit_disabled_admin_bypass(tmp_path, capsys, setting, expected):
+    path = tmp_path / "snapshot.json"
+    path.write_text(json.dumps({
+        "url": "https://api.github.com/repos/demo/service/environments/production",
+        "name": "production",
+        "protection_rules": [{
+            "type": "required_reviewers",
+            "prevent_self_review": True,
+            "reviewers": [{"type": "User", "reviewer": {"id": 42}}],
+        }],
+        **setting,
+    }))
+    assert main(["inspect-approval-environment", str(path), "--repository", "demo/service",
+                 "--environment", "production", "--require-no-admin-bypass"]) == expected
+    report = json.loads(capsys.readouterr().out)
+    assert report["administrator_bypass"] == ("disabled_in_snapshot" if expected == 0 else "unconfirmed")
+    assert report["workflow_enablement"] is False

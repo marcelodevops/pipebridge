@@ -108,6 +108,12 @@ and the suitability of the target mapping still require separate review.
 The [complete offline example](../examples/approval-evidence/README.md)
 exercises reviewer matching, branch matching, and source selection together.
 
+Use `--require-no-admin-bypass` to require the saved environment
+response to contain `"can_admins_bypass": false`. An enabled, absent, or
+malformed setting leaves this check unconfirmed and returns exit 2.
+This is a snapshot check. Live enforcement and configuration changes
+after capture require separate verification.
+
 ## Acceptance before runtime enablement
 
 | Case | Required observation |

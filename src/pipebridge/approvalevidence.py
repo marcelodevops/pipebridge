@@ -32,6 +32,7 @@ def inspect_environment(
     snapshot: object, repository: str, environment: str, *,
     branch: str | None = None, branch_snapshot: object = None,
     expected_reviewers: tuple[str, ...] = (),
+    require_no_admin_bypass: bool = False,
 ) -> dict:
     """Check the named target and the required-reviewer policy in a REST snapshot."""
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repository) or not environment.strip():
@@ -90,6 +91,13 @@ def inspect_environment(
         report["reviewer_identity_match"] = (
             "exact_match_in_snapshot" if reviewer_set_matches and target_matches else "unconfirmed"
         )
+    if require_no_admin_bypass:
+        disabled = target_matches and snapshot.get("can_admins_bypass") is False
+        report["administrator_bypass"] = "disabled_in_snapshot" if disabled else "unconfirmed"
+        report["not_checked"].remove("administrator bypass")
+        if not disabled:
+            blockers.append("snapshot must explicitly disable administrator bypass for the requested environment")
+
     if branch is not None:
         issue = _branch_issue(snapshot, branch_snapshot, branch)
         if issue:
