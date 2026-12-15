@@ -74,3 +74,17 @@ and Pipebridge conversion continues to emit disabled drafts under
 ## Reference
 
 - [Reviewing GitHub deployments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments)
+
+## Observed sandbox results
+
+| Case | Observation | Evidence |
+| --- | --- | --- |
+| Unprotected control | Upload, restore, content verification, and downstream execution succeeded. | [Run](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/49391311332) |
+| Pending and approved | Prepare passed and the gated job waited. GitHub reported that the dispatcher could not approve. After approval by the separate reviewer, restore, content verification, and the downstream job passed. | [Run](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/49447381627) |
+| Rejected | GitHub recorded the rejection. The gated job had no executed steps and the downstream job was skipped. | [Run](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/49464992848) |
+| Disallowed branch | GitHub attributed the gated failure to the deployment branch restriction. The gated job executed no steps and downstream was skipped. | [Run](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/49561418327) |
+| Missing artifact | GitHub recorded approval. The restore step failed and both the gated body and downstream job were skipped. | [Run](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/49628049633) |
+
+These runs cover the native GitHub environment gate and the inert
+artifact handoff. Administrator bypass and configuration drift remain
+open verification items before runtime enablement.
