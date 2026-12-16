@@ -33,6 +33,7 @@ def inspect_environment(
     branch: str | None = None, branch_snapshot: object = None,
     expected_reviewers: tuple[str, ...] = (),
     require_no_admin_bypass: bool = False,
+    expected_environment_id: int | None = None,
 ) -> dict:
     """Check the named target and the required-reviewer policy in a REST snapshot."""
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repository) or not environment.strip():
@@ -58,6 +59,14 @@ def inspect_environment(
     )
     if not target_matches:
         blockers.append("snapshot does not identify the requested repository and environment")
+
+    if expected_environment_id is not None:
+        if type(expected_environment_id) is not int or expected_environment_id <= 0:
+            raise PipebridgeError("expected environment ID must be a positive integer")
+        saved_id = snapshot.get("id")
+        if type(saved_id) is not int or saved_id != expected_environment_id:
+            blockers.append("snapshot environment ID does not match the expected environment ID")
+            target_matches = False
 
     rules = snapshot.get("protection_rules")
     reviewers = [rule for rule in rules if isinstance(rule, dict)
@@ -87,6 +96,10 @@ def inspect_environment(
         "workflow_enablement": False,
     }
 
+    if expected_environment_id is not None:
+        report["environment_identity"] = (
+            "exact_match_in_snapshot" if target_matches else "unconfirmed"
+        )
     if expected:
         report["reviewer_identity_match"] = (
             "exact_match_in_snapshot" if reviewer_set_matches and target_matches else "unconfirmed"

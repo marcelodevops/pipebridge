@@ -97,6 +97,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_approval.add_argument("snapshot", help="JSON response from the GitHub environment endpoint")
     p_approval.add_argument("--repository", required=True, help="expected GitHub owner/repository")
     p_approval.add_argument("--environment", required=True, help="expected environment name")
+    p_approval.add_argument("--environment-id", type=int, help="expected numeric GitHub environment ID")
     p_approval.add_argument("--reviewer", action="append", default=[],
                             help="expected reviewer User:ID or Team:ID (repeat for the complete set)")
     p_approval.add_argument("--jenkinsfile", help="source Jenkinsfile for a specific approval directive")
@@ -293,6 +294,7 @@ def _cmd_inspect_approval_environment(args) -> int:
         environment_snapshot, args.repository, args.environment,
         branch=args.branch, expected_reviewers=tuple(args.reviewer),
         require_no_admin_bypass=args.require_no_admin_bypass,
+        expected_environment_id=args.environment_id,
         branch_snapshot=branch_snapshot,
     )
     report["snapshot_sha256"] = digests

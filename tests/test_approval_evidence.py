@@ -241,3 +241,31 @@ def test_approval_inspector_requires_explicit_disabled_admin_bypass(tmp_path, ca
     report = json.loads(capsys.readouterr().out)
     assert report["administrator_bypass"] == ("disabled_in_snapshot" if expected == 0 else "unconfirmed")
     assert report["workflow_enablement"] is False
+
+
+@pytest.mark.parametrize(("identity", "expected"), [
+    ({"id": 123}, 0),
+    ({"id": 456}, 2),
+    ({}, 2),
+    ({"id": "123"}, 2),
+])
+def test_approval_inspector_matches_expected_environment_id(tmp_path, capsys, identity, expected):
+    snapshot = tmp_path / "environment.json"
+    snapshot.write_text(json.dumps({
+        "url": "https://api.github.com/repos/demo/service/environments/production",
+        "name": "production",
+        "protection_rules": [{
+            "type": "required_reviewers",
+            "prevent_self_review": True,
+            "reviewers": [{"type": "User", "reviewer": {"id": 42}}],
+        }],
+        **identity,
+    }))
+    assert main(["inspect-approval-environment", str(snapshot),
+                 "--repository", "demo/service", "--environment", "production",
+                 "--environment-id", "123", "--reviewer", "User:42"]) == expected
+    report = json.loads(capsys.readouterr().out)
+    status = "exact_match_in_snapshot" if expected == 0 else "unconfirmed"
+    assert report["environment_identity"] == status
+    assert report["reviewer_identity_match"] == status
+    assert report["workflow_enablement"] is False
