@@ -112,3 +112,14 @@ first added during probe preparation. The measured run compared the timer
 rule directly. The operator removed the sandbox timer after the run.
 This probe covers a timer change. Same-name replacement during the waiting
 period and changes to other rules remain separate cases.
+
+The [unchanged-settings control](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/49836495307)
+used the same workflow revision as the timer drift run, with the temporary
+timer removed. GitHub recorded approval by the designated reviewer.
+The recheck passed, followed by artifact restore, content verification,
+and downstream execution.
+
+The two runs demonstrate both outcomes for the timer check. A production
+check still needs to cover the other reviewed protection rules and verify
+approval evidence before user commands. Run-level review history needs
+separate analysis before permitting reruns.
