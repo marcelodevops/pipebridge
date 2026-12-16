@@ -98,3 +98,17 @@ approve, and the operator observed no bypass action in the run UI. The
 review API recorded approval by the separate reviewer. Restore, content
 verification, and the downstream job then passed. This verifies the
 observed UI and job behavior. No bypass request was submitted.
+
+### Protection rule changed during review
+
+In the [timer drift run](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/49835639538),
+preflight and artifact upload passed. After the job reached the approval
+gate, the operator added a one-minute wait timer. GitHub recorded approval
+by the designated reviewer. The job's first step re-read the rules and
+failed before artifact restore. The gated body and downstream job skipped.
+
+The API returned the same environment update timestamp when the timer was
+first added during probe preparation. The measured run compared the timer
+rule directly. The operator removed the sandbox timer after the run.
+This probe covers a timer change. Same-name replacement during the waiting
+period and changes to other rules remain separate cases.
