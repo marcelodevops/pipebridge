@@ -167,3 +167,25 @@ def _reviewer_key(entry: object) -> tuple[str, int] | None:
     if type(identity) is int and identity > 0:
         return entry["type"], identity
     return None
+
+
+def approved_review_matches(
+    history: object, environment_id: int, reviewer_ids: set[int], dispatcher_id: int, run_attempt: int,
+) -> bool:
+    """Match a saved first-attempt review against the explicit user policy."""
+    if run_attempt != 1 or not isinstance(history, list):
+        return False
+    matching = []
+    for review in history:
+        if not isinstance(review, dict) or not isinstance(review.get("environments"), list):
+            return False
+        for environment in review["environments"]:
+            if not isinstance(environment, dict) or type(environment.get("id")) is not int:
+                return False
+            if environment["id"] == environment_id:
+                matching.append(review)
+    if len(matching) != 1 or matching[0].get("state") != "approved":
+        return False
+    user = matching[0].get("user")
+    identity = user.get("id") if isinstance(user, dict) else None
+    return type(identity) is int and identity in reviewer_ids and identity != dispatcher_id

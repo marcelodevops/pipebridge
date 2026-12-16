@@ -104,6 +104,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_approval.add_argument("--input-line", type=int, help="one-based line of that input directive")
     p_approval.add_argument("--require-no-admin-bypass", action="store_true",
                             help="require explicit evidence that administrator bypass is disabled")
+    p_approval.add_argument("--review-history", help="saved GitHub Actions approval history JSON")
+    p_approval.add_argument("--dispatcher-id", type=int, help="numeric GitHub user ID of the dispatcher")
+    p_approval.add_argument("--run-attempt", type=int, help="attempt number associated with the approval history")
     p_approval.add_argument("--branch", help="expected literal deployment branch")
     p_approval.add_argument("--branch-policies", help="saved deployment branch policies JSON response")
 
@@ -263,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _cmd_inspect_approval_environment(args) -> int:
-    from .approvalevidence import inspect_environment, parse_snapshot
+    from .approvalevidence import approved_review_matches, inspect_environment, parse_snapshot
 
     if (args.branch is None) != (args.branch_policies is None):
         raise PipebridgeError("--branch and --branch-policies must be supplied together")
@@ -272,6 +275,15 @@ def _cmd_inspect_approval_environment(args) -> int:
         raise PipebridgeError("--jenkinsfile and --input-line must be supplied together")
     if args.input_line is not None and args.input_line < 1:
         raise PipebridgeError("--input-line must be a positive line number")
+
+    if args.review_history is None and (args.dispatcher_id is not None or args.run_attempt is not None):
+        raise PipebridgeError("--dispatcher-id and --run-attempt require --review-history")
+    if args.review_history is not None and (
+        args.environment_id is None or args.dispatcher_id is None or args.dispatcher_id <= 0
+        or args.run_attempt is None or args.run_attempt <= 0
+        or not args.reviewer or any(not item.startswith("User:") for item in args.reviewer)
+    ):
+        raise PipebridgeError("review history requires an environment ID, dispatcher ID, run attempt, and explicit user reviewers")
 
     def read_snapshot(path_text):
         path = Path(path_text)
@@ -297,6 +309,16 @@ def _cmd_inspect_approval_environment(args) -> int:
         expected_environment_id=args.environment_id,
         branch_snapshot=branch_snapshot,
     )
+    if args.review_history is not None:
+        history, digests["review_history"] = read_snapshot(args.review_history)
+        users = {int(item.split(":")[1]) for item in args.reviewer}
+        matched = not report["blockers"] and approved_review_matches(
+            history, args.environment_id, users, args.dispatcher_id, args.run_attempt,
+        )
+        report["approval_record"] = "matched_in_snapshot" if matched else "unconfirmed"
+        report["not_checked"].append("review history run and attempt provenance")
+        if not matched:
+            report["blockers"].append("expected first-attempt approval by a non-dispatcher reviewer is unconfirmed")
     report["snapshot_sha256"] = digests
     if args.jenkinsfile is not None:
         _, source = _read_source(args.jenkinsfile)
