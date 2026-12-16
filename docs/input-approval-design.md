@@ -139,6 +139,11 @@ considering a runtime opt-in.
 
 ## Protection drift experiment
 
+Use `--environment-id ID` to compare a snapshot with the numeric ID of
+the environment you reviewed. A same-name replacement, missing ID, or
+malformed ID leaves the identity unconfirmed and returns exit 2.
+
+
 GitHub can create an environment when a workflow references a missing
 name. That makes a same-name replacement an important test case. The
 [environment documentation](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
