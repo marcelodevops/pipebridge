@@ -88,3 +88,13 @@ and Pipebridge conversion continues to emit disabled drafts under
 These runs cover the native GitHub environment gate and the inert
 artifact handoff. Administrator bypass and configuration drift remain
 open verification items before runtime enablement.
+
+### Bypass disabled
+
+For [this sandbox run](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/49674033030),
+the environment API reported administrator bypass disabled. Prepare passed
+and the gated job waited. GitHub reported that the dispatcher could not
+approve, and the operator observed no bypass action in the run UI. The
+review API recorded approval by the separate reviewer. Restore, content
+verification, and the downstream job then passed. This verifies the
+observed UI and job behavior. No bypass request was submitted.

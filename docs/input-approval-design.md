@@ -136,3 +136,32 @@ considering a runtime opt-in.
 
 - [Jenkins Declarative Pipeline syntax](https://www.jenkins.io/doc/book/pipeline/syntax/#input)
 - [GitHub Actions environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+
+## Protection drift experiment
+
+GitHub can create an environment when a workflow references a missing
+name. That makes a same-name replacement an important test case. The
+[environment documentation](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+describes this behavior.
+
+Prototype a read-only preflight before the gated job. Compare the live
+environment ID, reviewers, self-review policy, administrator bypass
+setting, and branch policy against the reviewed configuration. Stop if
+a check fails or the API is unavailable. Repeat the checks in the gated
+job before checkout, artifact restore, or user commands. Require an
+approval in GitHub's review history for that run and environment ID
+from the expected reviewer. Keep the first prototype free of deployment
+credentials.
+
+The [review history API](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run)
+is scoped to the run. The observed sandbox response included the
+environment ID, reviewer, and decision, with no attempt identifier.
+Limit the prototype to first attempts until approval can be bound to
+a rerun. A preflight alone leaves a window for changes before job start.
+The second check reduces that window and provides evidence before the
+body runs. Test the remaining race before claiming runtime protection.
+
+In the sandbox, exercise a changed rule and a replacement environment
+using a separate disposable environment. Capture the preflight result,
+whether the gated job started, and whether any restore or body step ran.
+Include an unchanged control that reaches approval and runs the body.
