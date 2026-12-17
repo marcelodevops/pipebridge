@@ -139,8 +139,16 @@ The review history returned that approval. The
 passed the protection recheck and approval verification in order, then
 restored the artifact and verified its contents. The downstream job passed.
 
-This run covers the successful first-attempt path in the sandbox.
-Hosted negative coverage still needs to show that missing or mismatched
-review evidence prevents restore and downstream execution. Reruns and
-the full production protection recheck remain open. Pipebridge continues
-to emit disabled drafts under `PB-INPUT`.
+### Mismatched reviewer rejected before restore
+
+In the [reviewer mismatch probe](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/49961425929),
+GitHub recorded approval by `pcode66` for environment ID `30791246041`.
+The sandbox workflow deliberately expected reviewer ID `0`. Prepare and
+the post-approval protection recheck passed. **Verify approval for this
+run** failed, and GitHub reported artifact restore, the gated body, and
+the downstream job as skipped.
+
+The two probes cover acceptance of a matching first-attempt record and
+rejection of a mismatched reviewer. Missing evidence, reruns, and the
+full production protection recheck remain open. Pipebridge continues to
+emit disabled drafts under `PB-INPUT`.
