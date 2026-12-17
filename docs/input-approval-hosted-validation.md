@@ -123,3 +123,24 @@ The two runs demonstrate both outcomes for the timer check. A production
 check still needs to cover the other reviewed protection rules and verify
 approval evidence before user commands. Run-level review history needs
 separate analysis before permitting reruns.
+
+### Live approval record before artifact restore
+
+The [live approval record probe](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/49949612168)
+ran on sandbox commit `fa1af79df2f69a1ca808d831b34d4815a6ebc3e9`.
+Prepare passed and the gated job waited for review. On attempt 1, the
+gated job used its Actions read token to query the review history for
+its own repository and run. It required a single decision for environment
+ID `30791246041`, with state `approved` and the designated reviewer
+`pcode66` distinct from the dispatcher.
+
+The review history returned that approval. The
+[gated job](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/49949612168/job/153958106000)
+passed the protection recheck and approval verification in order, then
+restored the artifact and verified its contents. The downstream job passed.
+
+This run covers the successful first-attempt path in the sandbox.
+Hosted negative coverage still needs to show that missing or mismatched
+review evidence prevents restore and downstream execution. Reruns and
+the full production protection recheck remain open. Pipebridge continues
+to emit disabled drafts under `PB-INPUT`.
