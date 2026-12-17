@@ -170,3 +170,12 @@ In the sandbox, exercise a changed rule and a replacement environment
 using a separate disposable environment. Capture the preflight result,
 whether the gated job started, and whether any restore or body step ran.
 Include an unchanged control that reaches approval and runs the body.
+
+The offline inspector accepts a saved review history through
+`--review-history` with `--environment-id`, `--dispatcher-id`,
+`--run-attempt`, and explicit `--reviewer User:ID` entries. It expects
+one approval for that environment from a listed user other than the
+dispatcher. Only attempt 1 is supported. The review history response
+does not carry its run or attempt, so the caller must retrieve it for
+the exact run being reviewed. This offline comparison leaves workflow
+enablement disabled.

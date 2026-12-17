@@ -269,3 +269,18 @@ def test_approval_inspector_matches_expected_environment_id(tmp_path, capsys, id
     assert report["environment_identity"] == status
     assert report["reviewer_identity_match"] == status
     assert report["workflow_enablement"] is False
+
+
+@pytest.mark.parametrize(("state", "user", "environment", "attempt", "expected"), [
+    ("approved", 42, 123, 1, True),
+    ("approved", 7, 123, 1, False),
+    ("approved", 42, 456, 1, False),
+    ("approved", 42, 123, 2, False),
+    ("rejected", 42, 123, 1, False),
+])
+def test_saved_approval_record_binding(state, user, environment, attempt, expected):
+    from pipebridge.approvalevidence import approved_review_matches
+
+    history = [{"state": state, "user": {"id": user}, "environments": [{"id": environment}]}]
+    assert approved_review_matches(history, 123, {7, 42}, 7, attempt) is expected
+    assert not approved_review_matches(history * 2, 123, {7, 42}, 7, attempt)
