@@ -148,7 +148,16 @@ the post-approval protection recheck passed. **Verify approval for this
 run** failed, and GitHub reported artifact restore, the gated body, and
 the downstream job as skipped.
 
-The two probes cover acceptance of a matching first-attempt record and
-rejection of a mismatched reviewer. Missing evidence, reruns, and the
-full production protection recheck remain open. Pipebridge continues to
-emit disabled drafts under `PB-INPUT`.
+### Missing approval record rejected before restore
+
+The [missing-evidence probe](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/50138542884)
+ran the verifier in a disposable job with no attached GitHub environment
+so GitHub would return genuine empty review history for that run. Prepare
+and the sandbox environment settings check passed. The verification step
+confirmed the empty API response and exited with status 1. Artifact restore,
+the gated body, and the downstream job were skipped.
+
+Hosted first-attempt coverage now includes a matching approval, a
+mismatched reviewer, and an empty review history. Rerun behavior and
+the full production protection recheck remain open. Pipebridge continues
+to emit disabled drafts under `PB-INPUT`.
