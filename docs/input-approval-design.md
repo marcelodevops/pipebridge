@@ -179,3 +179,37 @@ dispatcher. Only attempt 1 is supported. The review history response
 does not carry its run or attempt, so the caller must retrieve it for
 the exact run being reviewed. This offline comparison leaves workflow
 enablement disabled.
+
+## Generated workflow integration
+
+The [hosted validation runbook](input-approval-hosted-validation.md)
+records the sandbox evidence for the native gate, first-attempt review
+matching, policy drift, and environment identity. Use that evidence to
+build a generated sandbox preview before reviewing a runtime opt-in.
+
+1. Bind one supported source input directive and its source digest to an
+   explicitly reviewed target repository, numeric environment ID, reviewer
+   IDs, and exact protection policy. Keep the preview disabled if the
+   mapping is missing, ambiguous, or unsupported.
+2. In the sandbox preview, run a read-only preflight before the protected
+   job. Match the environment identity and complete reviewed rule set,
+   including the exact branch or tag policy. Treat API errors, malformed
+   responses, incomplete listings, and unknown rules as verification
+   failures. Use GitHub's native environment for the human gate.
+3. Repeat the policy check in the protected job before checkout, artifact
+   restore, or user commands. Verify review history for the current run
+   on attempt one. Require a single matching approval by an allowed
+   reviewer distinct from the dispatcher. Require successful verification
+   and artifact restore before executing the body or downstream consumers.
+
+Use inert inputs and the sandbox's Actions read token for the preview.
+Keep credentials out of the fixture and scope artifacts to the run attempt.
+A policy check observes a snapshot. It cannot guarantee the policy stays
+fixed between verification and the body.
+
+Before opt-in review, test the actual generated workflow in the sandbox.
+Assert the gate, verification, restore, and downstream ordering in
+emitter tests. Hosted checks should cover an unchanged control, policy
+drift, missing or mismatched review evidence, and reruns. Verify the job
+and step outcomes individually. Keep the normal migration output disabled
+under `PB-INPUT` while the generated preview is being validated.
