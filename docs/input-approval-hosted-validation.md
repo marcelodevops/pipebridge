@@ -190,5 +190,18 @@ sandbox environment. GitHub released the job after approval, and the
 expanded policy recheck failed. Approval-record verification, artifact
 restore, the gated body, and the downstream job were all skipped.
 
-The temporary rule was removed after the run. Testing a same-name
-environment replacement against the expanded check remains open.
+The temporary rule was removed after the run.
+
+### Same-name environment replacement rejected
+
+The [identity control](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/50197490715)
+passed with the dedicated empty sandbox environment
+`approval-identity-probe-150` pinned to ID `31228920686`. The operator
+deleted and recreated that environment under the same name. GitHub
+assigned ID `31229107894`.
+
+The [replacement probe](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/50197772203)
+logged both IDs and failed the identity check. The inert body and
+downstream job were skipped. This isolates ID matching against a live
+replacement. The replacement happened between runs, outside a pending
+approval window. Pipebridge drafts remain disabled under `PB-INPUT`.
