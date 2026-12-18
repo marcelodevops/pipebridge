@@ -181,5 +181,14 @@ branch policy for `main`. Both checks passed. The gated job then verified
 the run's approval record before restoring the inert artifact. Content
 verification passed and the downstream job ran successfully.
 
-This is evidence for the unchanged sandbox policy. A changed rule and a
-same-name replacement still need testing against the expanded check.
+### Added deployment rule rejected after approval
+
+The [deployment policy drift probe](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/50192449120)
+passed preflight with the sole `main` branch rule. While the gate waited,
+a temporary rule for a nonexistent tag was added to the disposable
+sandbox environment. GitHub released the job after approval, and the
+expanded policy recheck failed. Approval-record verification, artifact
+restore, the gated body, and the downstream job were all skipped.
+
+The temporary rule was removed after the run. Testing a same-name
+environment replacement against the expanded check remains open.
