@@ -205,3 +205,17 @@ logged both IDs and failed the identity check. The inert body and
 downstream job were skipped. This isolates ID matching against a live
 replacement. The replacement happened between runs, outside a pending
 approval window. Pipebridge drafts remain disabled under `PB-INPUT`.
+
+### Environment replaced while approval was pending
+
+In the [pending replacement probe](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/50198972367),
+preflight passed against environment ID `31229107894`, and GitHub held
+the gated job for approval. The dedicated environment was deleted
+while the job waited and recreated with the same name and reviewed
+policy. GitHub assigned ID `31229851992`.
+
+GitHub marked the gated job failed at the deployment gate and reported
+a rejection or unsatisfied protection rules. The gated job recorded
+no executed steps and downstream was skipped. This observation covers
+GitHub's native gate during replacement. The preceding between-run
+probe exercises the explicit identity check.
