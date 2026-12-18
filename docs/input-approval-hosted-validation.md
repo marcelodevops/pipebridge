@@ -219,3 +219,14 @@ a rejection or unsatisfied protection rules. The gated job recorded
 no executed steps and downstream was skipped. This observation covers
 GitHub's native gate during replacement. The preceding between-run
 probe exercises the explicit identity check.
+
+### Generated sandbox preview control
+
+The standalone preview generator added in [PR #154](https://github.com/marcelodevops/pipebridge/pull/154)
+produced the workflow used in [sandbox run 50395067825](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/50395067825).
+Preflight passed and the gated job waited for approval. After approval,
+the policy recheck and review-history verification passed before artifact
+restore. The content check, gated body, and downstream job succeeded.
+
+This covers the generated fixture's positive path. Its negative controls
+are still pending. Normal migration drafts remain disabled under `PB-INPUT`.
