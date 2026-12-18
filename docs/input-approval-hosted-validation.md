@@ -169,3 +169,17 @@ Hosted coverage includes a matching first-attempt approval, a mismatched
 reviewer, empty review history, and rejection of an approved rerun.
 The full production protection recheck remains open. Pipebridge
 continues to emit disabled drafts under `PB-INPUT`.
+
+### Full protection recheck with unchanged settings
+
+The [unchanged-settings control](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/50191026404)
+ran sandbox commit `26915666fe729b1894fcd4a76d0f85e306606dd8`.
+Before and after approval, the probe checked the environment ID, exact
+reviewer identities, self-review prevention, disabled administrator
+bypass, the expected protection rule types, and the sole deployment
+branch policy for `main`. Both checks passed. The gated job then verified
+the run's approval record before restoring the inert artifact. Content
+verification passed and the downstream job ran successfully.
+
+This is evidence for the unchanged sandbox policy. A changed rule and a
+same-name replacement still need testing against the expanded check.
