@@ -157,7 +157,15 @@ and the sandbox environment settings check passed. The verification step
 confirmed the empty API response and exited with status 1. Artifact restore,
 the gated body, and the downstream job were skipped.
 
-Hosted first-attempt coverage now includes a matching approval, a
-mismatched reviewer, and an empty review history. Rerun behavior and
-the full production protection recheck remain open. Pipebridge continues
-to emit disabled drafts under `PB-INPUT`.
+### Rerun rejected before restore
+
+The [second attempt of the matching-approval probe](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/49949612168/attempts/2)
+passed preparation and waited for a fresh GitHub environment approval.
+After review, the protection recheck passed and the verification step
+failed at the first-attempt guard, before querying review history.
+GitHub skipped artifact restore, the gated body, and the downstream job.
+
+Hosted coverage includes a matching first-attempt approval, a mismatched
+reviewer, empty review history, and rejection of an approved rerun.
+The full production protection recheck remains open. Pipebridge
+continues to emit disabled drafts under `PB-INPUT`.
