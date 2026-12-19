@@ -110,7 +110,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_approval.add_argument("--run-attempt", type=int, help="attempt number associated with the approval history")
     p_approval.add_argument("--branch", help="expected literal deployment branch")
     p_approval.add_argument("--source-sha256", help="reviewed Jenkinsfile SHA-256 for the disabled preview")
-    p_approval.add_argument("--emit-disabled-preview", action="store_true",
+    preview = p_approval.add_mutually_exclusive_group()
+    preview.add_argument("--emit-sandbox-preview", action="store_true",
+                         help="emit an inert runnable preview for the dedicated approval sandbox")
+    preview.add_argument("--emit-disabled-preview", action="store_true",
                             help="emit a disabled migration preview for the reviewed mapping")
     p_approval.add_argument("--branch-policies", help="saved deployment branch policies JSON response")
 
@@ -289,9 +292,10 @@ def _cmd_inspect_approval_environment(args) -> int:
     ):
         raise PipebridgeError("review history requires an environment ID, dispatcher ID, run attempt, and explicit user reviewers")
 
-    if args.source_sha256 is not None and not args.emit_disabled_preview:
-        raise PipebridgeError("--source-sha256 requires --emit-disabled-preview")
-    if args.emit_disabled_preview and (
+    emit_preview = args.emit_disabled_preview or args.emit_sandbox_preview
+    if args.source_sha256 is not None and not emit_preview:
+        raise PipebridgeError("--source-sha256 requires a preview option")
+    if emit_preview and (
         args.source_sha256 is None
         or args.jenkinsfile is None or args.environment_id is None or args.branch is None
         or not args.require_no_admin_bypass or not args.reviewer
@@ -358,7 +362,7 @@ def _cmd_inspect_approval_environment(args) -> int:
                 source_approval["status"] = "parameterless_input_identified"
         report["source_approval"] = source_approval
 
-    if args.emit_disabled_preview and not report["blockers"]:
+    if emit_preview and not report["blockers"]:
         if args.source_sha256 != analysis.source_sha256:
             raise PipebridgeError("reviewed source digest does not match the Jenkinsfile")
         rules = environment_snapshot["protection_rules"]
@@ -378,8 +382,14 @@ def _cmd_inspect_approval_environment(args) -> int:
             "branch": args.branch,
             "snapshot_sha256": digests,
         }
+        if args.emit_sandbox_preview:
+            from .approvalpreview import render_sandbox_preview
+
+            workflow = render_sandbox_preview(mapping)
+        else:
+            workflow = generate_workflow(analysis, source_name=Path(args.jenkinsfile).name)
         print("# Reviewed approval mapping: " + json.dumps(mapping, sort_keys=True))
-        print(generate_workflow(analysis, source_name=Path(args.jenkinsfile).name), end="")
+        print(workflow, end="")
         return 0
 
     print(render_json_report(report), end="")

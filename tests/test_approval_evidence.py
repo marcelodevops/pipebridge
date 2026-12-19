@@ -319,3 +319,31 @@ def test_disabled_approval_preview_binds_source_and_never_enables_jobs(tmp_path,
     jobs = yaml.safe_load(output)["jobs"]
     assert jobs and all(job["if"] is False for job in jobs.values())
     assert all("environment" not in job for job in jobs.values())
+
+
+def test_runnable_approval_preview_is_scoped_to_sandbox():
+    import yaml
+
+    from pipebridge.approvalpreview import render_sandbox_preview
+    from pipebridge.errors import PipebridgeError
+
+    mapping = {
+        "repository": "marcelodevops/pipebridge-approval-sandbox",
+        "environment": "approval-probe",
+        "environment_id": 30791246041,
+        "reviewers": ["User:33641613", "User:36630326"],
+        "branch": "main",
+    }
+    with pytest.raises(PipebridgeError, match="dedicated sandbox"):
+        render_sandbox_preview({**mapping, "repository": "example/production"})
+    jobs = yaml.safe_load(render_sandbox_preview(mapping))["jobs"]
+    assert mapping["repository"] in jobs["prepare"]["if"]
+    assert jobs["gated"]["environment"] == mapping["environment"]
+    assert jobs["gated"]["needs"] == "prepare"
+    assert jobs["downstream"]["needs"] == "gated"
+    assert [step["name"] for step in jobs["gated"]["steps"]] == [
+        "Recheck environment settings after approval",
+        "Verify approval for this run",
+        "Restore inert file",
+        "Verify contents and run gated body",
+    ]
