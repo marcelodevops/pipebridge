@@ -284,3 +284,38 @@ def test_saved_approval_record_binding(state, user, environment, attempt, expect
     history = [{"state": state, "user": {"id": user}, "environments": [{"id": environment}]}]
     assert approved_review_matches(history, 123, {7, 42}, 7, attempt) is expected
     assert not approved_review_matches(history * 2, 123, {7, 42}, 7, attempt)
+
+
+def test_disabled_approval_preview_binds_source_and_never_enables_jobs(tmp_path, capsys):
+    from pathlib import Path
+
+    import yaml
+
+    example = Path(__file__).resolve().parents[1] / "examples" / "approval-evidence"
+    source = example / "Jenkinsfile"
+    snapshot = json.loads((example / "environment.json").read_text())
+    snapshot.update(id=100, can_admins_bypass=False)
+    snapshot["protection_rules"][0]["reviewers"].pop()
+    environment = tmp_path / "environment.json"
+    environment.write_text(json.dumps(snapshot))
+    args = [
+        "inspect-approval-environment", str(environment),
+        "--repository", "example-org/example-app", "--environment", "production",
+        "--environment-id", "100", "--reviewer", "User:101", "--branch", "main",
+        "--branch-policies", str(example / "branches.json"), "--require-no-admin-bypass",
+        "--jenkinsfile", str(source), "--input-line", "5", "--emit-disabled-preview",
+        "--source-sha256",
+    ]
+    assert main([*args, "0" * 64]) == 1
+    assert not capsys.readouterr().out
+
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    assert main([*args, digest]) == 0
+    output = capsys.readouterr().out
+    mapping = json.loads(output.splitlines()[0].removeprefix("# Reviewed approval mapping: "))
+    assert mapping["source"]["source_sha256"] == digest
+    assert mapping["environment_id"] == 100
+    assert "PB-INPUT" in output
+    jobs = yaml.safe_load(output)["jobs"]
+    assert jobs and all(job["if"] is False for job in jobs.values())
+    assert all("environment" not in job for job in jobs.values())

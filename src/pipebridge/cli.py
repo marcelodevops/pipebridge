@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import sys
@@ -108,6 +109,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_approval.add_argument("--dispatcher-id", type=int, help="numeric GitHub user ID of the dispatcher")
     p_approval.add_argument("--run-attempt", type=int, help="attempt number associated with the approval history")
     p_approval.add_argument("--branch", help="expected literal deployment branch")
+    p_approval.add_argument("--source-sha256", help="reviewed Jenkinsfile SHA-256 for the disabled preview")
+    p_approval.add_argument("--emit-disabled-preview", action="store_true",
+                            help="emit a disabled migration preview for the reviewed mapping")
     p_approval.add_argument("--branch-policies", help="saved deployment branch policies JSON response")
 
     p_discover = sub.add_parser(
@@ -285,6 +289,20 @@ def _cmd_inspect_approval_environment(args) -> int:
     ):
         raise PipebridgeError("review history requires an environment ID, dispatcher ID, run attempt, and explicit user reviewers")
 
+    if args.source_sha256 is not None and not args.emit_disabled_preview:
+        raise PipebridgeError("--source-sha256 requires --emit-disabled-preview")
+    if args.emit_disabled_preview and (
+        args.source_sha256 is None
+        or args.jenkinsfile is None or args.environment_id is None or args.branch is None
+        or not args.require_no_admin_bypass or not args.reviewer
+        or any(not reviewer.startswith("User:") for reviewer in args.reviewer)
+        or args.review_history is not None
+    ):
+        raise PipebridgeError(
+            "disabled preview requires source input and digest, environment ID, branch policy, "
+            "explicit user reviewers, and disabled admin bypass"
+        )
+
     def read_snapshot(path_text):
         path = Path(path_text)
         if not path.is_file():
@@ -339,6 +357,30 @@ def _cmd_inspect_approval_environment(args) -> int:
             else:
                 source_approval["status"] = "parameterless_input_identified"
         report["source_approval"] = source_approval
+
+    if args.emit_disabled_preview and not report["blockers"]:
+        if args.source_sha256 != analysis.source_sha256:
+            raise PipebridgeError("reviewed source digest does not match the Jenkinsfile")
+        rules = environment_snapshot["protection_rules"]
+        if len(rules) != 2 or {rule.get("type") for rule in rules if isinstance(rule, dict)
+                               and isinstance(rule.get("type"), str)} != {"branch_policy", "required_reviewers"}:
+            raise PipebridgeError("disabled preview requires only reviewer and branch protection rules")
+        if len(analysis.input_approvals) != 1 or not any(
+            finding.code == "PB-INPUT" and finding.is_blocker for finding in analysis.findings
+        ):
+            raise PipebridgeError("disabled preview requires one inventoried input and a PB-INPUT blocker")
+        mapping = {
+            "source": source_approval,
+            "repository": args.repository,
+            "environment": args.environment,
+            "environment_id": args.environment_id,
+            "reviewers": sorted(args.reviewer),
+            "branch": args.branch,
+            "snapshot_sha256": digests,
+        }
+        print("# Reviewed approval mapping: " + json.dumps(mapping, sort_keys=True))
+        print(generate_workflow(analysis, source_name=Path(args.jenkinsfile).name), end="")
+        return 0
 
     print(render_json_report(report), end="")
     return 2 if report["blockers"] else 0

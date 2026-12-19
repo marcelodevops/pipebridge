@@ -238,3 +238,11 @@ workflows with a single supported approval. A separate enablement review
 must consider which credentials GitHub makes available as the gated job
 starts and the residual window between a successful policy check and
 execution. Passing the sandbox cases supports that review.
+
+Use `inspect-approval-environment --emit-disabled-preview --source-sha256 DIGEST`
+with the reviewed Jenkinsfile and input line, environment ID, explicit
+user reviewers, branch policy snapshot, and `--require-no-admin-bypass`.
+On a match, the command emits the normal disabled migration workflow
+with the reviewed mapping and snapshot digests in a YAML comment.
+Here exit 0 means the offline mapping matched and the preview was emitted.
+It carries no GitHub environment binding and every job stays disabled.
