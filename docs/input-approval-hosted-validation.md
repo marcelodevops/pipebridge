@@ -234,9 +234,7 @@ policy recheck passed and approval verification failed at the
 first-attempt guard. GitHub skipped artifact restore, the gated body,
 and downstream execution.
 
-Missing or mismatched review evidence still needs hosted coverage
-for the generated preview. Normal migration drafts remain disabled under
-`PB-INPUT`.
+Normal migration drafts remain disabled under `PB-INPUT`.
 
 ### Generated preview rejected at the native gate
 
@@ -263,3 +261,11 @@ used the generated verifier in a disposable job without an attached
 environment. Preparation and the environment policy check passed.
 GitHub's review-history API returned zero records. Approval verification
 failed, and artifact restore, the body, and the downstream job were skipped.
+
+### Generated verifier rejected a mismatched reviewer
+
+In the [mismatched-reviewer probe](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/50438808005),
+GitHub recorded approval by the designated environment reviewer. The
+sandbox variant deliberately expected reviewer ID `0`. The policy
+recheck passed, the approval verifier failed, and artifact restore,
+the gated body, and downstream execution were skipped.
