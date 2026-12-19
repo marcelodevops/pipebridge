@@ -213,3 +213,28 @@ emitter tests. Hosted checks should cover an unchanged control, policy
 drift, missing or mismatched review evidence, and reruns. Verify the job
 and step outcomes individually. Keep the normal migration output disabled
 under `PB-INPUT` while the generated preview is being validated.
+
+## Runtime opt-in review
+
+The standalone sandbox preview has hosted evidence for the approved
+first attempt, native rejection, rerun rejection, a changed deployment
+rule, and empty or mismatched review history. The preview uses hard-coded
+sandbox settings and an inert artifact. The migration emitter still
+needs source-to-target binding and tests against its actual output.
+
+Keep runtime approval disabled under `PB-INPUT`. The first implementation
+slice adds a validated mapping consumed by a disabled preview. Bind the
+mapping to the Jenkinsfile digest and the selected input directive. Require
+an exact target repository, environment name and numeric ID, user reviewer
+IDs, and deployment ref policy. Reject ambiguous source selection and
+unsupported policies. Test stale digests, invalid mappings, and the
+default conversion path before adding runnable preview output.
+
+Validate the next runnable preview using the actual migration emitter
+in the disposable repository. Confirm that a failed policy or review
+check skips artifact restore, source commands, and all dependent jobs.
+Keep the first candidate limited to first attempts and credential-free
+workflows with a single supported approval. A separate enablement review
+must consider which credentials GitHub makes available as the gated job
+starts and the residual window between a successful policy check and
+execution. Passing the sandbox cases supports that review.
