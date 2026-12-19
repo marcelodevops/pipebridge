@@ -237,3 +237,11 @@ and downstream execution.
 Generated policy drift and missing or mismatched review evidence still
 need hosted coverage. Normal migration drafts remain disabled under
 `PB-INPUT`.
+
+### Generated preview rejected at the native gate
+
+In [sandbox run 50435019477](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/50435019477),
+preparation passed and GitHub recorded a rejection by the designated
+reviewer. The gated job failed with no executed steps. The downstream
+job was skipped. This verifies the native rejection path for the
+generated preview.
