@@ -255,3 +255,11 @@ the generated workflow failed the policy recheck. Review-history
 verification, artifact restore, the gated body, and downstream were
 skipped. The temporary rule was removed and the main-only policy was
 verified after the run.
+
+### Generated verifier rejected empty review history
+
+The [empty-history probe](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/50438736336)
+used the generated verifier in a disposable job without an attached
+environment. Preparation and the environment policy check passed.
+GitHub's review-history API returned zero records. Approval verification
+failed, and artifact restore, the body, and the downstream job were skipped.
