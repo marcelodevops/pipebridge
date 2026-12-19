@@ -234,8 +234,8 @@ policy recheck passed and approval verification failed at the
 first-attempt guard. GitHub skipped artifact restore, the gated body,
 and downstream execution.
 
-Generated policy drift and missing or mismatched review evidence still
-need hosted coverage. Normal migration drafts remain disabled under
+Missing or mismatched review evidence still needs hosted coverage
+for the generated preview. Normal migration drafts remain disabled under
 `PB-INPUT`.
 
 ### Generated preview rejected at the native gate
@@ -245,3 +245,13 @@ preparation passed and GitHub recorded a rejection by the designated
 reviewer. The gated job failed with no executed steps. The downstream
 job was skipped. This verifies the native rejection path for the
 generated preview.
+
+### Generated preview rejected a deployment policy change
+
+In [sandbox run 50436089591](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/50436089591),
+preflight passed with the sole `main` branch rule. A temporary tag rule
+was added while approval was pending. After GitHub released the job,
+the generated workflow failed the policy recheck. Review-history
+verification, artifact restore, the gated body, and downstream were
+skipped. The temporary rule was removed and the main-only policy was
+verified after the run.
