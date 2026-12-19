@@ -269,3 +269,17 @@ GitHub recorded approval by the designated environment reviewer. The
 sandbox variant deliberately expected reviewer ID `0`. The policy
 recheck passed, the approval verifier failed, and artifact restore,
 the gated body, and downstream execution were skipped.
+
+### Source-bound preview completed end to end
+
+[Sandbox run 50539398425](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/50539398425)
+used the output of Pipebridge's reviewed-mapping preview command from
+[PR #163](https://github.com/marcelodevops/pipebridge/pull/163).
+Preflight passed and GitHub recorded approval from the designated
+reviewer for the expected environment. The gated job passed the policy
+recheck and approval verification before restoring the inert artifact.
+Artifact content verification and the downstream job both passed.
+
+This completes the hosted validation milestone for the source-bound
+sandbox preview. Normal migrations retain the `PB-INPUT` blocker.
+Production approval execution remains a separate enablement decision.
