@@ -228,5 +228,12 @@ Preflight passed and the gated job waited for approval. After approval,
 the policy recheck and review-history verification passed before artifact
 restore. The content check, gated body, and downstream job succeeded.
 
-This covers the generated fixture's positive path. Its negative controls
-are still pending. Normal migration drafts remain disabled under `PB-INPUT`.
+The [generated preview rerun](https://github.com/marcelodevops/pipebridge-approval-sandbox/actions/runs/50395067825/attempts/2)
+passed preparation and waited for fresh approval. After approval, the
+policy recheck passed and approval verification failed at the
+first-attempt guard. GitHub skipped artifact restore, the gated body,
+and downstream execution.
+
+Generated policy drift and missing or mismatched review evidence still
+need hosted coverage. Normal migration drafts remain disabled under
+`PB-INPUT`.
