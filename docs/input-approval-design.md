@@ -246,3 +246,19 @@ On a match, the command emits the normal disabled migration workflow
 with the reviewed mapping and snapshot digests in a YAML comment.
 Here exit 0 means the offline mapping matched and the preview was emitted.
 It carries no GitHub environment binding and every job stays disabled.
+
+### Single-stage runtime opt-in
+
+Use `--emit-approval-workflow` in place of `--emit-disabled-preview`
+with the same reviewed digest, input line, and saved policy evidence.
+This emits a manual workflow for the reviewed repository and `main`.
+The accepted subset is one `agent any` pipeline with one stage,
+one parameterless input directive, and literal echo steps. Use a
+dedicated environment with no deployment credentials. The generated
+workflow uses an Actions read token for policy and review queries.
+
+Preflight must pass before the native environment gate. After approval
+the job checks the policy again and verifies the first-attempt review
+record before running the migrated steps. This subset has no artifact
+handoff or dependent stages. The policy recheck observes a point in time.
+Ordinary conversion keeps `PB-INPUT` and emits disabled drafts.

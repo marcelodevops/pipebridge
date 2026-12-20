@@ -206,11 +206,13 @@ class _Parser:
         allow_parameters: bool = False,
         allow_stage_post: bool = False,
         allow_pipeline_post: bool = False,
+        reviewed_input: Span | None = None,
     ) -> None:
         self.allow_username_password = allow_username_password
         self.allow_parameters = allow_parameters
         self.allow_stage_post = allow_stage_post
         self.allow_pipeline_post = allow_pipeline_post
+        self.reviewed_input = reviewed_input
         self.library_map = library_map
         self.source_path = str(source_path) if source_path is not None else None
         self._tokens = tokenize(source)
@@ -2483,6 +2485,10 @@ class _Parser:
             elif name == "when":
                 saw_when_tok = self._handle_stage_when_section(stage, f"Stage '{stage.name}'", tok, saw_when_tok)
             elif name == "input":
+                self._advance()
+                self._inventory_input(tok, stage)
+                if self.reviewed_input == Span(tok.line, tok.col) and self.input_approvals[-1].issue is None:
+                    continue
                 self._add(
                     PB_INPUT,
                     "input approval gate",
@@ -2494,8 +2500,6 @@ class _Parser:
                     "deploy steps to a deployment job.",
                 )
                 self._mark_stage_blocked(stage)
-                self._advance()
-                self._inventory_input(tok, stage)
             elif name == "parallel":
                 if saw_parallel_tok is not None:
                     self._add(
@@ -6917,7 +6921,9 @@ def parse(
     allow_parameters: bool = False,
     allow_stage_post: bool = False,
     allow_pipeline_post: bool = False,
+    reviewed_input: Span | None = None,
 ) -> ParseResult:
     return _Parser(source, library_map=library_map, source_path=source_path,
                    allow_username_password=allow_username_password, allow_parameters=allow_parameters,
-                   allow_stage_post=allow_stage_post, allow_pipeline_post=allow_pipeline_post).parse()
+                   allow_stage_post=allow_stage_post, allow_pipeline_post=allow_pipeline_post,
+                   reviewed_input=reviewed_input).parse()
