@@ -111,6 +111,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_approval.add_argument("--branch", help="expected literal deployment branch")
     p_approval.add_argument("--source-sha256", help="reviewed Jenkinsfile SHA-256 for the disabled preview")
     preview = p_approval.add_mutually_exclusive_group()
+    preview.add_argument("--emit-approval-workflow", action="store_true",
+                         help="opt in to a reviewed single-stage approval workflow")
     preview.add_argument("--emit-sandbox-preview", action="store_true",
                          help="emit an inert runnable preview for the dedicated approval sandbox")
     preview.add_argument("--emit-disabled-preview", action="store_true",
@@ -292,7 +294,7 @@ def _cmd_inspect_approval_environment(args) -> int:
     ):
         raise PipebridgeError("review history requires an environment ID, dispatcher ID, run attempt, and explicit user reviewers")
 
-    emit_preview = args.emit_disabled_preview or args.emit_sandbox_preview
+    emit_preview = args.emit_disabled_preview or args.emit_sandbox_preview or args.emit_approval_workflow
     if args.source_sha256 is not None and not emit_preview:
         raise PipebridgeError("--source-sha256 requires a preview option")
     if emit_preview and (
@@ -382,7 +384,11 @@ def _cmd_inspect_approval_environment(args) -> int:
             "branch": args.branch,
             "snapshot_sha256": digests,
         }
-        if args.emit_sandbox_preview:
+        if args.emit_approval_workflow:
+            from .approvalpreview import render_approval_workflow
+
+            workflow = render_approval_workflow(mapping, source, approval.span)
+        elif args.emit_sandbox_preview:
             from .approvalpreview import render_sandbox_preview
 
             workflow = render_sandbox_preview(mapping)

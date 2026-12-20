@@ -108,3 +108,74 @@ def render_sandbox_preview(mapping: dict) -> str:
     ):
         raise PipebridgeError("runnable approval preview requires the dedicated sandbox policy")
     return WORKFLOW.lstrip("\n")
+
+
+def render_approval_workflow(mapping: dict, source: str, input_span) -> str:
+    """Render the first-attempt, single-stage literal echo approval subset."""
+    import json
+    import re
+
+    import yaml
+
+    from .errors import PipebridgeError
+    from .parser import parse
+    from .workflow import _expr_safe_shell_quote
+
+    repository = mapping["repository"]
+    environment = mapping["environment"]
+    environment_id = mapping["environment_id"]
+    reviewers = sorted(int(item.split(":")[1]) for item in mapping["reviewers"])
+    if (
+        not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}", environment)
+        or mapping["branch"] != "main"
+        or max([environment_id, *reviewers]) >= 2**53
+    ):
+        raise PipebridgeError("approval workflow requires a simple environment name and a main-only policy")
+
+    parsed = parse(source, reviewed_input=input_span)
+    pipeline = parsed.pipeline
+    if (
+        parsed.has_blockers or pipeline is None or pipeline.blocked
+        or not pipeline.has_agent_any or pipeline.env or len(pipeline.stages) != 1
+        or parsed.parameter_sections or parsed.post_sections
+    ):
+        raise PipebridgeError("approval workflow requires one standalone stage on agent any")
+    stage = pipeline.stages[0]
+    if (
+        stage.blocked or stage.env or stage.agent_span is not None
+        or stage.when is not None or stage.is_parallel or stage.is_matrix
+        or len(parsed.input_approvals) != 1 or parsed.input_approvals[0].owner != stage.span
+        or not stage.steps or any(step.kind != "echo" for step in stage.steps)
+    ):
+        raise PipebridgeError("approval workflow supports only literal echo steps in the approved stage")
+
+    workflow = yaml.safe_load(WORKFLOW.replace("\non:", '\n"on":', 1))
+    workflow["name"] = "Migrated Jenkins approval"
+    jobs = workflow["jobs"]
+    jobs["prepare"]["if"] = (
+        f"github.repository == '{repository}' && github.ref == 'refs/heads/main'"
+    )
+    jobs["prepare"]["steps"] = jobs["prepare"]["steps"][:1]
+    gated = jobs["gated"]
+    gated["environment"] = environment
+    gated["steps"] = gated["steps"][:2]
+    del jobs["downstream"]
+
+    for policy in (jobs["prepare"]["steps"][0], gated["steps"][0]):
+        policy["env"]["EXPECTED_ID"] = str(environment_id)
+        policy["run"] = (
+            policy["run"].replace("/environments/approval-probe", f"/environments/{environment}")
+            .replace('[["User",33641613],["User",36630326]]',
+                     json.dumps([["User", reviewer] for reviewer in reviewers]))
+        )
+    verify = gated["steps"][1]
+    verify["run"] = (
+        verify["run"].replace("30791246041", str(environment_id))
+        .replace(".[0].user.id == 33641613",
+                 f"(.[0].user.id as $reviewer | ({json.dumps(reviewers)} | index($reviewer)) != null)")
+    )
+    gated["steps"].extend(
+        {"name": "Run migrated echo", "run": f"printf '%s\\n' {_expr_safe_shell_quote(step.text)}"}
+        for step in stage.steps
+    )
+    return yaml.safe_dump(workflow, sort_keys=False)

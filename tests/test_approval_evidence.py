@@ -347,3 +347,47 @@ def test_runnable_approval_preview_is_scoped_to_sandbox():
         "Restore inert file",
         "Verify contents and run gated body",
     ]
+
+
+def test_approval_workflow_emits_only_reviewed_literal_steps():
+    import yaml
+
+    from pipebridge.analysis import analyze_source
+    from pipebridge.approvalpreview import render_approval_workflow
+    from pipebridge.errors import PipebridgeError
+
+    source = """pipeline {
+      agent any
+      stages {
+        stage('Deploy') {
+          input { message 'Approve?' }
+          steps { echo 'Reviewed marker' }
+        }
+      }
+    }"""
+    analysis = analyze_source(source)
+    assert any(f.code == "PB-INPUT" and f.is_blocker for f in analysis.findings)
+    span = analysis.input_approvals[0].span
+    mapping = {
+        "repository": "example/service",
+        "environment": "release-gate",
+        "environment_id": 12345,
+        "reviewers": ["User:101", "User:202"],
+        "branch": "main",
+    }
+    workflow = yaml.safe_load(render_approval_workflow(mapping, source, span))
+    assert workflow["permissions"] == {"actions": "read"}
+    assert "example/service" in workflow["jobs"]["prepare"]["if"]
+    gated = workflow["jobs"]["gated"]
+    assert gated["needs"] == "prepare"
+    assert gated["environment"] == "release-gate"
+    assert [step["name"] for step in gated["steps"]] == [
+        "Recheck environment settings after approval",
+        "Verify approval for this run",
+        "Run migrated echo",
+    ]
+    assert "$GITHUB_RUN_ATTEMPT" in gated["steps"][1]["run"]
+    assert "[101, 202]" in gated["steps"][1]["run"]
+    assert "Reviewed marker" in gated["steps"][2]["run"]
+    with pytest.raises(PipebridgeError, match="literal echo"):
+        render_approval_workflow(mapping, source.replace("echo", "sh"), span)
