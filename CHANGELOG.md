@@ -4,6 +4,26 @@ All notable changes to pipebridge are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.11.0] — Alpha (unpublished)
+
+- Narrow opt-in `--emit-approval-workflow` flag on
+  `inspect-approval-environment` emits a two-job (`prepare` and `gated`)
+  `workflow_dispatch` GitHub Actions workflow when all offline checks
+  pass: exact repository and literal branch policy, no admin bypass,
+  user-only required reviewers with self-review prevented, and a
+  single-stage parameterless `input` with literal `echo` only.
+- Emitted workflows use `actions: read` permissions, inline shell
+  rechecks (no third-party `uses:` actions), and `$GITHUB_RUN_ATTEMPT`
+  approval verification, while default `convert` keeps `PB-INPUT`
+  disabled (`if: false`).
+- Clarified limits: no new live enforcement claim, historical
+  source-bound sandbox is distinct, and no credentials or automatic
+  provisioning are performed.
+- Reproducible inert example in `examples/approval-workflow-emit/` and
+  wheel/sdist release validator smoke coverage.
+
+See the [release notes](docs/release-notes-v0.11.0.md).
+
 ## [0.10.0] — Alpha
 
 Published as a [GitHub alpha prerelease](https://github.com/marcelodevops/pipebridge/releases/tag/v0.10.0).

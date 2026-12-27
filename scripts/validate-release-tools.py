@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Smoke-test an installed CLI outside the checkout; never run generated workflows."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -104,7 +107,98 @@ def validate(cli, version):
         assert mismatch["deployment_branch"]["policy"] == "unconfirmed"
         run(cli, project, ["convert", "Jenkinsfile", "--output", "blocked"], 2)
         assert "if: false" in (project / "blocked/workflow.yml").read_text()
-    print(f"Installed CLI {version}: tools, when, matrix post, and approval evidence smoke passed")
+
+        # Synthetic valid snapshot for --emit-approval-workflow smoke
+        emitted_dir = root / "approval-emit"
+        emitted_dir.mkdir()
+        jenkinsfile = emitted_dir / "Jenkinsfile"
+        shutil.copyfile(ROOT / "examples/approval-evidence/Jenkinsfile", jenkinsfile)
+        shutil.copyfile(ROOT / "examples/approval-evidence/branches.json", emitted_dir / "branches.json")
+        (emitted_dir / "environment.json").write_text(json.dumps({
+            "id": 456,
+            "name": "production",
+            "url": "https://api.github.com/repos/example-org/example-app/environments/production",
+            "can_admins_bypass": False,
+            "protection_rules": [
+                {
+                    "type": "required_reviewers",
+                    "prevent_self_review": True,
+                    "reviewers": [{"type": "User", "reviewer": {"id": 101}}],
+                },
+                {"type": "branch_policy"},
+            ],
+            "deployment_branch_policy": {
+                "protected_branches": False,
+                "custom_branch_policies": True,
+            },
+        }))
+        source_sha = hashlib.sha256(jenkinsfile.read_bytes()).hexdigest()
+        emit_base = [
+            "inspect-approval-environment", "environment.json",
+            "--repository", "example-org/example-app", "--environment", "production",
+            "--environment-id", "456",
+            "--require-no-admin-bypass",
+            "--reviewer", "User:101",
+            "--jenkinsfile", "Jenkinsfile", "--input-line", "5",
+            "--source-sha256", source_sha,
+            "--branch-policies", "branches.json",
+            "--emit-approval-workflow",
+        ]
+        workflow_text = run(cli, emitted_dir, [*emit_base, "--branch", "main"])
+        workflow = yaml.safe_load(workflow_text)
+        assert workflow["permissions"] == {"actions": "read"}
+        on_cfg = workflow.get("on") if "on" in workflow else workflow.get(True)
+        assert isinstance(on_cfg, dict) and list(on_cfg.keys()) == ["workflow_dispatch"]
+        assert list(workflow["jobs"].keys()) == ["prepare", "gated"]
+        prepare = workflow["jobs"]["prepare"]
+        assert prepare["if"] == "github.repository == 'example-org/example-app' && github.ref == 'refs/heads/main'"
+        gated = workflow["jobs"]["gated"]
+        assert gated["needs"] == "prepare"
+        assert gated["environment"] == "production"
+        assert [step["name"] for step in gated["steps"]] == [
+            "Recheck environment settings after approval",
+            "Verify approval for this run",
+            "Run migrated echo",
+        ]
+        assert "$GITHUB_RUN_ATTEMPT" in gated["steps"][1]["run"]
+        assert "[101]" in gated["steps"][1]["run"]
+        assert "Approved example" in gated["steps"][2]["run"]
+        assert "actions/checkout" not in workflow_text
+        assert "upload-artifact" not in workflow_text
+        assert "download-artifact" not in workflow_text
+        assert all("uses" not in step for job in (prepare, gated) for step in job["steps"])
+        emitted_wf = emitted_dir / "approval-workflow.yml"
+        emitted_wf.write_text(workflow_text)
+        if shutil.which("actionlint"):
+            subprocess.run(["actionlint", str(emitted_wf)], cwd=emitted_dir, check=True, timeout=60)
+
+        # Negative cases: wrong source digest, mismatched policy, unsupported source
+        wrong_sha = [
+            *("0" * 64 if arg == source_sha else arg for arg in emit_base),
+            "--branch", "main",
+        ]
+        assert "jobs:" not in run(cli, emitted_dir, wrong_sha, 1)
+        assert "jobs:" not in run(cli, emitted_dir, [*emit_base, "--branch", "develop"], 2)
+        bad_jf = emitted_dir / "BadJenkinsfile"
+        bad_jf.write_text(jenkinsfile.read_text().replace("echo ", "sh "))
+        bad_sha = hashlib.sha256(bad_jf.read_bytes()).hexdigest()
+        bad_args = [
+            "inspect-approval-environment", "environment.json",
+            "--repository", "example-org/example-app", "--environment", "production",
+            "--environment-id", "456",
+            "--require-no-admin-bypass",
+            "--reviewer", "User:101",
+            "--jenkinsfile", "BadJenkinsfile", "--input-line", "5",
+            "--source-sha256", bad_sha,
+            "--branch-policies", "branches.json",
+            "--emit-approval-workflow", "--branch", "main",
+        ]
+        assert "jobs:" not in run(cli, emitted_dir, bad_args, 1)
+
+        # Preserve default PB-INPUT disabled
+        run(cli, emitted_dir, ["convert", "Jenkinsfile", "--output", "blocked"], 2)
+        assert "if: false" in (emitted_dir / "blocked/workflow.yml").read_text()
+    print(f"Installed CLI {version}: tools, when, matrix post, approval evidence, and approval workflow smoke passed")
 
 
 if __name__ == "__main__":

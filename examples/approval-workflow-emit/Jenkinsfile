@@ -1,0 +1,13 @@
+pipeline {
+    agent any
+    stages {
+        stage('Deploy') {
+            input {
+                message 'Proceed with deploy?'
+            }
+            steps {
+                echo 'Proceed with deploy?'
+            }
+        }
+    }
+}
