@@ -31,4 +31,8 @@ pipebridge inspect-approval-environment environment.json \
 - **Historical source-bound sandbox is distinct**: earlier hosted
   validation is separate from this offline example.
 - **No credentials or automatic provisioning**: no GitHub tokens, API
-  calls, or automatic environment/policy provisioning are performed.
+  calls, or automatic environment/policy provisioning are performed by the
+  offline CLI itself.
+- **Emitted workflow execution**: when the emitted workflow is executed in
+  GitHub Actions, it calls GitHub APIs using `github.token` and requires a
+  dedicated credential-free environment.
