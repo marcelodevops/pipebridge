@@ -4,7 +4,9 @@ All notable changes to pipebridge are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 the project adheres to [Semantic Versioning](https://semver.org/).
 
-## [0.11.0] — Alpha (unpublished)
+## [0.11.0] — Alpha
+
+Published as a [GitHub alpha prerelease](https://github.com/marcelodevops/pipebridge/releases/tag/v0.11.0).
 
 - Narrow opt-in `--emit-approval-workflow` flag on
   `inspect-approval-environment` emits a two-job (`prepare` and `gated`)
