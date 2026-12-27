@@ -1,6 +1,6 @@
-# Pipebridge v0.11.0 alpha (unpublished)
+# Pipebridge v0.11.0 alpha
 
-This unpublished release candidate adds the narrow opt-in
+The [published alpha prerelease](https://github.com/marcelodevops/pipebridge/releases/tag/v0.11.0) adds the narrow opt-in
 `--emit-approval-workflow` flag to `inspect-approval-environment`.
 
 ## Opt-in approval workflow emission
@@ -24,15 +24,16 @@ Default `pipebridge convert` behavior is unchanged and continues to emit
 
 ## Limits
 
-- **No new live enforcement claim**: this release candidate does not
+- **No new live enforcement claim**: this prerelease does not
   claim live GitHub Actions enforcement; it validates offline snapshot
   inputs and generated workflow structure.
 - **Historical source-bound sandbox is distinct**: earlier hosted
   validation in `docs/input-approval-hosted-validation.md` is separate
   from this offline emission path.
-- **No credentials or automatic provisioning**: `pipebridge` never
-  requests credentials, calls GitHub APIs, or provisions environments,
-  branch policies, or reviewers.
+- **Offline converter vs. runtime**: `pipebridge` itself never requests
+  credentials, calls GitHub APIs, or provisions environments, branch
+  policies, or reviewers; any runtime GitHub API calls occur only in the
+  emitted workflow's inline shell steps when executed on GitHub Actions.
 
 ## Try the example
 
@@ -40,3 +41,10 @@ The [inert reproducible example](../examples/approval-workflow-emit/README.md)
 uses synthetic valid user-only policy snapshots and a matching source
 SHA-256 digest while leaving the original `examples/approval-evidence/`
 fixture unchanged.
+
+## Verification
+
+The release tag resolves to `8dee13f36040a8fbb2aa44c4e4dcb44954bc570a`.
+[Main CI](https://github.com/marcelodevops/pipebridge/actions/runs/52166736077)
+passed on that commit. Fresh wheel and source distribution smoke checks
+passed, and both downloaded release assets matched `SHA256SUMS`.
