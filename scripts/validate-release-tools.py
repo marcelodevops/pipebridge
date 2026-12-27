@@ -148,10 +148,10 @@ def validate(cli, version):
         workflow = yaml.safe_load(workflow_text)
         assert workflow["permissions"] == {"actions": "read"}
         on_cfg = workflow.get("on") if "on" in workflow else workflow.get(True)
-        assert isinstance(on_cfg, dict) and "workflow_dispatch" in on_cfg
+        assert isinstance(on_cfg, dict) and list(on_cfg.keys()) == ["workflow_dispatch"]
+        assert list(workflow["jobs"].keys()) == ["prepare", "gated"]
         prepare = workflow["jobs"]["prepare"]
-        assert "example-org/example-app" in prepare["if"]
-        assert "refs/heads/main" in prepare["if"]
+        assert prepare["if"] == "github.repository == 'example-org/example-app' && github.ref == 'refs/heads/main'"
         gated = workflow["jobs"]["gated"]
         assert gated["needs"] == "prepare"
         assert gated["environment"] == "production"
@@ -162,10 +162,11 @@ def validate(cli, version):
         ]
         assert "$GITHUB_RUN_ATTEMPT" in gated["steps"][1]["run"]
         assert "[101]" in gated["steps"][1]["run"]
+        assert "Approved example" in gated["steps"][2]["run"]
         assert "actions/checkout" not in workflow_text
         assert "upload-artifact" not in workflow_text
         assert "download-artifact" not in workflow_text
-        assert all("uses" not in step for step in gated["steps"])
+        assert all("uses" not in step for job in (prepare, gated) for step in job["steps"])
         emitted_wf = emitted_dir / "approval-workflow.yml"
         emitted_wf.write_text(workflow_text)
         if shutil.which("actionlint"):
@@ -173,8 +174,8 @@ def validate(cli, version):
 
         # Negative cases: wrong source digest, mismatched policy, unsupported source
         wrong_sha = [
-            *emit_base[:-4], "0" * 64, "--branch-policies", "branches.json",
-            "--emit-approval-workflow", "--branch", "main",
+            *("0" * 64 if arg == source_sha else arg for arg in emit_base),
+            "--branch", "main",
         ]
         assert "jobs:" not in run(cli, emitted_dir, wrong_sha, 1)
         assert "jobs:" not in run(cli, emitted_dir, [*emit_base, "--branch", "develop"], 2)
